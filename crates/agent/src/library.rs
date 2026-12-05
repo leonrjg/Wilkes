@@ -8,8 +8,10 @@ use std::path::PathBuf;
 #[serde(rename_all = "snake_case")]
 pub enum LibraryKind {
     Bookmarks,
-    /// Literature results the user kept for later, and where each landed once
-    /// it was added to the library.
+    // Literature results the user kept for later, and where each landed once
+    // it was added to the library. A plain comment: a doc comment would turn
+    // this enum's schema into a `oneOf`, and `read_library`'s description
+    // already says this.
     SavedWorks,
     Tags,
     SearchHistory,

@@ -173,12 +173,133 @@ impl WilkesMcp {
 /// tool to the model. Tool parameters are already optional through the
 /// top-level `required` list, so advertising only their non-null value type is
 /// both accurate for normal calls and more interoperable.
+///
+/// The schemas are then compacted, because every client sends every tool's
+/// schema to the model on every turn: definitions are inlined, and keywords
+/// that tell the model nothing it would act on (the dialect URI, schemars'
+/// Rust integer formats, `default: null`, the `type` beside a `const`, and
+/// `additionalProperties: false`, which the parameter types enforce when a
+/// call is decoded) are dropped.
 fn normalize_tool_input_schemas<S>(tool_router: &mut ToolRouter<S>) {
     for route in tool_router.map.values_mut() {
         let schema = Arc::make_mut(&mut route.attr.input_schema);
         for value in schema.values_mut() {
             normalize_optional_schema(value);
         }
+        compact_schema(schema, route.attr.name.as_ref());
+    }
+}
+
+fn compact_schema(schema: &mut serde_json::Map<String, serde_json::Value>, tool: &str) {
+    schema.remove("$schema");
+    let definitions = match schema.remove("$defs") {
+        Some(serde_json::Value::Object(definitions)) => definitions,
+        Some(other) => panic!("tool {tool}: $defs is not an object: {other}"),
+        None => serde_json::Map::new(),
+    };
+    let mut root = serde_json::Value::Object(std::mem::take(schema));
+    inline_schema_refs(&mut root, &definitions, &mut Vec::new(), tool);
+    drop_uninformative_keywords(&mut root);
+    let serde_json::Value::Object(compacted) = root else {
+        unreachable!("a tool's input schema is an object");
+    };
+    *schema = compacted;
+}
+
+/// Replace each `{"$ref": "#/$defs/Name", ...}` with the definition merged
+/// into its siblings. Recursive definitions cannot be inlined; none of the
+/// tools have one, and adding one fails here rather than looping.
+fn inline_schema_refs(
+    value: &mut serde_json::Value,
+    definitions: &serde_json::Map<String, serde_json::Value>,
+    expanding: &mut Vec<String>,
+    tool: &str,
+) {
+    match value {
+        serde_json::Value::Object(object) => {
+            if let Some(reference) = object.remove("$ref") {
+                let name = reference
+                    .as_str()
+                    .and_then(|reference| reference.strip_prefix("#/$defs/"))
+                    .unwrap_or_else(|| panic!("tool {tool}: unsupported $ref {reference}"))
+                    .to_string();
+                assert!(
+                    !expanding.contains(&name),
+                    "tool {tool}: recursive schema definition {name} cannot be inlined"
+                );
+                let Some(serde_json::Value::Object(definition)) = definitions.get(&name) else {
+                    panic!("tool {tool}: $ref names missing definition {name}");
+                };
+                let mut definition = serde_json::Value::Object(definition.clone());
+                expanding.push(name);
+                inline_schema_refs(&mut definition, definitions, expanding, tool);
+                expanding.pop();
+                let serde_json::Value::Object(definition) = definition else {
+                    unreachable!();
+                };
+                for (key, value) in definition {
+                    object.entry(key).or_insert(value);
+                }
+            }
+            for nested in object.values_mut() {
+                inline_schema_refs(nested, definitions, expanding, tool);
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                inline_schema_refs(value, definitions, expanding, tool);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn drop_uninformative_keywords(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(object) => {
+            // schemars' `uint32`, `int64` and the like; a string format such
+            // as `date-time` would tell the model something, and stays.
+            let numeric = matches!(
+                object.get("type").and_then(serde_json::Value::as_str),
+                Some("integer" | "number")
+            );
+            if numeric {
+                object.remove("format");
+            }
+            if object
+                .get("default")
+                .is_some_and(serde_json::Value::is_null)
+            {
+                object.remove("default");
+            }
+            if object.contains_key("const") {
+                object.remove("type");
+            }
+            if object.get("additionalProperties") == Some(&serde_json::Value::Bool(false)) {
+                object.remove("additionalProperties");
+            }
+            if let Some(serde_json::Value::String(description)) = object.get_mut("description") {
+                // Doc comments arrive with their source line breaks.
+                *description = description.split_whitespace().collect::<Vec<_>>().join(" ");
+            }
+            for (keyword, nested) in object.iter_mut() {
+                match (keyword.as_str(), nested) {
+                    // Keys under `properties` are parameter names, not keywords.
+                    ("properties", serde_json::Value::Object(properties)) => {
+                        properties
+                            .values_mut()
+                            .for_each(drop_uninformative_keywords);
+                    }
+                    (_, nested) => drop_uninformative_keywords(nested),
+                }
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                drop_uninformative_keywords(value);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -516,7 +637,7 @@ impl ServerHandler for WilkesMcp {
                     .with_title("Wilkes")
                     .with_description("Document search, literature and research-library tools"),
             )
-            .with_instructions("Wilkes document context and literature tools. Context and search tools are read-only. The download, save_literature_result and edit_library tools write real library data, and save_custom_integration writes the user's integration settings; all must only be used for user-requested changes. Managed read_only workspaces refuse writes.")
+            .with_instructions("Wilkes library, document and literature tools. Call list_context first. download, save_literature_result, edit_library and save_custom_integration change the user's library or settings: use them only for changes the user asked for.")
     }
 }
 

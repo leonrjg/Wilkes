@@ -5,7 +5,7 @@ use super::*;
 #[tool_router(vis = "pub(super)")]
 impl WilkesMcp {
     #[tool(
-        description = "Read bookmarks (quotes and notes), saved_works (literature results kept for later, each with where it landed if added to the library), tags, or recent search_history from a workspace. Offset is zero-based and limit is 1..500 (default 50). Search history covers the most recent 1000 entries. Use list_smart_collections for collections.",
+        description = "Read bookmarks, saved_works (kept literature results, and where each landed once added to the library), tags, or search_history (latest 1000). offset is 0-based; limit 1-500, default 50. For collections use list_smart_collections.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn read_library(
@@ -29,7 +29,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Edit the user's Wilkes research library: add/update/remove bookmarks; update the note of or remove saved works; create/update/delete tags and smart collections; tag documents; rename a file while preserving its index and research links; refresh document metadata. Use only for user-requested changes. Paths must resolve inside the named workspace's library roots. Managed read_only workspaces refuse every edit. Existing files are never overwritten. Bookmark page/line numbers are 1-based. Collection expressions use Wilkes's existing CEL filter schema."
+        description = "Edit the research library, only as the user asks: bookmarks, saved-work notes, tags, smart collections, document tags, file renames (keeping index and research links), metadata refreshes. Paths must be in the workspace's library roots; read_only workspaces refuse edits; existing files are never overwritten. Page and line numbers are 1-based. Collection expressions use Wilkes's CEL filter schema."
     )]
     pub(super) async fn edit_library(
         &self,
@@ -56,7 +56,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "List the current Wilkes context: every workspace and its id, the configured library roots and active root of the workspace read, the document currently visible in Wilkes, and any files explicitly added to an in-app chat. Read this first to learn the workspace ids other tools accept.",
+        description = "Call first. Lists every workspace with its id (pass one as workspace to read it without switching the app), the read workspace's library roots and current root, the document open in Wilkes, files added to an in-app chat, and the enabled literature_providers.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn list_context(
@@ -86,7 +86,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "List saved Wilkes smart collections and their IDs for collection-scoped searches. Collections are per workspace; omit workspace for the active one.",
+        description = "List smart collections and their ids, for collection_id.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn list_smart_collections(
@@ -107,7 +107,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Read Wilkes-extracted document text from any configured Wilkes library root. Reads the active workspace unless workspace names another. External MCP clients must pass path; an in-app chat may omit it to use that chat's active document. Use page for one PDF page or page_range in \"N-M\" format (for example, \"7-9\") for an inclusive PDF page range.",
+        description = "Read a document's extracted text, whole or by PDF page or page_range.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn get_document_text(
@@ -121,7 +121,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Read a document's declared outline (PDF bookmarks or Markdown headings) without requiring the semantic index. Reads the active workspace unless workspace names another. External MCP clients must pass path; an in-app chat may omit it to use that chat's active document. An empty outline means the document declares no table of contents.",
+        description = "Read a document's declared outline (PDF bookmarks or Markdown headings); needs no semantic index. Empty means it declares none.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn get_document_outline(
@@ -135,7 +135,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Find documents semantically related to a document in Wilkes. Searches the active workspace unless workspace names another. External MCP clients must pass path; an in-app chat may omit it to use that chat's active document. Set scope='all' to search that workspace's whole library; otherwise results are limited to its current root.",
+        description = "Find documents semantically related to a document.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn get_related_documents(
@@ -149,7 +149,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Read the citation graph of the documents in Wilkes: which documents cite which, by DOI, and which works outside the scope its documents cite most (with title, authors, year and venue), for finding key papers and gaps in a library. Reads the current root of the active workspace unless workspace names another; scope='all' reads that workspace's whole library. coverage says how many documents have a DOI and how many have had their references fetched: a document whose references_fetched is false has unknown, not zero, outgoing citations.",
+        description = "Read the documents' citation graph by DOI: which cite which, and the outside works they cite most (title, authors, year, venue), for finding key papers and gaps. coverage counts documents with a DOI and with fetched references; references_fetched=false means outgoing citations are unknown, not zero.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn get_citation_graph(
@@ -163,7 +163,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Read full bibliographic metadata for a document in any configured Wilkes library root: title, author, DOI, publication date, and any enrichment from an enabled literature provider (under `providers`, keyed by provider id). Reads the active workspace unless workspace names another. External MCP clients must pass path; an in-app chat may omit it to use that chat's active document.",
+        description = "Read a document's bibliographic metadata: title, author, DOI, date, and enrichment from enabled literature providers under `providers`, keyed by provider id.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn get_file_metadata(
@@ -177,7 +177,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "List documents in the Wilkes library with their title, author, and DOI. Lists the active workspace unless workspace names another. Set scope='all' to list that workspace's whole library; otherwise lists its current root. Use this to browse what documents exist rather than searching their contents.",
+        description = "List documents with title, author and DOI, to browse rather than search contents.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn list_documents(
@@ -191,7 +191,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Search Wilkes-readable documents, including direct filename, cached-title and cached-author matches. mode defaults to 'combined', which finds the query text as written and passages about the same subject in different words; each returned document carries evidence=['exact_phrase'], ['related_passage'], or both, so you can tell which. Set mode='exact' for literal/regex matching only (is_regex applies to this mode alone), or mode='semantic' for meaning-based content search only; both narrow what combined already covers, so prefer the default unless the user asked for one of them. Each returned match has kind='content', 'filename', 'title', or 'author'. Searches the active workspace unless workspace names another. Set scope='all' to search every configured library root of that workspace; omit scope to search its current root. If the user asks about a specific document, set file to that document path; omit file only for corpus-wide searches. A search answers within a time budget: complete=false means the scan did not reach the end of the search root and the matches are those found so far. Anything the search could not do, such as a combined search whose semantic lane was unavailable, is reported in notes; stats.errors carries only faults.",
+        description = "Search document text, filenames, titles and authors. The default mode, combined, finds the query as written and passages on the same subject in other words; each document's evidence says which (exact_phrase, related_passage). Use exact (literal/regex) or semantic only when the user asks. Each match's kind is content, filename, title or author. complete=false means the time budget ran out before the scan finished. What the search could not do is in notes; stats.errors holds only faults.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn search(
@@ -205,7 +205,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Search scholarly literature, or an open learning catalogue of textbooks, courses or documentation, using an enabled provider. Pass provider as an id from list_context's literature_providers, for example 'openalex', 'semantic_scholar', a catalogue such as 'libretexts', or a user-defined 'custom:<id>'.",
+        description = "Search scholarly works, or an open learning catalogue of textbooks, courses or documentation, with an enabled provider.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn literature_search(
@@ -256,7 +256,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Download files into the current Wilkes root of the active workspace, or of the workspace named by workspace. Use only when the user asks to import or download files. Pass every file in one call, as the list downloads: they are fetched at the same time, so one call for several files is much faster than one call each. Name each file either by a url the user gave you, or by provider and result_id of a literature_search result whose downloadable is true; Wilkes finds the file itself. The answer lists, in the order asked, each download's files or its error; one failing does not stop the others. A result may come back as several files, in a folder of their own. Pass filename to choose the saved name, or the folder's when there are several; existing files are never overwritten, and a name already taken by a different file gets a number, as in 'paper (2).pdf'. A url the site refuses with HTTP 401 or 403 is retried once, automatically, through the agent browser, which is signed in wherever the user signed in in Wilkes' browser; pass through_browser=true to go there directly. The agent browser fetches one file at a time. If the browser gets a sign-in or check page instead of the file, ask the user to open Agent browser from the browser button's menu in Wilkes, deal with it there, and try again. Refused for a workspace list_context reports as read_only, which another application owns.",
+        description = "Download files into the workspace's current root, only when the user asks. Put every file in one call; they are fetched concurrently. Name each by a url the user gave, or by provider and result_id of a literature_search result with downloadable=true. Returns each item's files or error, in order; a result may arrive as a folder of files. Existing files are never overwritten: a taken name gets a number, as in 'paper (2).pdf'. A url refused with 401/403 is retried once through the agent browser (signed in wherever the user signed in in Wilkes' browser; one file at a time); through_browser=true goes there directly. If it gets a sign-in or check page, ask the user to open Agent browser from the browser button's menu in Wilkes, clear it, and retry. Refused for read_only workspaces.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -334,7 +334,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Open a web page in the agent browser and return its text. The agent browser is Wilkes' own, signed in wherever the user signed in in Wilkes' browser, so it reads pages a plain fetch cannot, such as articles behind the user's library sign-in. The user can watch it by opening Agent browser from the browser button's menu in Wilkes. If the page asks to sign in or to pass a check, ask the user to open Agent browser there, deal with it, and try again. For a file such as a PDF, use download with through_browser=true instead."
+        description = "Open a web page in the agent browser and return its text. The agent browser is signed in wherever the user signed in in Wilkes' browser, so it reads pages a plain fetch cannot, such as ones behind a library sign-in. If it gets a sign-in or check page, ask the user to open Agent browser from the browser button's menu in Wilkes, clear it, and retry. For a file such as a PDF, use download with through_browser=true."
     )]
     pub(super) async fn read_web_page(
         &self,
@@ -363,7 +363,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Save a literature_search result to the user's saved works in Wilkes, a list of works to read or add later. Name the result by provider and result_id from literature_search; note is optional. Saving a work already saved, or the same DOI from another provider, returns the one held. Use only when the user asks to save or remember a result. Remove or annotate saved works with edit_library, list them with read_library kind saved_works. Refused for a workspace list_context reports as read_only."
+        description = "Save a literature_search result to the user's saved works, only when the user asks. Saving one already saved, or its DOI from another provider, returns the one held. Edit with edit_library; list with read_library kind=saved_works. Refused for read_only workspaces."
     )]
     pub(super) async fn save_literature_result(
         &self,
@@ -387,7 +387,7 @@ impl WilkesMcp {
         }
     }
     #[tool(
-        description = "List the custom literature integrations the user stored, each a manifest describing a web service Wilkes can search and fetch from: id, provider id for literature_search, name and enabled. Neither manifest text nor secrets are returned; to change an integration, the user gives you its manifest. Set authoring_guide=true to get the manifest format's guide, which you need before writing or editing a manifest.",
+        description = "List the user's custom literature integrations (manifests describing a web service Wilkes searches and fetches from): id, provider id, name, enabled. Manifests and secrets are not returned; the user supplies a manifest to change one. Get the format with authoring_guide=true before writing or editing a manifest.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn read_custom_integrations(
@@ -416,7 +416,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Run a draft custom integration manifest's search once, without saving it, and report the request, the start of the raw response, the results it made of it and any field that did not project. Use it to check a manifest before save_custom_integration. A draft whose id is a stored integration runs with that integration's stored secrets only if it contacts no origin and runs no program the stored manifest does not; otherwise it runs without secrets (stored_secrets=false)."
+        description = "Run a draft manifest's search once, unsaved, to check it before save_custom_integration: returns the request, the start of the raw response, the projected results and any field that failed to project. A draft with a stored integration's id gets its stored secrets only if it contacts no new origin and runs no new program; otherwise stored_secrets=false."
     )]
     pub(super) async fn probe_custom_integration(
         &self,
@@ -449,7 +449,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Add a custom literature integration, or replace the manifest of the one with the same id. Use only when the user asks to add or change an integration. Pass the whole manifest; an invalid one is refused with every problem. A replaced integration keeps the user's name for it, and keeps its stored secrets only if the new manifest contacts no origin and runs no program the old one did not. A new integration is off unless enabled=true. Saving never allows a program to run and never sets a secret: the answer lists missing_secrets and programs not yet allowed, which the user sets in Settings → Integrations."
+        description = "Add a custom literature integration, or replace the one with the same id, only when the user asks. Pass the whole manifest; an invalid one is refused with every problem. A replacement keeps the user's name for it, and its stored secrets only if it contacts no new origin and runs no new program. Saving never allows programs or sets secrets: the answer lists missing_secrets and programs not yet allowed, for the user to set in Settings → Integrations."
     )]
     pub(super) async fn save_custom_integration(
         &self,

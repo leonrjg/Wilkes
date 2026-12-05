@@ -42,13 +42,8 @@ fn search_tool_schema_keeps_optional_parameters_typed() {
     assert_eq!(properties["case_sensitive"]["type"], "boolean");
     assert_eq!(properties["is_regex"]["type"], "boolean");
     assert_eq!(properties["root"]["type"], "string");
-    let scope_ref = properties["scope"]["$ref"].as_str().unwrap();
-    let search_value = serde_json::Value::Object(search.as_ref().clone());
-    let scope_schema = search_value
-        .pointer(scope_ref.strip_prefix('#').unwrap())
-        .unwrap();
-    assert_eq!(scope_schema["type"], "string");
-    assert_eq!(scope_schema["enum"], serde_json::json!(["all"]));
+    assert_eq!(properties["scope"]["type"], "string");
+    assert_eq!(properties["scope"]["enum"], serde_json::json!(["all"]));
 
     // Only the query is required. `mode` defaults to combined, so a caller
     // that has no reason to prefer wording over meaning does not have to
@@ -64,14 +59,11 @@ fn search_tool_schema_keeps_optional_parameters_typed() {
             .collect::<Vec<_>>(),
         vec!["query"]
     );
-    let mode_ref = properties["mode"]["$ref"].as_str().unwrap();
-    let mode_schema = search_value
-        .pointer(mode_ref.strip_prefix('#').unwrap())
-        .unwrap();
     assert_eq!(
-        mode_schema["enum"],
+        properties["mode"]["enum"],
         serde_json::json!(["combined", "exact", "semantic"])
     );
+    assert_eq!(properties["mode"]["default"], "combined");
 }
 
 #[test]
@@ -217,4 +209,53 @@ fn the_tools_that_say_they_change_nothing_are_the_read_only_ones() {
         .collect();
     expected.sort();
     assert_eq!(read_only, expected);
+}
+
+/// Every client sends every tool definition to the model on every turn, so
+/// the schemas carry no references to resolve and none of the keywords
+/// `compact_schema` drops.
+#[test]
+fn tool_schemas_are_compact() {
+    let mcp = WilkesMcp::new(
+        McpContext::Library(ExternalMcpContext::default()),
+        PathBuf::new(),
+        None,
+    );
+    for tool in mcp.tool_router.list_all() {
+        let schema = serde_json::to_string(&tool.input_schema).unwrap();
+        for keyword in [
+            "\"$schema\"",
+            "\"$defs\"",
+            "\"$ref\"",
+            "\"format\"",
+            "\"default\":null",
+            "\"additionalProperties\":false",
+            "\\n",
+        ] {
+            assert!(
+                !schema.contains(keyword),
+                "{} schema contains {keyword}: {schema}",
+                tool.name
+            );
+        }
+    }
+}
+
+/// The whole `tools/list` answer, as a guard against descriptions and
+/// schemas growing back. Raise it deliberately when a tool needs the room.
+#[test]
+fn tool_list_stays_within_its_size_budget() {
+    const BUDGET_BYTES: usize = 16_000;
+    let mcp = WilkesMcp::new(
+        McpContext::Library(ExternalMcpContext::default()),
+        PathBuf::new(),
+        None,
+    );
+    let size = serde_json::to_string(&mcp.tool_router.list_all())
+        .unwrap()
+        .len();
+    assert!(
+        size <= BUDGET_BYTES,
+        "tools/list is {size} bytes, over the {BUDGET_BYTES}-byte budget"
+    );
 }

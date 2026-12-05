@@ -53,109 +53,94 @@ where
 /// Parameters for the tools whose only input is which workspace to read.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct WorkspaceParams {
-    /// Workspace id to read, from list_context. Omit for the workspace that is
-    /// active in Wilkes. Naming one does not switch the app to it.
+    /// Workspace id from list_context; omit for the active one.
     pub(super) workspace: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct GetDocumentTextParams {
-    /// Document to read. Required for external MCP clients; an in-app chat may
-    /// omit it to use that chat session's active document.
+    /// Document path. Omit only in the in-app chat, for its active document.
     pub(super) path: Option<String>,
-    /// One 1-based PDF page to read. Pass either page or page_range, not both.
+    /// One 1-based PDF page; not with page_range.
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<u32>")]
     pub(super) page: Option<u32>,
-    /// Inclusive 1-based PDF page range in "N-M" format, for example "7-9".
+    /// Inclusive 1-based PDF page range, "N-M".
     pub(super) page_range: Option<String>,
-    /// Maximum characters to return (default 24000, capped at 120000).
+    /// Max characters (default 24000, max 120000).
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<usize>")]
     pub(super) max_chars: Option<usize>,
-    /// Workspace id to read, from list_context. Omit for the workspace that is
-    /// active in Wilkes. Naming one does not switch the app to it.
+    /// Workspace id from list_context; omit for the active one.
     pub(super) workspace: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct GetDocumentOutlineParams {
-    /// Document whose declared outline to read. Required for external MCP
-    /// clients; an in-app chat may omit it to use that chat's active document.
+    /// Document path. Omit only in the in-app chat, for its active document.
     pub(super) path: Option<String>,
-    /// Workspace id to read, from list_context. Omit for the workspace that is
-    /// active in Wilkes. Naming one does not switch the app to it.
+    /// Workspace id from list_context; omit for the active one.
     pub(super) workspace: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct SearchParams {
-    /// Text to search for.
     pub(super) query: String,
-    /// Optional. Defaults to combined, which searches wording and meaning at
-    /// once. Use exact for literal/regex matching, semantic for meaning only.
     #[serde(default)]
     pub(super) mode: SearchModeParam,
-    /// Search location. Use all for a library-wide search; omit for the current root.
+    /// all: the whole library; omit for the current root.
     pub(super) scope: Option<SearchScopeParam>,
-    /// Corpus/index root. Omit unless searching a different root is intentional.
+    /// Another library root to search instead of the current one.
     pub(super) root: Option<String>,
-    /// Restrict search to one file in any configured library root or chat
-    /// context. Use this for questions about a concrete document.
+    /// Search only this document; set it for questions about one document.
     pub(super) file: Option<String>,
-    /// Maximum matches to return.
+    /// Max results (default 10, max 50).
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<usize>")]
     pub(super) max_results: Option<usize>,
-    /// Exact search only.
+    /// exact mode only.
     #[serde(default, deserialize_with = "deserialize_optional_bool")]
     #[schemars(with = "Option<bool>")]
     pub(super) case_sensitive: Option<bool>,
-    /// Exact search only.
+    /// exact mode only.
     #[serde(default, deserialize_with = "deserialize_optional_bool")]
     #[schemars(with = "Option<bool>")]
     pub(super) is_regex: Option<bool>,
-    /// Exact search context lines.
+    /// exact mode: context lines per match (default 2, max 5).
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<u32>")]
     pub(super) context_lines: Option<u32>,
-    /// Optional saved smart collection ID to intersect with the chosen scope.
+    /// Smart collection id (list_smart_collections) to narrow to.
     pub(super) collection_id: Option<String>,
-    /// Workspace id to read, from list_context. Omit for the workspace that is
-    /// active in Wilkes. Naming one does not switch the app to it.
+    /// Workspace id from list_context; omit for the active one.
     pub(super) workspace: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct GetRelatedDocumentsParams {
-    /// Document to find related documents for. Required for external MCP
-    /// clients; an in-app chat may omit it to use its active document.
+    /// Document path. Omit only in the in-app chat, for its active document.
     pub(super) path: Option<String>,
-    /// Search location. Use all for the whole library; omit for the current root.
+    /// all: the whole library; omit for the current root.
     pub(super) scope: Option<SearchScopeParam>,
-    /// Corpus/index root. Omit unless using a different root is intentional.
+    /// Another library root to search instead of the current one.
     pub(super) root: Option<String>,
-    /// Maximum related documents to return (1-25, default 8).
+    /// 1-25, default 8.
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<usize>")]
     pub(super) limit: Option<usize>,
-    /// Optional saved smart collection ID to constrain returned documents.
+    /// Smart collection id (list_smart_collections) to narrow to.
     pub(super) collection_id: Option<String>,
-    /// Workspace id to read, from list_context. Omit for the workspace that is
-    /// active in Wilkes. Naming one does not switch the app to it.
+    /// Workspace id from list_context; omit for the active one.
     pub(super) workspace: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct LiteratureSearchParams {
-    /// Scholarly works search query.
     pub(super) query: String,
-    /// Id of an enabled literature provider, as reported by list_context in
-    /// literature_providers. Providers shipped with Wilkes are named by their
-    /// plain id (openalex, semantic_scholar); one the user defined is named
-    /// custom:<id>.
+    /// An id from list_context's literature_providers, e.g. openalex,
+    /// semantic_scholar, libretexts, or custom:<id> for a user-defined one.
     pub(super) provider: String,
-    /// Maximum works to return (1-100, default 10).
+    /// 1-100, default 10.
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<usize>")]
     pub(super) limit: Option<usize>,
@@ -163,46 +148,42 @@ pub(super) struct LiteratureSearchParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct GetFileMetadataParams {
-    /// Document to read metadata for. Required for external MCP clients; an
-    /// in-app chat may omit it to use its active document.
+    /// Document path. Omit only in the in-app chat, for its active document.
     pub(super) path: Option<String>,
-    /// Workspace id to read, from list_context. Omit for the workspace that is
-    /// active in Wilkes. Naming one does not switch the app to it.
+    /// Workspace id from list_context; omit for the active one.
     pub(super) workspace: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct ListDocumentsParams {
-    /// Corpus/library root to list. Omit for the current root.
+    /// Another library root to list instead of the current one.
     pub(super) root: Option<String>,
-    /// List location. Use all for the whole library; omit for the current root only.
+    /// all: the whole library; omit for the current root.
     pub(super) scope: Option<SearchScopeParam>,
-    /// Maximum documents to return (1-500, default 50).
+    /// 1-500, default 50.
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<usize>")]
     pub(super) limit: Option<usize>,
-    /// Workspace id to read, from list_context. Omit for the workspace that is
-    /// active in Wilkes. Naming one does not switch the app to it.
+    /// Workspace id from list_context; omit for the active one.
     pub(super) workspace: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GetCitationGraphParams {
-    /// Graph location. Use all for the whole library; omit for the current root only.
+    /// all: the whole library; omit for the current root.
     pub(super) scope: Option<SearchScopeParam>,
-    /// Corpus/library root to read. Omit for the current root. Ignored with scope all.
+    /// Another library root to read instead of the current one; not with scope all.
     pub(super) root: Option<String>,
-    /// List an outside work only when at least this many documents cite it (default 2).
+    /// Min citing documents for an outside work to be listed (default 2).
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<usize>")]
     pub(super) min_external_citations: Option<usize>,
-    /// Maximum outside works to return, most cited first (1-200, default 25).
+    /// Outside works to return, most cited first (1-200, default 25).
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<usize>")]
     pub(super) limit: Option<usize>,
-    /// Workspace id to read, from list_context. Omit for the workspace that is
-    /// active in Wilkes. Naming one does not switch the app to it.
+    /// Workspace id from list_context; omit for the active one.
     pub(super) workspace: Option<String>,
 }
 
@@ -251,31 +232,23 @@ pub(super) const CONCURRENT_DOWNLOADS: usize = 6;
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct DownloadParams {
-    /// Every file to download (1-20), fetched at the same time. Put all the
-    /// files the user asked for in one call rather than one call per file.
+    /// 1-20 files, fetched concurrently.
     pub(super) downloads: Vec<DownloadItem>,
-    /// Workspace id to read, from list_context. Omit for the workspace that is
-    /// active in Wilkes. Naming one does not switch the app to it.
+    /// Workspace id from list_context; omit for the active one.
     pub(super) workspace: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct DownloadItem {
-    /// Direct HTTP(S) URL of the file to download, when the user supplied one.
-    /// Give either url or provider with result_id, not both.
+    /// HTTP(S) file URL the user gave; or use provider + result_id.
     pub(super) url: Option<String>,
-    /// Literature provider id the result came from. Used with result_id.
+    /// Provider of a literature_search result.
     pub(super) provider: Option<String>,
-    /// The id of a result returned by literature_search for provider. Wilkes
-    /// locates the file itself; no URL is needed.
+    /// That result's id; Wilkes finds the file.
     pub(super) result_id: Option<String>,
-    /// File name inside the current Wilkes root, or the folder's name when a
-    /// result comes back as several files. Must not contain directories.
+    /// Name to save as (the folder's, for a multi-file result); no directories.
     pub(super) filename: Option<String>,
-    /// Fetch url through the agent browser, which is signed in wherever the
-    /// user signed in in Wilkes' browser, instead of trying directly first. A
-    /// direct download the site refuses with HTTP 401 or 403 is retried there
-    /// anyway. Only with url.
+    /// Fetch url through the agent browser without trying directly first.
     #[serde(default, deserialize_with = "deserialize_optional_bool")]
     #[schemars(with = "Option<bool>")]
     pub(super) through_browser: Option<bool>,
@@ -326,9 +299,8 @@ pub(super) struct DownloadResponse {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct ReadWebPageParams {
-    /// HTTP(S) address of the page.
     pub(super) url: String,
-    /// Maximum characters to return (default 24000, capped at 120000).
+    /// Max characters (default 24000, max 120000).
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<usize>")]
     pub(super) max_chars: Option<usize>,
@@ -345,22 +317,19 @@ pub(super) struct ReadWebPageResponse {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SaveLiteratureResultParams {
-    /// Literature provider id the result came from.
+    /// Provider of the literature_search result.
     pub(super) provider: String,
-    /// The id of a result returned by literature_search for provider.
     pub(super) result_id: String,
-    /// Why the work is worth coming back to, in the user's words.
+    /// Why it is worth coming back to, in the user's words.
     pub(super) note: Option<String>,
-    /// Workspace id to save into, from list_context. Omit for the workspace
-    /// that is active in Wilkes. Naming one does not switch the app to it.
+    /// Workspace id from list_context; omit for the active one.
     pub(super) workspace: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ReadCustomIntegrationsParams {
-    /// Also return the guide to the manifest format: what a manifest may
-    /// declare and how. Read it before writing or editing one.
+    /// Also return the manifest format guide.
     #[serde(default, deserialize_with = "deserialize_optional_bool")]
     #[schemars(with = "Option<bool>")]
     pub(super) authoring_guide: Option<bool>,
@@ -369,20 +338,17 @@ pub(super) struct ReadCustomIntegrationsParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ProbeCustomIntegrationParams {
-    /// The whole manifest, TOML or JSON, as it would be saved.
+    /// The whole manifest, TOML or JSON.
     pub(super) manifest: String,
-    /// What to search for.
     pub(super) query: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SaveCustomIntegrationParams {
-    /// The whole manifest, TOML or JSON. Its id says which integration it
-    /// adds or replaces.
+    /// The whole manifest, TOML or JSON; its id names the integration.
     pub(super) manifest: String,
-    /// Whether the integration is switched on. Omit to keep what is stored;
-    /// a new integration is off unless this is true.
+    /// Switch it on or off; omit to keep the stored state (new ones start off).
     #[serde(default, deserialize_with = "deserialize_optional_bool")]
     #[schemars(with = "Option<bool>")]
     pub(super) enabled: Option<bool>,
