@@ -27,8 +27,15 @@ pub(crate) async fn log_http_call(
     let guard =
         wilkes_core::http_history::CallGuard::start("HTTP API", request.method().as_str(), &url);
     let response = next.run(request).await;
-    guard.finish(Some(response.status().as_u16()), None);
+    if !guard.is_recording() {
+        return response;
+    }
+    let tap = guard.respond(
+        response.status().as_u16(),
+        wilkes_core::http_history::content_type(response.headers()),
+    );
     response
+        .map(|body| axum::body::Body::new(wilkes_core::http_history::TappedBody::new(body, tap)))
 }
 
 pub(crate) async fn get_logs_handler() -> impl IntoResponse {

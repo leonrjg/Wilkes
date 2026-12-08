@@ -9816,6 +9816,8 @@ dependencies = [
  "grep-searcher",
  "hf-hub 0.4.3",
  "html-escape",
+ "http",
+ "http-body",
  "ignore",
  "image",
  "indexmap 2.13.0",

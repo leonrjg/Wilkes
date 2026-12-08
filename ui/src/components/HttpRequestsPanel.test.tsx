@@ -5,9 +5,9 @@ import type { HttpCall } from "../lib/types";
 import HttpRequestsPanel from "./HttpRequestsPanel";
 
 const calls: HttpCall[] = [
-  { id: "1", started_at: "2026-10-19T12:00:00Z", source: "OpenAlex", method: "GET", url: "https://example.test/works", status: 200, duration_ms: 42, error: null },
-  { id: "2", started_at: "2026-10-19T12:00:01Z", source: "Zotero", method: "POST", url: "http://localhost/items", status: 503, duration_ms: 10, error: null },
-  { id: "3", started_at: "2026-10-19T12:00:02Z", source: "Download", method: "GET", url: "https://example.test/file", status: null, duration_ms: null, error: null },
+  { id: "1", started_at: "2026-10-19T12:00:00Z", source: "OpenAlex", method: "GET", url: "https://example.test/works", status: 200, duration_ms: 42, error: null, response: { content_type: "application/json", bytes_read: 15, body: '{"results":[]}', body_truncated: false, finished: true } },
+  { id: "2", started_at: "2026-10-19T12:00:01Z", source: "Zotero", method: "POST", url: "http://localhost/items", status: 503, duration_ms: 10, error: null, response: { content_type: "application/pdf", bytes_read: 2048, body: null, body_truncated: false, finished: false } },
+  { id: "3", started_at: "2026-10-19T12:00:02Z", source: "Download", method: "GET", url: "https://example.test/file", status: null, duration_ms: null, error: null, response: null },
 ];
 
 function api() {
@@ -36,6 +36,15 @@ describe("HTTP request history", () => {
     expect(screen.getByText("No requests match these filters.")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Filter HTTP requests"), { target: { value: "all" } });
     expect(screen.getByText("1 of 3 calls")).toBeTruthy();
+  });
+
+  it("shows what each call answered", async () => {
+    render(<HttpRequestsPanel api={api() as unknown as SearchApi} isActive />);
+    await screen.findByText("3 of 3 calls");
+    expect(screen.getByText('{"results":[]}')).toBeTruthy();
+    expect(screen.getByText("application/json · 15 B read to the end")).toBeTruthy();
+    expect(screen.getByText("application/pdf · 2.0 KB not read to the end")).toBeTruthy();
+    expect(screen.getByText("Not text, so not kept")).toBeTruthy();
   });
 
   it("does not restore old results from a poll that completes after Clear", async () => {

@@ -80,6 +80,9 @@ sqlite-vec = "0.1.9"
 strip-ansi-escapes = "0.2.1"
 which = "6"
 reqwest = { version = "0.12", features = ["json", "blocking", "rustls-tls-native-roots"] }
+# The HTTP history records a response body as its reader consumes it.
+http = "1"
+http-body = "1"
 # Cancelling a request to a remote embedding host.
 tokio-util = "0.7"
 urlencoding = "2"

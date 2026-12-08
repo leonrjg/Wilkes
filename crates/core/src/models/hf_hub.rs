@@ -8,18 +8,66 @@ pub struct HfSibling {
     pub size: Option<u64>,
 }
 
-/// Make a request of the hub's metadata API, recorded in the HTTP history.
-fn metadata_call(request: ureq::Request) -> Result<ureq::Response, Box<ureq::Error>> {
+/// Why a metadata request did not yield a body.
+#[derive(Debug)]
+struct MetadataError {
+    /// The status the hub answered with, when it answered with an error.
+    status: Option<u16>,
+    message: String,
+}
+
+impl std::fmt::Display for MetadataError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// Make a request of the hub's metadata API and read its reply, recording
+/// both in the HTTP history. An error status's reply is recorded too: it is
+/// usually what says why.
+fn metadata_call(request: ureq::Request) -> Result<String, MetadataError> {
     let guard =
         crate::http_history::CallGuard::start("Hugging Face metadata", "GET", request.url());
-    let response = request.call();
-    let (status, error) = match &response {
-        Ok(response) => (Some(response.status()), None),
-        Err(ureq::Error::Status(status, _)) => (Some(*status), None),
-        Err(error) => (None, Some(error.to_string())),
+    let (response, failure) = match request.call() {
+        Ok(response) => (response, None),
+        Err(ureq::Error::Status(status, response)) => {
+            // ureq's own wording for a status error.
+            let message = format!("{}: status code {status}", response.get_url());
+            (
+                response,
+                Some(MetadataError {
+                    status: Some(status),
+                    message,
+                }),
+            )
+        }
+        Err(error) => {
+            let message = error.to_string();
+            guard.finish(None, Some(message.clone()));
+            return Err(MetadataError {
+                status: None,
+                message,
+            });
+        }
     };
-    guard.finish(status, error);
-    response.map_err(Box::new)
+    let mut tap = guard.respond(response.status(), Some(response.content_type()));
+    let body = match response.into_string() {
+        Ok(body) => body,
+        Err(error) => {
+            let message = format!("reading the reply failed: {error}");
+            tap.fail(message.clone());
+            return Err(failure.unwrap_or(MetadataError {
+                status: None,
+                message,
+            }));
+        }
+    };
+    tap.observe(body.as_bytes());
+    tap.end();
+    match failure {
+        Some(failure) => Err(failure),
+        None => Ok(body),
+    }
 }
 
 /// Fetch the sibling file list for `model_id` from the HuggingFace API, at the
@@ -36,11 +84,7 @@ pub fn fetch_hf_siblings_at(
     revision: Option<&str>,
 ) -> anyhow::Result<Vec<HfSibling>> {
     fetch_hf_siblings_from_response(model_id, revision, |url| {
-        let body = metadata_call(ureq::get(url))
-            .map_err(|e| anyhow::anyhow!("HF API request failed: {e}"))?
-            .into_string()
-            .map_err(|e| anyhow::anyhow!("HF API response read failed: {e}"))?;
-        Ok(body)
+        metadata_call(ureq::get(url)).map_err(|e| anyhow::anyhow!("HF API request failed: {e}"))
     })
 }
 
@@ -79,12 +123,11 @@ const MODEL_CONFIG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 /// repository that is not a Transformers model.
 pub fn fetch_model_config(model_id: &str) -> anyhow::Result<Option<String>> {
     let url = format!("https://huggingface.co/{model_id}/resolve/main/config.json");
-    match metadata_call(ureq::get(&url).timeout(MODEL_CONFIG_TIMEOUT)).map_err(|e| *e) {
-        Ok(response) => response
-            .into_string()
-            .map(Some)
-            .map_err(|e| anyhow::anyhow!("Reading config.json of {model_id} failed: {e}")),
-        Err(ureq::Error::Status(404, _)) => Ok(None),
+    match metadata_call(ureq::get(&url).timeout(MODEL_CONFIG_TIMEOUT)) {
+        Ok(body) => Ok(Some(body)),
+        Err(MetadataError {
+            status: Some(404), ..
+        }) => Ok(None),
         Err(e) => Err(anyhow::anyhow!(
             "Fetching config.json of {model_id} failed: {e}"
         )),
@@ -134,9 +177,7 @@ pub fn search_embedding_models(
 ) -> anyhow::Result<Vec<ModelSearchHit>> {
     let request = model_search_request(query);
     let body = metadata_call(request.timeout(MODEL_SEARCH_TIMEOUT))
-        .map_err(|e| anyhow::anyhow!("HF model search failed: {e}"))?
-        .into_string()
-        .map_err(|e| anyhow::anyhow!("HF model search response read failed: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("HF model search failed: {e}"))?;
     usable_hits(&body, required_files)
 }
 

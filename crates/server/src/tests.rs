@@ -1786,3 +1786,36 @@ fn managed_contract_fixture_matches_the_server_wire_schema() {
         "managed backup must never accept an arbitrary destination"
     );
 }
+
+/// A call to the API is recorded with the reply its caller read, so the HTTP
+/// history shows what a browser was told as well as what it asked.
+#[tokio::test]
+async fn the_http_history_records_what_the_api_answered() {
+    use tower::ServiceExt;
+    wilkes_core::http_history::enable();
+    let (_dir, state) = handler_state();
+    let app = api_router(state, Arc::new(std::sync::RwLock::new(None)));
+    let host = format!("{}.test", uuid::Uuid::new_v4());
+    let request = axum::http::Request::get("/api/settings")
+        .header(header::HOST, &host)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+
+    let call = wilkes_core::http_history::get_calls()
+        .into_iter()
+        .find(|call| call.url == format!("http://{host}/api/settings"))
+        .expect("the call is in the history");
+    let recorded = call.response.expect("the reply is recorded");
+    assert!(recorded.finished);
+    assert_eq!(recorded.bytes_read, body.len() as u64);
+    assert_eq!(recorded.content_type.as_deref(), Some("application/json"));
+    assert_eq!(
+        recorded.body.as_deref(),
+        Some(std::str::from_utf8(&body).unwrap())
+    );
+}

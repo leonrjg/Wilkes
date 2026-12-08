@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SearchApi } from "../services/api";
-import type { HttpCall } from "../lib/types";
+import type { HttpCall, HttpResponseRecord } from "../lib/types";
 import { CopyButton } from "./CopyButton";
 
 interface Props {
@@ -107,10 +107,42 @@ export default function HttpRequestsPanel({ api, isActive }: Props) {
               <dt>Source</dt><dd>{call.source}</dd>
               <dt>Duration</dt><dd>{call.duration_ms === null ? "Waiting for response headers" : `${call.duration_ms} ms`}</dd>
               {call.error && <><dt>Error</dt><dd className="whitespace-pre-wrap text-red-400">{call.error}</dd></>}
+              {call.response && <ResponseDetails response={call.response} />}
             </dl>
           </details>
         ))}
       </div>
     </div>
+  );
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** The body is recorded as the caller reads it, so the size and the state say
+ *  how far that got, and the text is the start of it. */
+function ResponseDetails({ response }: { response: HttpResponseRecord }) {
+  const state = response.finished ? "read to the end" : "not read to the end";
+  return (
+    <>
+      <dt>Response</dt>
+      <dd>{response.content_type ?? "No content type"} · {formatBytes(response.bytes_read)} {state}</dd>
+      <dt>Body</dt>
+      <dd>
+        {response.body === null ? (
+          <span className="text-[var(--text-dim)]">Not text, so not kept</span>
+        ) : response.body === "" ? (
+          <span className="text-[var(--text-dim)]">Empty</span>
+        ) : (
+          <>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-[var(--bg-app)] p-2 font-mono text-[var(--text-main)]">{response.body}</pre>
+            {response.body_truncated && <span className="text-[var(--text-dim)]">Only the first {formatBytes(new TextEncoder().encode(response.body).length)} is kept.</span>}
+          </>
+        )}
+      </dd>
+    </>
   );
 }

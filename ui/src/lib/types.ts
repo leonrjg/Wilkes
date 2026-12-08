@@ -1949,6 +1949,18 @@ export interface HttpCall {
   status: number | null;
   duration_ms: number | null;
   error: string | null;
+  /** What came back after the headers, as far as its reader has read it. */
+  response: HttpResponseRecord | null;
+}
+
+export interface HttpResponseRecord {
+  content_type: string | null;
+  bytes_read: number;
+  /** The start of the body as text; null when the body is not text. */
+  body: string | null;
+  body_truncated: boolean;
+  /** The reader reached the end of the body. */
+  finished: boolean;
 }
 
 // ── Feeds ────────────────────────────────────────────────────────────────────
