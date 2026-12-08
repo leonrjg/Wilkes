@@ -23,10 +23,11 @@ dev-npm: ui-install
 build: ui-install
     cd crates/desktop && cargo tauri build
 
-# Build only Wilkes.app for this Mac: no DMG, unsigned unless APPLE_SIGNING_IDENTITY is set.
+# Build only Wilkes.app for this Mac: no DMG. Ad-hoc signed like CI's unsigned builds
+# unless APPLE_SIGNING_IDENTITY names a real identity.
 # Output: target/release/bundle/macos/Wilkes.app
 build-app: ui-install
-    cd crates/desktop && cargo tauri build --bundles app -- --locked
+    cd crates/desktop && APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" cargo tauri build --bundles app -- --locked
 
 # Run all Rust tests
 test:
