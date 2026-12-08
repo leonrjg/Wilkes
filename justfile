@@ -23,6 +23,11 @@ dev-npm: ui-install
 build: ui-install
     cd crates/desktop && cargo tauri build
 
+# Build only Wilkes.app for this Mac: no DMG, unsigned unless APPLE_SIGNING_IDENTITY is set.
+# Output: target/release/bundle/macos/Wilkes.app
+build-app: ui-install
+    cd crates/desktop && cargo tauri build --bundles app -- --locked
+
 # Run all Rust tests
 test:
     cargo test --workspace
