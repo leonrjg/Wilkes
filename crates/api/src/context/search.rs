@@ -334,6 +334,10 @@ pub struct AppContext {
     pub workspace_path: PathBuf,
     pub bookmarks_path: PathBuf,
     pub(super) embedder: PLMutex<Option<Arc<dyn Embedder>>>,
+    /// Why `embedder` is empty when loading it failed — a remote host that
+    /// did not answer, model files that are gone. Read only while `embedder`
+    /// is `None`; see [`AppContext::loaded_embedder`].
+    pub(super) embedder_unavailable: PLMutex<Option<String>>,
     pub(super) index: PLMutex<Arc<Mutex<Option<SemanticIndex>>>>,
     /// Persistent cache of extracted document metadata, opened lazily. Shared
     /// with the index watcher so renames re-key rather than re-extract.
@@ -551,11 +555,7 @@ impl AppContext {
     ) -> Result<SemanticRuntime, String> {
         self.ensure_no_active_embed_task("Semantic index is currently being built. Please wait.")?;
 
-        let embedder = self
-            .embedder
-            .lock()
-            .clone()
-            .ok_or_else(|| "No semantic index found. Build the index first.".to_string())?;
+        let embedder = self.loaded_embedder("No semantic index found. Build the index first.")?;
         let index_arc = self.index.lock().clone();
         let query_root_canonical =
             std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -599,11 +599,7 @@ impl AppContext {
         settings: &Settings,
     ) -> Result<SemanticRuntime, String> {
         self.ensure_no_active_embed_task("Semantic index is currently being built. Please wait.")?;
-        let embedder = self
-            .embedder
-            .lock()
-            .clone()
-            .ok_or_else(|| "No semantic index found. Build the index first.".to_string())?;
+        let embedder = self.loaded_embedder("No semantic index found. Build the index first.")?;
         let index = self.index.lock().clone();
         let ready = index
             .lock()
@@ -743,7 +739,7 @@ impl AppContext {
                     Err(reason) => {
                         warn!("combined search has no semantic lane: {reason}");
                         catalog_errors.push(format!(
-                            "Combined search found exact matches only — related passages need the semantic index: {reason}"
+                            "Combined search found exact matches only — related passages are unavailable: {reason}"
                         ));
                         (None, None)
                     }

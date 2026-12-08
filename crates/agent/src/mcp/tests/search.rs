@@ -49,7 +49,7 @@ async fn a_reduced_combined_search_says_what_it_could_not_reach() {
     let response = combined_search_response(collected(
         SearchStats {
             errors: vec![
-                "Combined search found exact matches only — related passages need the semantic index: No semantic index found. Build the index first."
+                "Combined search found exact matches only — related passages are unavailable: No semantic index found. Build the index first."
                     .to_string(),
             ],
             ..SearchStats::default()
@@ -69,6 +69,42 @@ async fn a_reduced_combined_search_says_what_it_could_not_reach() {
     // it already has the results of.
     assert!(!response.notes[0].contains("mode='exact'"));
     assert!(response.complete);
+}
+
+#[tokio::test]
+async fn a_combined_search_without_its_embedder_points_at_the_model() {
+    // The index is there and the model is not — a remote embedding host that
+    // is down. Sending the caller to enable the index would be wrong advice.
+    let response = combined_search_response(collected(
+        SearchStats {
+            errors: vec![
+                "Combined search found exact matches only — related passages are unavailable: The embedding model could not be loaded: embedding host http://127.0.0.1:9 is unreachable"
+                    .to_string(),
+            ],
+            ..SearchStats::default()
+        },
+        true,
+    ))
+    .await;
+
+    assert!(
+        response.stats.errors.is_empty(),
+        "{:?}",
+        response.stats.errors
+    );
+    assert_eq!(response.notes.len(), 1);
+    assert!(response.notes[0].contains("is unreachable"));
+    assert!(response.notes[0].ends_with(COMBINED_EMBEDDER_GUIDANCE));
+}
+
+#[test]
+fn a_semantic_search_without_its_embedder_points_at_the_model() {
+    let message =
+        "The embedding model could not be loaded: embedding host http://127.0.0.1:9 is unreachable";
+    let enriched = with_semantic_index_guidance(message.to_string());
+    assert!(enriched.starts_with(message));
+    assert!(enriched.ends_with(SEMANTIC_EMBEDDER_GUIDANCE));
+    assert!(!enriched.contains("enable the semantic index"));
 }
 
 #[tokio::test]

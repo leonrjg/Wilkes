@@ -224,6 +224,7 @@ impl AppContext {
     pub(super) fn detach_semantic_embedder(&self) {
         self.invalidate_topic_tree_cache();
         *self.embedder.lock() = None;
+        *self.embedder_unavailable.lock() = None;
     }
     /// Release the open index. The only reason to is that the index is going
     /// away: no settings toggle owns its residency, because the reading

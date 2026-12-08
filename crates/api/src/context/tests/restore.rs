@@ -243,6 +243,17 @@ async fn test_restore_embedder_with_installer_branches() {
         build_should_fail: false,
     });
     assert!(ctx.restore_embedder_with(install_fail).await.is_none());
+    // A search reports why the model is missing, not that no index exists:
+    // with a remote host that is down, the index is there.
+    let reason = ctx
+        .loaded_embedder("No semantic index found")
+        .err()
+        .unwrap();
+    assert!(
+        reason.starts_with("The embedding model could not be loaded:")
+            && reason.contains("install failed"),
+        "{reason}"
+    );
 
     let unavailable: Arc<dyn EmbedderInstaller> = Arc::new(FakeInstaller {
         install_calls: Arc::new(AtomicUsize::new(0)),
@@ -252,6 +263,14 @@ async fn test_restore_embedder_with_installer_branches() {
         build_should_fail: false,
     });
     assert!(ctx.restore_embedder_with(unavailable).await.is_none());
+    let reason = ctx
+        .loaded_embedder("No semantic index found")
+        .err()
+        .unwrap();
+    assert!(
+        reason.starts_with("The embedding model's files are not installed"),
+        "{reason}"
+    );
 
     let build_fail: Arc<dyn EmbedderInstaller> = Arc::new(FakeInstaller {
         install_calls: Arc::new(AtomicUsize::new(0)),
@@ -270,6 +289,57 @@ async fn test_restore_embedder_with_installer_branches() {
         build_should_fail: false,
     });
     assert!(ctx.restore_embedder_with(ok).await.is_some());
+    // A load that succeeds forgets the earlier failure.
+    assert!(ctx.embedder_unavailable.lock().is_none());
+}
+
+#[tokio::test]
+async fn a_semantic_search_names_the_embedder_that_did_not_load() {
+    let (dir, ctx) = test_ctx();
+    let install_fail: Arc<dyn EmbedderInstaller> = Arc::new(FakeInstaller {
+        install_calls: Arc::new(AtomicUsize::new(0)),
+        build_calls: Arc::new(AtomicUsize::new(0)),
+        available: true,
+        install_should_fail: true,
+        build_should_fail: false,
+    });
+    assert!(ctx.restore_embedder_with(install_fail).await.is_none());
+    crate::commands::settings::update_settings(
+        &ctx.settings_path,
+        serde_json::json!({ "last_directory": dir.path() }),
+    )
+    .await
+    .unwrap();
+
+    let query = SearchQuery {
+        pattern: "test".to_string(),
+        is_regex: false,
+        case_sensitive: false,
+        root: dir.path().to_path_buf(),
+        max_results: 0,
+        respect_gitignore: true,
+        max_file_size: 0,
+        context_lines: 2,
+        mode: SearchMode::Semantic,
+        scope: Default::default(),
+        supported_extensions: vec![],
+        collection_id: None,
+        tag_ids: Vec::new(),
+    };
+    let error = match ctx.clone().start_search(query).await {
+        Err(error) => error,
+        Ok(_) => panic!("a search without its embedder must fail"),
+    };
+    assert!(
+        error.starts_with("The embedding model could not be loaded:"),
+        "{error}"
+    );
+    assert!(!error.contains("No semantic index found"), "{error}");
+
+    // Turning semantic search off releases the embedder and its failure with
+    // it, so a later search is not told about a load nobody is attempting.
+    ctx.detach_semantic_embedder();
+    assert!(ctx.embedder_unavailable.lock().is_none());
 }
 
 #[tokio::test]

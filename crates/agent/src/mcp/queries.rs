@@ -217,12 +217,14 @@ pub(super) async fn search_documents(
             .stats
             .errors
             .into_iter()
-            .partition::<Vec<_>, _>(|error| reports_unavailable_index(error));
-        notes.extend(
-            reductions
-                .into_iter()
-                .map(|reduction| format!("{reduction} {COMBINED_INDEX_GUIDANCE}")),
-        );
+            .partition::<Vec<_>, _>(|error| semantic_unavailability(error).is_some());
+        notes.extend(reductions.into_iter().map(|reduction| {
+            let guidance = match semantic_unavailability(&reduction) {
+                Some(SemanticUnavailable::Embedder) => COMBINED_EMBEDDER_GUIDANCE,
+                _ => COMBINED_INDEX_GUIDANCE,
+            };
+            format!("{reduction} {guidance}")
+        }));
         collected.stats.errors = errors;
     }
     if !collected.complete {
@@ -589,19 +591,54 @@ pub(super) async fn get_related_documents(
 /// its exact lane, so telling it to run an exact search would be telling it to
 /// repeat one it has the results of.
 pub(super) fn with_semantic_index_guidance(message: String) -> String {
-    if reports_unavailable_index(&message) {
-        format!("{message} {SEMANTIC_INDEX_GUIDANCE}")
-    } else {
-        message
+    match semantic_unavailability(&message) {
+        Some(SemanticUnavailable::Index) => format!("{message} {SEMANTIC_INDEX_GUIDANCE}"),
+        Some(SemanticUnavailable::Embedder) => format!("{message} {SEMANTIC_EMBEDDER_GUIDANCE}"),
+        None => message,
     }
 }
 
+/// What a message says is missing for semantic search, when it reports
+/// something missing rather than a fault.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SemanticUnavailable {
+    /// No index, or one not ready for this search.
+    Index,
+    /// The index is there; the model that embeds the query did not load.
+    Embedder,
+}
+
+/// Classify a message as an unavailable index, an unavailable embedding
+/// model, or neither. One classifier, because the two callers — the semantic
+/// mode, which fails, and the combined mode, which reduces — must agree on
+/// which messages are about availability or the same message becomes an error
+/// in one and a note in the other.
+pub(super) fn semantic_unavailability(message: &str) -> Option<SemanticUnavailable> {
+    if reports_unavailable_index(message) {
+        Some(SemanticUnavailable::Index)
+    } else if reports_unavailable_embedder(message) {
+        Some(SemanticUnavailable::Embedder)
+    } else {
+        None
+    }
+}
+
+/// The messages `AppContext::restore_embedder` records when the semantic
+/// index's embedding model does not load.
+fn reports_unavailable_embedder(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "the embedding model could not be loaded",
+        "the embedding model's files are not installed",
+        "the embedding model does not match the semantic index",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 /// Whether a message reports an unavailable semantic index rather than a
-/// fault. One predicate, because the two callers — the semantic mode, which
-/// fails, and the combined mode, which reduces — must agree on which messages
-/// are about the index or the same message becomes an error in one and a note
-/// in the other.
-pub(super) fn reports_unavailable_index(message: &str) -> bool {
+/// fault; see [`semantic_unavailability`].
+fn reports_unavailable_index(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     [
         "no semantic index",

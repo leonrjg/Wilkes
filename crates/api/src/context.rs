@@ -241,6 +241,7 @@ impl AppContext {
             settings_path,
             workspace_path,
             embedder: PLMutex::new(None),
+            embedder_unavailable: PLMutex::new(None),
             index: PLMutex::new(Arc::new(Mutex::new(None))),
             metadata_cache: PLMutex::new(None),
             job_journal: PLMutex::new(None),

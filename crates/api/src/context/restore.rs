@@ -149,6 +149,9 @@ impl AppContext {
             .await?;
         if let Err(error) = index.validate_embedding_space(&embedder.embedding_space_identity()) {
             error!("restore_state: incompatible embedding space: {error:#}");
+            self.record_embedder_unavailable(format!(
+                "The embedding model does not match the semantic index: {error:#}"
+            ));
             return None;
         }
 
@@ -178,6 +181,9 @@ impl AppContext {
                 Ok(installer) => installer,
                 Err(err) => {
                     error!("restore_state: {err}");
+                    self.record_embedder_unavailable(format!(
+                        "The embedding model could not be loaded: {err}"
+                    ));
                     return None;
                 }
             };
@@ -188,16 +194,45 @@ impl AppContext {
         installer: Arc<dyn EmbedderInstaller>,
     ) -> Option<Arc<dyn Embedder>> {
         match self.load_embedder(installer).await {
-            Ok(Some(embedder)) => Some(embedder),
+            Ok(Some(embedder)) => {
+                *self.embedder_unavailable.lock() = None;
+                Some(embedder)
+            }
             Ok(None) => {
                 info!("restore_state: model files absent, skipping");
+                self.record_embedder_unavailable(
+                    "The embedding model's files are not installed; download it from the model \
+                     list in Settings."
+                        .to_string(),
+                );
                 None
             }
             Err(err) => {
                 error!("restore_state: {err:#}");
+                self.record_embedder_unavailable(format!(
+                    "The embedding model could not be loaded: {err:#}"
+                ));
                 None
             }
         }
+    }
+    /// Keep why the semantic index's embedder did not load, so a search that
+    /// needs it says that rather than that no index exists — with a remote
+    /// host that is down, the index is there and the model is what is missing.
+    pub(super) fn record_embedder_unavailable(&self, reason: String) {
+        *self.embedder_unavailable.lock() = Some(reason);
+    }
+    /// The loaded embedder, or why there is none: the recorded load failure
+    /// when there was one, else `missing`.
+    pub(super) fn loaded_embedder(&self, missing: &str) -> Result<Arc<dyn Embedder>, String> {
+        if let Some(embedder) = self.embedder.lock().clone() {
+            return Ok(embedder);
+        }
+        Err(self
+            .embedder_unavailable
+            .lock()
+            .clone()
+            .unwrap_or_else(|| missing.to_string()))
     }
     /// Load an embedder: install (a no-op once the model is cached, and the
     /// probe that settles a model's dimension), confirm its files are there,

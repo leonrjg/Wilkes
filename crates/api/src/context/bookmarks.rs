@@ -212,9 +212,9 @@ impl AppContext {
             });
         }
 
-        let embedder = self.embedder.lock().clone().ok_or_else(|| {
-            "Semantic model unavailable. Build or restore the semantic index first.".to_string()
-        })?;
+        let embedder = self.loaded_embedder(
+            "Semantic model unavailable. Build or restore the semantic index first.",
+        )?;
         let engine = embedder.engine().as_str().to_string();
         let model_id = embedder.model_id().to_string();
         let dimension = embedder.dimension();

@@ -114,9 +114,9 @@ impl AppContext {
         texts: Vec<String>,
         role: EmbedRole,
     ) -> Result<EmbeddedTexts, String> {
-        let embedder = self.embedder.lock().clone().ok_or_else(|| {
-            "Semantic model unavailable. Build or restore the semantic index first.".to_string()
-        })?;
+        let embedder = self.loaded_embedder(
+            "Semantic model unavailable. Build or restore the semantic index first.",
+        )?;
         Self::embed_with(embedder, texts, role).await
     }
     /// Embed `texts` in `role` with `embedder`, and check that what comes back

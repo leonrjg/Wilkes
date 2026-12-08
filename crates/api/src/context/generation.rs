@@ -50,11 +50,7 @@ impl AppContext {
         if !self.is_semantic_ready() {
             return Err("Semantic index is not available".to_string());
         }
-        let embedder = self
-            .embedder
-            .lock()
-            .clone()
-            .ok_or_else(|| "Embedding model is not available".to_string())?;
+        let embedder = self.loaded_embedder("Embedding model is not available")?;
         let index = self.index.lock().clone();
         let generator = self
             .generator
@@ -132,11 +128,7 @@ impl AppContext {
         completion_id: &str,
         feedback: CompletionFeedback,
     ) -> Result<(), String> {
-        let embedder = self
-            .embedder
-            .lock()
-            .clone()
-            .ok_or_else(|| "Embedding model is not available".to_string())?;
+        let embedder = self.loaded_embedder("Embedding model is not available")?;
         let ctx = Arc::clone(self);
         let completion_id = completion_id.to_string();
         let plan = tokio::task::spawn_blocking(move || {

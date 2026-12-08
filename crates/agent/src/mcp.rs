@@ -58,6 +58,11 @@ const SEMANTIC_INDEX_GUIDANCE: &str = "The user can enable the semantic index in
 /// repeat a search it has the results of. What it does not have is the related
 /// passages, and only the user can make those available.
 const COMBINED_INDEX_GUIDANCE: &str = "These results carry exact matches only; related passages need the semantic index, which the user can enable in Wilkes Settings.";
+/// The index exists but the model that embeds queries for it did not load —
+/// most often a remote embedding host that is not answering. Enabling the
+/// index would not help; the model is what the user has to look at.
+const SEMANTIC_EMBEDDER_GUIDANCE: &str = "The user can check the embedding model in Wilkes Settings. Use exact search with mode='exact' instead in the meantime.";
+const COMBINED_EMBEDDER_GUIDANCE: &str = "These results carry exact matches only; related passages need the embedding model, which the user can check in Wilkes Settings.";
 const EXTERNAL_DOCUMENT_PATH_REQUIRED: &str =
     "External Wilkes MCP does not default document tools to the active document; pass path explicitly after reading list_context.";
 const WORKSPACE_DOCUMENT_PATH_REQUIRED: &str =
