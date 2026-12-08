@@ -37,7 +37,17 @@ function formatBytes(bytes: number): string {
  * because these are facts to skim past, not to read.
  */
 function MetaLine({ parts }: { parts: (string | null | undefined | false)[] }) {
-  const shown = parts.filter((part): part is string => typeof part === "string" && part !== "");
+  const shown: string[] = [];
+  for (const part of parts) {
+    if (typeof part !== "string" || part === "") continue;
+    // A fact the line has already said is not said again: a feed's row names
+    // the feed and the full date first, and the work then repeats the feed as
+    // its venue and the date as its year. Matched as a whole word, so "en"
+    // is not taken for said by "Open access".
+    const said = new RegExp(`(^|[\\s·,])${part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[\\s·,])`);
+    if (said.test(shown.join(" · "))) continue;
+    shown.push(part);
+  }
   if (shown.length === 0) return null;
   const text = shown.join(" · ");
   return (
@@ -241,13 +251,15 @@ function ResultImage({ url, title }: { url: string; title: string }) {
         aria-label={`Show image for ${title}`}
         className="shrink-0 cursor-zoom-in rounded border border-transparent hover:border-[var(--border-strong)]"
       >
+        {/* As tall as the picture is at this width, up to a cover's height: a
+            landscape picture in a cover-shaped box left the row half empty. */}
         <img
           src={url}
           alt={`Image for ${title}`}
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
-          className="h-20 w-14 rounded object-contain"
+          className="block h-auto max-h-20 w-14 rounded object-contain"
         />
       </button>
       {viewing && (
@@ -405,9 +417,12 @@ export default function CatalogueCandidate({
         <ResultImage key={work.image_url} url={work.image_url} title={title} />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {/* The title takes the row's whole width and the buttons sit beside the
+            facts under it: beside the title they squeezed it into a column a
+            few words wide, and the title is what the row is read by. */}
+        <RowTitle title={title} onOpen={() => setDetailsOpen(true)} />
         <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <RowTitle title={title} onOpen={() => setDetailsOpen(true)} />
+          <div className="min-w-0 flex-1">
             {/* What a person chooses by comes first — when, how cited, whether it
                 can be had — because the line is clamped at two lines and a long
                 author list used to push the citations and the access out of view. A

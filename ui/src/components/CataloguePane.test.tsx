@@ -455,7 +455,8 @@ describe("CataloguePane", () => {
     submit("python lists");
     await screen.findByText("Python 3.12");
     expect(screen.getByText("The language reference and standard library.")).toBeTruthy();
-    expect(screen.getByText("Programming · PSF · PSF")).toBeTruthy();
+    // Authors and publisher are both "PSF"; the line says it once.
+    expect(screen.getByText("Programming · PSF")).toBeTruthy();
     expect(screen.getByText(/No downloadable copy/)).toBeTruthy();
   });
 

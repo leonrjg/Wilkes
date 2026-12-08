@@ -1,6 +1,6 @@
 import { Tooltip } from "@leonrjg/wilkes-reader";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, Plus, RefreshCw, Square, Trash2, X } from "react-feather";
+import { Download, Plus, RefreshCw, Square, Trash2, X } from "react-feather";
 import type { BrowseRequest, Feed, FeedItem, OfferedFeed } from "../lib/types";
 import { api } from "../services";
 import { configuredLibraryRoots } from "../lib/configuredRoots";
@@ -491,12 +491,14 @@ function Inbox({ readOnly }: { readOnly: boolean }) {
 }
 
 /** When an item is from: the date its source gave, or — never a guess — when
- *  Wilkes first saw it. */
+ *  Wilkes first saw it. Unbreakable, so a wrapped line does not split it
+ *  into "7" and "Dec 2026". */
 function itemDate(item: FeedItem): string {
-  if (item.published !== null) {
-    return formatTimestampFullDate(Date.parse(item.published)) ?? item.published.slice(0, 10);
-  }
-  return `first seen ${formatTimestampFullDate(item.first_seen_at_ms) ?? ""}`.trim();
+  const date =
+    item.published !== null
+      ? (formatTimestampFullDate(Date.parse(item.published)) ?? item.published.slice(0, 10))
+      : `first seen ${formatTimestampFullDate(item.first_seen_at_ms) ?? ""}`.trim();
+  return date.replace(/ /g, "\u00a0");
 }
 
 function InboxRow({ item, feedName, readOnly }: { item: FeedItem; feedName: string; readOnly: boolean }) {
@@ -524,9 +526,16 @@ function InboxRow({ item, feedName, readOnly }: { item: FeedItem; feedName: stri
             aria-label={`Import ${title}`}
             disabled={importing}
             onClick={() => run(false)}
-            className="inline-flex h-[22px] items-center gap-1 rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-1.5 text-[10px] font-bold text-[var(--text-main)] hover:bg-[var(--bg-active)] disabled:opacity-50"
+            className="flex h-[26px] w-[26px] items-center justify-center rounded border border-[var(--border-main)] bg-[var(--bg-app)] text-[var(--text-main)] transition-colors hover:bg-[var(--bg-active)] disabled:opacity-50"
           >
-            <Check size={11} /> {importing ? "Importing…" : "Import"}
+            {importing ? (
+              <span
+                aria-label="Importing"
+                className="h-[11px] w-[11px] animate-spin rounded-full border border-current border-t-transparent"
+              />
+            ) : (
+              <Download size={12} />
+            )}
           </button>
         </Tooltip>
       )}
@@ -536,7 +545,7 @@ function InboxRow({ item, feedName, readOnly }: { item: FeedItem; feedName: stri
           aria-label={`Dismiss ${title}`}
           disabled={importing}
           onClick={() => void dismiss(item.id).catch((error) => setFailure(`${error}`))}
-          className="inline-flex h-[22px] w-[22px] items-center justify-center rounded text-[var(--text-dim)] hover:text-[var(--text-main)] disabled:opacity-50"
+          className="flex h-[26px] w-[22px] items-center justify-center rounded text-[var(--text-dim)] transition-colors hover:text-[var(--text-main)] disabled:opacity-50"
         >
           <X size={12} />
         </button>
@@ -545,7 +554,7 @@ function InboxRow({ item, feedName, readOnly }: { item: FeedItem; feedName: stri
   );
 
   return (
-    <div className="py-0.5">
+    <div>
       <CatalogueCandidate
         provider={`feed:${item.feed_id}`}
         work={item.work}
@@ -553,40 +562,42 @@ function InboxRow({ item, feedName, readOnly }: { item: FeedItem; feedName: stri
         refinable={false}
         actions={actions}
       />
-      <div className="flex flex-col gap-0.5 pb-1 text-[10px] leading-snug">
-        {item.preview_only && (
-          <p className="text-amber-500">
-            Preview only: the page shows the start of a paid post, so it is not imported.
-          </p>
-        )}
-        {item.held && <p className="text-[var(--text-dim)]">Already in the library.</p>}
-        {item.imported_path !== null && (
-          <button
-            type="button"
-            onClick={() => openFile(item.imported_path!)}
-            className="self-start text-[var(--accent-blue)] hover:underline"
-          >
-            Open the imported file
-          </button>
-        )}
-        {failure !== null && (
-          <Failure>
-            {failure}
-            {missingPicture && !readOnly && (
-              <>
-                {" "}
-                <button
-                  type="button"
-                  onClick={() => run(true)}
-                  className="font-bold text-[var(--accent-blue)] hover:underline"
-                >
-                  Import without it
-                </button>
-              </>
-            )}
-          </Failure>
-        )}
-      </div>
+      {(item.preview_only || item.held || item.imported_path !== null || failure !== null) && (
+        <div className="flex flex-col gap-0.5 pb-1.5 text-[10px] leading-snug">
+          {item.preview_only && (
+            <p className="text-amber-500">
+              Preview only: the page shows the start of a paid post, so it is not imported.
+            </p>
+          )}
+          {item.held && <p className="text-[var(--text-dim)]">Already in the library.</p>}
+          {item.imported_path !== null && (
+            <button
+              type="button"
+              onClick={() => openFile(item.imported_path!)}
+              className="self-start text-[var(--accent-blue)] hover:underline"
+            >
+              Open the imported file
+            </button>
+          )}
+          {failure !== null && (
+            <Failure>
+              {failure}
+              {missingPicture && !readOnly && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={() => run(true)}
+                    className="font-bold text-[var(--accent-blue)] hover:underline"
+                  >
+                    Import without it
+                  </button>
+                </>
+              )}
+            </Failure>
+          )}
+        </div>
+      )}
     </div>
   );
 }
