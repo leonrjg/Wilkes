@@ -279,9 +279,11 @@
       if (!(element instanceof Element)) return;
       const answer = describe(role, element, items);
       stop();
+      // The page's own address, which a page that changes tabs by script
+      // (Substack's Posts) has moved on to without loading anew.
       state = answer.error
         ? { status: "failed", role, error: answer.error }
-        : { status: "picked", role, ...answer };
+        : { status: "picked", role, page: location.href, ...answer };
     };
     const key = (event) => {
       if (event.key !== "Escape") return;

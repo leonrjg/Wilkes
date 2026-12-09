@@ -67,6 +67,8 @@ describe("the maker's picker", () => {
       count: 3,
       found: 3,
       sample: "Item 2",
+      // Where the page is, whatever the pane last loaded.
+      page: location.href,
     });
     // Answered once.
     expect(maker().take()).toEqual({ status: "idle" });

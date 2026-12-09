@@ -514,7 +514,7 @@ fn place(webview: &Webview, bounds: &PaneBounds) -> Result<(), String> {
 
 /// The size the agent's pane lays pages out at while nobody watches: a
 /// browser window's, so a page shows the layout it would show the user.
-const UNSEEN_SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 900.0);
+pub(crate) const UNSEEN_SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 900.0);
 
 /// Make `pane` in `window`, showing `url`, at `bounds` -- or, without them,
 /// hidden at a browser window's size, for the agent to use unwatched.
@@ -630,6 +630,9 @@ pub async fn browser_pane_show(
     let url = url.as_deref().map(web_url).transpose()?;
     if let (PaneKind::Agent, Some(url)) = (kind, &url) {
         crate::agent_browser::opening(window.app_handle(), url);
+    }
+    if kind == PaneKind::Agent {
+        crate::agent_browser::watching(window.app_handle(), true);
     }
     if let Ok(webview) = pane(&window, kind) {
         if let Some(url) = url {
@@ -764,6 +767,9 @@ pub async fn browser_pane_clear_data(window: Window, kind: PaneKind) -> Result<(
 #[tauri::command]
 pub async fn browser_pane_close(window: Window, kind: PaneKind) -> Result<(), String> {
     let id = PaneId::of(&window, kind)?;
+    if kind == PaneKind::Agent {
+        crate::agent_browser::watching(window.app_handle(), false);
+    }
     let Ok(webview) = pane(&window, kind) else {
         return Ok(());
     };

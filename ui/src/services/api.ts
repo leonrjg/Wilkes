@@ -148,6 +148,9 @@ export type MakerPickState =
       /** The next page's address, for the next-page link. */
       href?: string | null;
       sample?: string | null;
+      /** The address of the page it was picked on, as the page has it: a tab
+       *  switched to by script has one the pane never loaded. */
+      page?: string | null;
     };
 
 /** One field as the maker's preview reads the page by it. */

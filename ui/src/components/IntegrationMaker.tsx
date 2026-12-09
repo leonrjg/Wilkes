@@ -131,9 +131,20 @@ export default function IntegrationMaker({ takenIds, onClose, onDone }: Integrat
       setError(state.error);
       return;
     }
-    const here = url;
+    // Where the page says it is: a tab it switched to by script (Substack's
+    // Posts) has an address the pane never loaded, which is the one to read.
+    const here = state.page ?? url;
+    if (state.page && state.page !== url) useMakerBrowserStore.setState({ url: state.page });
+    if (state.role !== "record" && listingUrl && here !== listingUrl) {
+      setError("That was picked on another page than the entries were. Go back to it, or pick the entry again here.");
+      return;
+    }
     if (state.role === "next") {
-      if (!state.href || !listingUrl) return;
+      if (!state.href) return;
+      if (!listingUrl) {
+        setError("Pick an entry of the list before the link to the next page.");
+        return;
+      }
       const found = pagingFrom(listingUrl, state.href);
       if (typeof found === "string") {
         setError(found);
@@ -166,10 +177,6 @@ export default function IntegrationMaker({ takenIds, onClose, onDone }: Integrat
     setError(null);
     if (!url) {
       setError("Open the site's listing first.");
-      return;
-    }
-    if (listingUrl && url !== listingUrl && role !== "record") {
-      setError("Go back to the page the entries were picked on, or pick the entry again here.");
       return;
     }
     stopPolling();

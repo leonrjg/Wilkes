@@ -24,6 +24,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -169,6 +170,10 @@ pub struct AgentState {
     shown: Mutex<Option<Url>>,
     /// One operation at a time.
     turn: tokio::sync::Mutex<()>,
+    /// The user has the pane open, to watch or to take over: it is where they
+    /// put it, at the size they gave it. Otherwise it is hidden, and lays
+    /// pages out at a browser window's size.
+    watched: AtomicBool,
 }
 
 /// The page in the agent's pane: the HTTP status its document was answered
@@ -233,6 +238,14 @@ pub(crate) fn response_arrived(app: &AppHandle, pane: &PaneId, response: Respons
             mime_type: response.mime_type,
         };
     }
+}
+
+/// Whether the user has the agent's pane open. While they do, it keeps the
+/// size the page gives it; while they do not, it is sized for pages again.
+pub(crate) fn watching(app: &AppHandle, watched: bool) {
+    app.state::<AgentState>()
+        .watched
+        .store(watched, Ordering::Relaxed);
 }
 
 /// The user opened `url` in the agent's pane from its address bar: what it
@@ -466,6 +479,16 @@ impl DesktopAgentBrowser {
         url: &Url,
         claim: Option<&ClaimGuard<'_>>,
     ) -> Result<(), String> {
+        // A hidden pane keeps the size it was last shown at, which may be a
+        // narrow dock: a site lays out for that, and its narrow layout can
+        // leave out what its wide one shows (Substack drops its posts'
+        // subtitles below 600 pixels). Nobody watching, it is a browser
+        // window's size again.
+        if !self.state().watched.load(Ordering::Relaxed) {
+            webview
+                .set_size(crate::browser_pane::UNSEEN_SIZE)
+                .map_err(|e| e.to_string())?;
+        }
         *self.state().page.lock().unwrap() = PageState::default();
         *self.state().opened.lock().unwrap() = Some(url.clone());
         let loaded = self.expect_load();

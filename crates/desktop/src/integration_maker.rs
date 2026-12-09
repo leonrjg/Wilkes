@@ -104,6 +104,11 @@ pub struct Picked {
     /// What was picked holds, as the integration would read it.
     #[serde(default)]
     pub sample: Option<String>,
+    /// The address of the page it was picked on, as the page has it now: a
+    /// tab a page switched to by script has an address the pane never
+    /// loaded.
+    #[serde(default)]
+    pub page: Option<String>,
 }
 
 /// How the pick started last stands. One that ended is answered once.
@@ -188,7 +193,7 @@ mod tests {
     #[test]
     fn the_pages_answers_are_read() {
         let picked: PickState = serde_json::from_str(
-            r#"{"status":"picked","role":"title","items":"ul > li","path":"h3 > a","attribute":null,"count":20,"found":20,"sample":"A title"}"#,
+            r#"{"status":"picked","role":"title","items":"ul > li","path":"h3 > a","attribute":null,"count":20,"found":20,"sample":"A title","page":"https://site.test/list"}"#,
         )
         .unwrap();
         assert_eq!(
@@ -201,6 +206,7 @@ mod tests {
                     count: Some(20),
                     found: Some(20),
                     sample: Some("A title".into()),
+                    page: Some("https://site.test/list".into()),
                     ..Picked::default()
                 }
             }

@@ -111,6 +111,31 @@ describe("IntegrationMaker", () => {
     vi.useRealTimers();
   });
 
+  it("reads the listing where the page says it is, after a tab it switched to by script", async () => {
+    const onDone = vi.fn();
+    await act(async () => {
+      render(<IntegrationMaker takenIds={[]} onClose={() => {}} onDone={onDone} />);
+    });
+    // The pane loaded the profile; its Posts tab changed the address by script.
+    act(() => useMakerBrowserStore.getState().applyPageEvent({ kind: "loaded", url: "https://substack.com/@writer" }));
+    fireEvent.change(screen.getByPlaceholderText("Journal: latest articles"), { target: { value: "Writer" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Pick Title" }));
+    });
+    await answer({
+      status: "picked",
+      role: "title",
+      items: "div.post",
+      path: "div.title",
+      attribute: null,
+      page: "https://substack.com/@writer/posts",
+    });
+    expect(useMakerBrowserStore.getState().url).toBe("https://substack.com/@writer/posts");
+    fireEvent.click(screen.getByRole("button", { name: "Check and save" }));
+    expect(onDone.mock.calls[0][0]).toContain('path = "/@writer/posts"');
+    vi.useRealTimers();
+  });
+
   it("closes with its browser", async () => {
     const onClose = vi.fn();
     await act(async () => {
