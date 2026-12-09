@@ -62,8 +62,8 @@ describe("the maker's picker", () => {
     expect(picked).toMatchObject({
       status: "picked",
       role: "title",
-      items: "#main > ul.results > li.article",
-      path: "h3 > a.title > span",
+      items: "li.article",
+      path: "span",
       count: 3,
       found: 3,
       sample: "Item 2",
@@ -73,10 +73,10 @@ describe("the maker's picker", () => {
   });
 
   it("takes a link's or a picture's address from the element it is in", () => {
-    const items = "#main > ul.results > li.article";
+    const items = "li.article";
     maker().start("link", "Link", items);
     click(document.querySelector("li span")!);
-    expect(maker().take()).toMatchObject({ path: "h3 > a.title", attribute: "href", found: 3 });
+    expect(maker().take()).toMatchObject({ path: "a.title", attribute: "href", found: 3 });
 
     maker().start("image", "Image", items);
     click(document.querySelector("li img")!);
@@ -90,7 +90,7 @@ describe("the maker's picker", () => {
   it("picks an entry as the repeated element around the click, and the next page's address", () => {
     maker().start("record", "Entry", null);
     click(document.querySelector("li:nth-child(3) p")!);
-    expect(maker().take()).toMatchObject({ status: "picked", items: "#main > ul.results > li.article", count: 3 });
+    expect(maker().take()).toMatchObject({ status: "picked", items: "li.article", count: 3 });
 
     maker().start("next", "Next page", null);
     click(document.querySelector("a.next")!);
@@ -112,7 +112,7 @@ describe("the maker's picker", () => {
   });
 
   it("says what the page holds by what was picked", () => {
-    const preview = maker().preview("#main > ul.results > li.article", [
+    const preview = maker().preview("li.article", [
       { name: "title", path: "h3 > a.title", attribute: null },
       { name: "download", path: "a.pdf", attribute: "href" },
       { name: "missing", path: "time", attribute: null },
@@ -122,5 +122,18 @@ describe("the maker's picker", () => {
     expect(preview.fields.download.sample).toBe("http://localhost:3000/item/1.pdf");
     expect(preview.fields.missing).toEqual({ found: 0, sample: null });
     expect(document.querySelectorAll('[data-wilkes-maker="record"]')).toHaveLength(3);
+  });
+
+  it("shortens a selector only as far as it still finds exactly the same elements", () => {
+    page(`<ul class="results">${[1, 2]
+      .map(
+        (n) => `<li class="article"><a class="title" href="/${n}">T${n}</a>
+        <ul class="authors"><li>A${n}</li><li>B${n}</li></ul><ul class="tags"><li>tag</li></ul></li>`,
+      )
+      .join("")}</ul>`);
+    // Clicking the author list takes its items, and not the tags' items too.
+    maker().start("authors", "Authors", "li.article");
+    click(document.querySelector("ul.authors")!);
+    expect(maker().take()).toMatchObject({ path: "ul.authors > li", sample: "A1", found: 2 });
   });
 });

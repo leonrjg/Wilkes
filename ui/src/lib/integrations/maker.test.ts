@@ -14,6 +14,19 @@ describe("pagingFrom", () => {
     });
   });
 
+  it("keeps what else the next page's link adds, around the one number that counts", () => {
+    expect(
+      pagingFrom(
+        "https://www.nature.com/nature/research-articles",
+        "https://www.nature.com/nature/research-articles?searchType=journalSearch&sort=PubDate&page=2",
+      ),
+    ).toEqual({
+      kind: "page",
+      template: "https://www.nature.com/nature/research-articles?searchType=journalSearch&sort=PubDate&page={page}",
+      step: null,
+    });
+  });
+
   it("reads an offset as pages of the step between two", () => {
     expect(pagingFrom("https://site.test/s?q=x", "https://site.test/s?q=x&start=20")).toEqual({
       kind: "offset",

@@ -39,36 +39,60 @@
     return element.tagName.toLowerCase() + classes.map((name) => `.${escape(name)}`).join("");
   };
 
-  // From `ancestor` (not included) down to `element`.
-  const relativePath = (ancestor, element) => {
-    const steps = [];
-    for (let node = element; node && node !== ancestor; node = node.parentElement) {
-      steps.unshift(stepOf(node));
-    }
-    return steps.join(" > ");
-  };
-
-  // From the nearest ancestor with an id of its own, or the body, down to
-  // `element`, without the place of each step among its siblings: the
-  // selector of every element in the same place in the same kind of record.
-  const pagePath = (element) => {
-    const steps = [];
-    for (let node = element; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
-      if (node !== element && node.id && /^[A-Za-z][\w-]*$/.test(node.id) && document.querySelectorAll(`#${escape(node.id)}`).length === 1) {
-        steps.unshift(`#${escape(node.id)}`);
-        return steps.join(" > ");
-      }
-      steps.unshift(stepOf(node));
-    }
-    return steps.join(" > ");
-  };
-
   const all = (selector, root = document) => {
     try {
       return [...root.querySelectorAll(selector)];
     } catch {
       return [];
     }
+  };
+
+  // The shortest ending of `steps` that `holds`: a selector with no more of
+  // the page's wrappers in it than it needs, so a site that moves its
+  // wrappers around keeps being read.
+  const shortest = (steps, holds) => {
+    for (let k = 1; k < steps.length; k += 1) {
+      const candidate = steps.slice(-k).join(" > ");
+      if (holds(candidate)) return candidate;
+    }
+    return steps.join(" > ");
+  };
+
+  const sameElements = (a, b) => a.length === b.length && a.every((one, index) => one === b[index]);
+
+  // From `ancestor` (not included) down to `element`: the shortest selector
+  // that finds `element` first inside `ancestor`, and in every entry exactly
+  // what the whole path finds there.
+  const relativePath = (ancestor, element, entries = []) => {
+    const steps = [];
+    for (let node = element; node && node !== ancestor; node = node.parentElement) {
+      steps.unshift(stepOf(node));
+    }
+    const full = steps.join(" > ");
+    const found = entries.map((entry) => all(full, entry));
+    return shortest(
+      steps,
+      (candidate) =>
+        all(candidate, ancestor)[0] === element &&
+        entries.every((entry, index) => sameElements(all(candidate, entry), found[index])),
+    );
+  };
+
+  // From the nearest ancestor with an id of its own, or the body, down to
+  // `element`, without the place of each step among its siblings: the
+  // selector of every element in the same place in the same kind of record,
+  // shortened to what selects exactly those.
+  const pagePath = (element) => {
+    const steps = [];
+    for (let node = element; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      if (node !== element && node.id && /^[A-Za-z][\w-]*$/.test(node.id) && document.querySelectorAll(`#${escape(node.id)}`).length === 1) {
+        steps.unshift(`#${escape(node.id)}`);
+        break;
+      }
+      steps.unshift(stepOf(node));
+    }
+    const same = all(steps.join(" > "));
+    return shortest(steps, (candidate) => sameElements(all(candidate), same));
   };
 
   // The record `element` is in: the nearest ancestor that is one of several
@@ -130,7 +154,14 @@
       if (!link) return { error: "That is not a link. Click the link to the next page." };
       return { href: String(link.href), sample: text(link).slice(0, 80) };
     }
-    const picked = target(role, element);
+    let picked = target(role, element);
+    // A list of authors clicked whole is read as its items, each one a name.
+    if (picked && role === "authors") {
+      const children = [...picked.children];
+      if (children.length >= 2 && children.every((child) => stepOf(child) === stepOf(children[0]))) {
+        picked = children[0];
+      }
+    }
     if (!picked) {
       const wanted = ATTRIBUTE_ROLES[role].closest === "img" ? "a picture" : "a link";
       return { error: `That is not ${wanted}. Click ${wanted} inside an entry.` };
@@ -146,8 +177,8 @@
       recordSelector = pagePath(record);
     }
     const attribute = ATTRIBUTE_ROLES[role]?.attribute ?? null;
-    const path = record === picked ? ":scope" : relativePath(record, picked);
     const records = all(recordSelector);
+    const path = record === picked ? ":scope" : relativePath(record, picked, records);
     const found = path === ":scope" ? records.length : records.filter((one) => all(path, one).length > 0).length;
     return {
       items: recordSelector,

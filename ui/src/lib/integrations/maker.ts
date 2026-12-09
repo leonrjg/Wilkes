@@ -129,15 +129,17 @@ export function pagingFrom(current: string, next: string): Paging | string {
   if (here.pathname === there.pathname) {
     const mine = parameters(here.search);
     const theirs = parameters(there.search);
-    const changed = theirs.filter((parameter) => {
+    // The one number that changed is the page. Anything else the next page's
+    // link adds or changes (Nature's adds its sort) is kept as the link says
+    // it, since every page is asked by that link's address.
+    const counters = theirs.filter((parameter) => {
       const before = mine.find((candidate) => candidate.key === parameter.key);
-      return before?.value !== parameter.value;
+      return before?.value !== parameter.value && isCount(parameter.value);
     });
-    const dropped = mine.filter((parameter) => !theirs.some((candidate) => candidate.key === parameter.key));
-    if (changed.length !== 1 || dropped.length > 0 || !isCount(changed[0].value)) {
+    if (counters.length !== 1) {
       return "The next page's address differs from this one's in more than a page number.";
     }
-    const counter = changed[0];
+    const counter = counters[0];
     const before = mine.find((candidate) => candidate.key === counter.key)?.value ?? null;
     if (before !== null && !isCount(before)) return "The page number in this page's address is not a number.";
     const how = numbering(before, Number(counter.value));
