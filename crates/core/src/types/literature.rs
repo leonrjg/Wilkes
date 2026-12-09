@@ -167,7 +167,8 @@ pub struct ResolvedLiteratureDownload {
 }
 
 /// How a selected result becomes files: a URL for the one existing
-/// downloader, or a program a manifest names that writes them itself.
+/// downloader, a URL the app's browser downloads (for a provider read through
+/// it), or a program a manifest names that writes them itself.
 ///
 /// Deliberately not serializable. A program and its arguments are produced
 /// from a saved manifest and run by the backend that produced them; no client
@@ -175,6 +176,9 @@ pub struct ResolvedLiteratureDownload {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DownloadPlan {
     Fetch(ResolvedLiteratureDownload),
+    /// Downloaded in the app's browser, through its own session, as the page
+    /// the address was found on was read.
+    Browser(ResolvedLiteratureDownload),
     Run(ProgramRun),
 }
 

@@ -1,0 +1,424 @@
+// The integration maker: a browser on the site the user wants to follow, and
+// beside it what an integration of it needs. The user opens the site's
+// listing, picks an entry and then each part of it by clicking it in the page,
+// clicks the link to the next page to say how its pages are numbered, and sets
+// what is not an element of the page. What comes out is a manifest read
+// through Wilkes's own browser, handed to the integrations editor to check and
+// save like any other: the maker saves nothing itself.
+import { useEffect, useRef, useState } from "react";
+import { Crosshair, Loader, X } from "react-feather";
+import { api } from "../services";
+import type { MakerPickState, MakerPreview, MakerPreviewField, MakerRole } from "../services/api";
+import { useBrowserPageEvents, useMakerBrowserStore } from "../stores/useBrowserStore";
+import {
+  MAKER_FIELDS,
+  makerManifest,
+  pagingFrom,
+  type MakerField,
+  type Paging,
+  type PickedField,
+} from "../lib/integrations/maker";
+import {
+  BUTTON_CLASS,
+  CHECKBOX_CLASS,
+  ERROR_TEXT_CLASS,
+  FIELD_LABEL_CLASS,
+  GHOST_BUTTON_CLASS,
+  INPUT_CLASS,
+} from "../lib/integrations/styles";
+import BrowserPane from "./BrowserPane";
+
+/** How often a pick in progress is asked about. */
+const PICK_POLL_MS = 300;
+
+interface IntegrationMakerProps {
+  /** Ids already taken, which the new one keeps apart from. */
+  takenIds: string[];
+  onClose: () => void;
+  /** The manifest the picks came to, for the editor to check and save. */
+  onDone: (manifest: string) => void;
+}
+
+const PREVIEW_FIELD_NAMES: Record<MakerField, string> = {
+  title: "title",
+  link: "link",
+  image: "image",
+  description: "description",
+  authors: "authors",
+  date: "date",
+  download: "download",
+};
+
+function roleLabel(role: MakerRole): string {
+  if (role === "record") return "Entry";
+  if (role === "next") return "Next page";
+  return MAKER_FIELDS.find((field) => field.role === role)?.label ?? role;
+}
+
+export default function IntegrationMaker({ takenIds, onClose, onDone }: IntegrationMakerProps) {
+  useBrowserPageEvents("maker");
+  const url = useMakerBrowserStore((s) => s.url);
+  const paneOpen = useMakerBrowserStore((s) => s.paneOpen);
+
+  const [name, setName] = useState("");
+  const [listingUrl, setListingUrl] = useState<string | null>(null);
+  const [items, setItems] = useState<string | null>(null);
+  const [fields, setFields] = useState<Partial<Record<MakerField, PickedField>>>({});
+  const [paging, setPaging] = useState<Paging | null>(null);
+  const [pageSize, setPageSize] = useState<number | null>(null);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [readAll, setReadAll] = useState(false);
+  const [picking, setPicking] = useState<MakerRole | null>(null);
+  const [preview, setPreview] = useState<MakerPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const polling = useRef<number | null>(null);
+
+  // The pane opens empty, for the user to say where the listing is; closing
+  // it, from its own close button, closes the maker.
+  useEffect(() => {
+    useMakerBrowserStore.setState({ paneOpen: true, request: null, url: null, title: null });
+    return () => useMakerBrowserStore.getState().closePane();
+  }, []);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (paneOpen) wasOpen.current = true;
+    else if (wasOpen.current) onClose();
+  }, [paneOpen, onClose]);
+
+  const stopPolling = () => {
+    if (polling.current !== null) window.clearInterval(polling.current);
+    polling.current = null;
+  };
+  useEffect(
+    () => () => {
+      stopPolling();
+      api.integrationMakerCancelPick?.().catch((e) => console.error("integration maker: could not stop picking", e));
+    },
+    [],
+  );
+
+  const previewFields = (from: Partial<Record<MakerField, PickedField>>): MakerPreviewField[] =>
+    (Object.entries(from) as [MakerField, PickedField][]).map(([role, field]) => ({
+      name: PREVIEW_FIELD_NAMES[role],
+      path: field.path,
+      attribute: field.attribute,
+    }));
+
+  const refreshPreview = async (nextItems: string | null, nextFields: Partial<Record<MakerField, PickedField>>) => {
+    if (!nextItems) {
+      setPreview(null);
+      return;
+    }
+    try {
+      setPreview((await api.integrationMakerPreview?.(nextItems, previewFields(nextFields))) ?? null);
+    } catch (e) {
+      console.error("integration maker: preview failed", e);
+      setError(`The page could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  // A pick's answer, put where it belongs.
+  const settle = (state: MakerPickState) => {
+    if (state.status === "waiting") return;
+    stopPolling();
+    setPicking(null);
+    if (state.status === "idle") {
+      setError("The page changed before anything was picked. Pick again on the listing.");
+      return;
+    }
+    if (state.status === "cancelled") return;
+    if (state.status === "failed") {
+      setError(state.error);
+      return;
+    }
+    const here = url;
+    if (state.role === "next") {
+      if (!state.href || !listingUrl) return;
+      const found = pagingFrom(listingUrl, state.href);
+      if (typeof found === "string") {
+        setError(found);
+        return;
+      }
+      setPaging(found);
+      setPageSize(found.kind === "offset" ? found.step : (preview?.records ?? pageSize));
+      return;
+    }
+    if (state.role === "record") {
+      if (!state.items) return;
+      // Fields were found inside the entries picked before; another kind of
+      // entry has other insides.
+      setItems(state.items);
+      setFields({});
+      setListingUrl(here);
+      void refreshPreview(state.items, {});
+      return;
+    }
+    if (!state.path || !state.items) return;
+    const nextItems = items ?? state.items;
+    const nextFields = { ...fields, [state.role]: { path: state.path, attribute: state.attribute ?? null } };
+    setItems(nextItems);
+    setFields(nextFields);
+    if (!listingUrl) setListingUrl(here);
+    void refreshPreview(nextItems, nextFields);
+  };
+
+  const pick = async (role: MakerRole) => {
+    setError(null);
+    if (!url) {
+      setError("Open the site's listing first.");
+      return;
+    }
+    if (listingUrl && url !== listingUrl && role !== "record") {
+      setError("Go back to the page the entries were picked on, or pick the entry again here.");
+      return;
+    }
+    stopPolling();
+    try {
+      await api.integrationMakerPick?.(role, roleLabel(role), role === "record" || role === "next" ? null : items);
+    } catch (e) {
+      setError(`Picking could not start: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    setPicking(role);
+    polling.current = window.setInterval(() => {
+      api
+        .integrationMakerTakePick?.()
+        .then((state) => state && settle(state))
+        .catch((e) => {
+          stopPolling();
+          setPicking(null);
+          setError(`The pick could not be read: ${e instanceof Error ? e.message : String(e)}`);
+        });
+    }, PICK_POLL_MS);
+  };
+
+  const cancelPick = () => {
+    stopPolling();
+    setPicking(null);
+    api.integrationMakerCancelPick?.().catch((e) => console.error("integration maker: could not stop picking", e));
+  };
+
+  const clearField = (role: MakerField) => {
+    const { [role]: _, ...rest } = fields;
+    setFields(rest);
+    void refreshPreview(items, rest);
+  };
+
+  const finish = () => {
+    setError(null);
+    if (!listingUrl || !items) {
+      setError("Pick an entry of the list first.");
+      return;
+    }
+    try {
+      onDone(
+        makerManifest(
+          {
+            name,
+            listingUrl,
+            items,
+            fields,
+            searchTerm,
+            paging,
+            pageSize,
+            readAllPagesOnFirstUse: readAll,
+          },
+          takenIds,
+        ),
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const pickButton = (role: MakerRole, picked: boolean) =>
+    picking === role ? (
+      <button type="button" onClick={cancelPick} className={GHOST_BUTTON_CLASS}>
+        <span className="inline-flex items-center gap-1">
+          <Loader size={10} className="animate-spin" /> Click it… (Esc)
+        </span>
+      </button>
+    ) : (
+      <button
+        type="button"
+        aria-label={`Pick ${roleLabel(role)}`}
+        disabled={picking !== null || !url}
+        onClick={() => void pick(role)}
+        className={GHOST_BUTTON_CLASS}
+      >
+        <span className="inline-flex items-center gap-1">
+          <Crosshair size={10} /> {picked ? "Re-pick" : "Pick"}
+        </span>
+      </button>
+    );
+
+  return (
+    <div
+      role="dialog"
+      aria-label="Make an integration from a website"
+      className="fixed inset-0 z-[160] flex bg-[var(--bg-app)]"
+    >
+      <div className="min-w-0 flex-1">
+        <BrowserPane kind="maker" />
+      </div>
+      <aside className="flex w-80 shrink-0 flex-col border-l border-[var(--border-main)] bg-[var(--bg-sidebar)]">
+        <header className="flex items-center justify-between border-b border-[var(--border-main)] px-3 py-2">
+          <h2 className="text-xs font-semibold text-[var(--text-main)]">Integration from a website</h2>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="rounded p-1 text-[var(--text-dim)] hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]"
+          >
+            <X size={12} />
+          </button>
+        </header>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+          <p className="text-[11px] leading-relaxed text-[var(--text-dim)]">
+            Open the page that lists what you want, then pick its parts by clicking them in the page. It is read,
+            and its files downloaded, through Wilkes's own browser: sign in here first if the site needs it.
+          </p>
+
+          <label className="block space-y-1">
+            <span className={FIELD_LABEL_CLASS}>Name</span>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Journal: latest articles"
+              className={INPUT_CLASS}
+            />
+          </label>
+
+          <section className="space-y-2">
+            <h3 className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-dim)]">Elements</h3>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs text-[var(--text-main)]">Entry</div>
+                <div className="text-[10px] text-[var(--text-dim)]">
+                  {items
+                    ? `${preview?.records ?? "?"} on this page`
+                    : "Click anywhere inside one entry of the list. Or pick a title first."}
+                </div>
+              </div>
+              {pickButton("record", items !== null)}
+            </div>
+            {MAKER_FIELDS.map(({ role, label, hint }) => {
+              const picked = fields[role];
+              const found = preview?.fields[PREVIEW_FIELD_NAMES[role]];
+              return (
+                <div key={role} className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs text-[var(--text-main)]">{label}</div>
+                    <div className="truncate text-[10px] text-[var(--text-dim)]" title={found?.sample ?? undefined}>
+                      {picked
+                        ? found
+                          ? `${found.found}/${preview?.records ?? "?"} · ${found.sample ?? ""}`
+                          : picked.path
+                        : hint}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 gap-1">
+                    {picked && (
+                      <button
+                        type="button"
+                        aria-label={`Clear ${label}`}
+                        onClick={() => clearField(role)}
+                        className="rounded p-1 text-[var(--text-dim)] hover:text-[var(--text-main)]"
+                      >
+                        <X size={10} />
+                      </button>
+                    )}
+                    {pickButton(role, Boolean(picked))}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-dim)]">Pages</h3>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 text-[10px] text-[var(--text-dim)]">
+                {paging
+                  ? paging.kind === "page"
+                    ? "Pages are numbered."
+                    : `Pages start ${paging.step} entries apart.`
+                  : "One page, unless you pick the link to the next one."}
+              </div>
+              <div className="flex shrink-0 gap-1">
+                {paging && (
+                  <button
+                    type="button"
+                    aria-label="Clear next page"
+                    onClick={() => {
+                      setPaging(null);
+                      setReadAll(false);
+                    }}
+                    className="rounded p-1 text-[var(--text-dim)] hover:text-[var(--text-main)]"
+                  >
+                    <X size={10} />
+                  </button>
+                )}
+                {pickButton("next", paging !== null)}
+              </div>
+            </div>
+            {paging && (
+              <label className="block space-y-1">
+                <span className={FIELD_LABEL_CLASS}>Entries on a full page</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={pageSize ?? ""}
+                  disabled={paging.kind === "offset"}
+                  onChange={(e) => setPageSize(e.target.value === "" ? null : Number(e.target.value))}
+                  className={INPUT_CLASS}
+                />
+              </label>
+            )}
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                checked={readAll}
+                disabled={!paging}
+                onChange={(e) => setReadAll(e.target.checked)}
+                className={`${CHECKBOX_CLASS} mt-0.5`}
+              />
+              <span className="text-xs text-[var(--text-main)]">
+                Read all pages on first use
+                <span className="block text-[10px] text-[var(--text-dim)]">
+                  A feed that follows it takes in the whole archive the first time, not only the newest page.
+                </span>
+              </span>
+            </label>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-dim)]">Search</h3>
+            <label className="block space-y-1">
+              <span className={FIELD_LABEL_CLASS}>Words this page shows results for</span>
+              <input
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Leave empty for a plain listing"
+                className={INPUT_CLASS}
+              />
+              <span className="block text-[10px] text-[var(--text-dim)]">
+                Where they are in the page's address is where a search in Wilkes writes its own.
+              </span>
+            </label>
+          </section>
+
+          {error && <p className={ERROR_TEXT_CLASS}>{error}</p>}
+        </div>
+        <footer className="flex justify-end gap-2 border-t border-[var(--border-main)] p-3">
+          <button type="button" onClick={onClose} className={GHOST_BUTTON_CLASS}>
+            Cancel
+          </button>
+          <button type="button" onClick={finish} disabled={!items || !fields.title} className={BUTTON_CLASS}>
+            Check and save
+          </button>
+        </footer>
+      </aside>
+    </div>
+  );
+}

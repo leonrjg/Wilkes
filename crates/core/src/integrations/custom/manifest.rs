@@ -64,6 +64,27 @@ pub struct Manifest {
     pub http: Option<HttpSpec>,
     #[serde(default)]
     pub capabilities: Capabilities,
+    /// How a feed that follows this provider reads it.
+    #[serde(default, skip_serializing_if = "FeedSpec::is_default")]
+    pub feed: FeedSpec,
+}
+
+/// How a feed that follows a provider reads it, where the service calls for
+/// something other than what every feed does.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FeedSpec {
+    /// A feed's first refresh reads every page of the listing and puts every
+    /// item in the inbox, rather than taking the first page as what came
+    /// before it: for an archive whose back catalogue is what is wanted.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_all_pages_on_first_use: bool,
+}
+
+impl FeedSpec {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 /// A manifest as it is written, which is a [`Manifest`] or the part of one a
@@ -81,6 +102,8 @@ struct Written {
     http: Option<HttpSpec>,
     #[serde(default)]
     capabilities: Capabilities,
+    #[serde(default)]
+    feed: FeedSpec,
 }
 
 /// What a derived manifest takes from another provider.
@@ -157,6 +180,41 @@ pub struct HttpSpec {
     /// Query parameters, with the same reach as `headers`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub query: BTreeMap<String, ParamValue>,
+    /// How every request reaches the service.
+    #[serde(default, skip_serializing_if = "Transport::is_http")]
+    pub transport: Transport,
+}
+
+/// How a manifest's requests reach its service: both are a GET of an address
+/// the manifest assembled, answered with a document the engine reads the same
+/// way; they differ in who asks.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Transport {
+    /// Wilkes's own HTTP client: headers and query parameters as declared,
+    /// redirects kept to the declared origin.
+    #[default]
+    Http,
+    /// The app's browser, signed in where the user signed in, which runs the
+    /// page's scripts and is answered with the page as it then shows it. A
+    /// file is downloaded there too. For a site that refuses a plain client or
+    /// draws its listing by script; available only in the desktop app.
+    Browser,
+}
+
+impl Transport {
+    const ALL: &'static [Self] = &[Self::Http, Self::Browser];
+
+    fn is_http(&self) -> bool {
+        *self == Self::Http
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::Browser => "browser",
+        }
+    }
 }
 
 /// One identification value: a literal that travels with the manifest, or the
@@ -407,6 +465,12 @@ pub struct SearchCapability {
     pub items: Option<String>,
     /// Result field name → where to find it in one record.
     pub fields: BTreeMap<String, FieldSpec>,
+    /// How many records the service puts on a page, for one that decides it
+    /// itself: its request names `{page}` or `{offset}` and no `{limit}`.
+    /// `{offset}` then counts in pages of this size, every record a page holds
+    /// is kept, and a page holding fewer is its last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<usize>,
 }
 
 impl SearchCapability {
@@ -463,6 +527,10 @@ pub struct BrowseCapability {
     /// all, so a page of ten can say it is ten of twelve thousand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<String>,
+    /// How many records the service puts on a page, for one that decides it
+    /// itself, as search's `page_size` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<usize>,
     /// How this service's suggestion responses are read. Declared once: it is
     /// a property of the service, not of each filter that asks for one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1846,6 +1914,36 @@ steps = [
 ]
 "#;
 
+const AUTHORING_BROWSER_EXAMPLE: &str = r#"manifest_version = 2
+id = "journal-latest"
+name = "Journal: latest articles"
+
+[http]
+base_url = "https://journal.example.test"
+transport = "browser"
+
+[capabilities.search]
+path = "/search?q={query}&page={page}"
+response_format = "html"
+items = "li.article"
+page_size = 20
+
+[capabilities.search.fields]
+id = { path = "h3 a", attribute = "href" }
+title = "h3 a"
+description = "p.abstract"
+image_url = { path = "img", attribute = "src", then = "absolute_url(@)" }
+landing_page_url = { path = "h3 a", attribute = "href", then = "absolute_url(@)" }
+pdf_url = { path = "a.pdf", attribute = "href", then = "absolute_url(@)" }
+
+[capabilities.browse]
+path = "/latest?q={query}&page={page}"
+page_size = 20
+
+[feed]
+read_all_pages_on_first_use = true
+"#;
+
 /// A self-contained prompt for translating service documentation or an
 /// existing client into a manifest. The vocabulary is assembled from the same
 /// registries validation uses; examples live beside the parser and are parsed
@@ -1895,6 +1993,11 @@ pub fn authoring_prompt() -> String {
         .map(|missing| missing.name())
         .collect::<Vec<_>>()
         .join(", ");
+    let transports = Transport::ALL
+        .iter()
+        .map(|transport| transport.name())
+        .collect::<Vec<_>>()
+        .join(", ");
     let secret_kinds = SecretKind::ALL
         .iter()
         .map(|kind| kind.name())
@@ -1938,6 +2041,7 @@ extends = { provider = "openalex", capabilities = ["search", "browse"] }   # opt
 
 [http]                                # required when any request is a path; left out when every request is a run, and when the manifest extends a provider (then it is that provider's)
 base_url = "https://one-origin.test"  # required; http or https
+transport = "browser"                 # optional; "http" (the default) or "browser". See "Reading through the browser" below
 
 [http.headers]                        # optional; primary-origin requests, including same-origin resolver steps
 Header-Name = "public fixed value"
@@ -1954,6 +2058,8 @@ path = "/health"                      # no placeholders
 path = "/search?q={query}&limit={limit}"   # also {page} (1-based) or {offset} where the service pages, so the pane can read on
 response_format = "json"              # optional; "json" or "html"; defaults to json
 items = "expression"                  # JMESPath yielding an array, or a CSS selector for HTML; optional for JSON when the body is the array
+page_size = 20                        # optional; for a service that sizes its own pages: the path names {page} or {offset} and no {limit}.
+                                      # {offset} then counts in pages of this size, and a page holding fewer records is the last
 
 [capabilities.search.fields]
 # Optional description is plain text shown with the result; image_url is an HTTP(S) image URL.
@@ -1976,6 +2082,7 @@ path = "/list?q={query}&filter={filters}&sort={sort}&limit={limit}&page={page}"
 query_required = true                 # optional; the listing cannot be asked without a keyword. Needs {query}
 filter_separator = ","                # optional, defaults to ","; joins the clauses written to {filters}
 total = "expression"                  # optional; JMESPath over the response yielding how many records match in all
+page_size = 20                        # optional; as search's page_size, for this path
 # No {query} means the listing takes no keyword. {sort} stands exactly when [capabilities.browse.sort] does. Every
 # filter is named in the path or goes to {filters}, whose parameter holds nothing else. {query}, {limit}, {page}
 # and {offset} always sit in a value ("q={query}").
@@ -2072,6 +2179,17 @@ steps = [                             # optional; one inline table per step, in 
   { base_url = "https://other-origin.test", path = "/resolve?id={id}", response_format = "json", query = { param = { secret = "symbolic_secret_name" } }, fields = { new_value = "expression" } },
 ]
 
+[feed]                                # optional; how a feed that follows this provider reads it
+read_all_pages_on_first_use = true    # optional; the first refresh reads every page (search or browse must be paged) and puts every item in the inbox, for an archive whose back catalogue is wanted
+
+Reading through the browser:
+`transport = "browser"` sends every request through the Wilkes desktop app's own browser, signed in wherever the user signed in there, instead of Wilkes's HTTP client. Use it for a site that refuses a plain client, or that draws its listing with script so its HTML source holds no records. The browser answers with the page as it shows it once its scripts have run, so:
+- search, and every resolver step, has response_format = "html"; there is no JSON, so no browse.total, no filter `suggest`, no lookup and no references.
+- No `http.headers` and no step headers: the browser sends its own. `http.query` is written into the address as usual.
+- No `run` anywhere.
+- A result's file (pdf_url, or resolve_download.url) is downloaded in the browser too.
+- It works only while the desktop app is running; elsewhere the provider says so.
+
 Requests that are programs:
 Wherever the schema above takes a request's `path` (health, search, browse, references, references.resolve, a resolver step), it may take `run` instead, never both. Where it takes a request as a value (a filter's `suggest`, each entry of lookup.paths), the value may be a run's table itself: `suggest = { program = "tool", args = ["suggest", "{query}"] }`.
 run = { program = "tool", args = ["search", "{query}", "--limit", "{limit}"], env = { TOOL_TOKEN = { secret = "token" } } }
@@ -2100,12 +2218,12 @@ JMESPath selects keys (`a.b`), indices (`a[0]`, `a[-1]`), projections (`a[*].b`)
     writeln!(prompt, "\nReference record fields:\n{reference_fields}").unwrap();
     writeln!(
         prompt,
-        "\nClosed enum values: response_format = {response_formats}; secret kind = {secret_kinds}; step field missing = {missing}."
+        "\nClosed enum values: response_format = {response_formats}; http.transport = {transports}; secret kind = {secret_kinds}; step field missing = {missing}."
     )
     .unwrap();
     writeln!(
         prompt,
-        "Resolver steps are acyclic, pinned to their declared origins, and limited to {MAX_RESOLVER_STEPS}. A run takes at most {MAX_RUN_ARGS} arguments. A lookup has at most {MAX_LOOKUP_PATHS} requests. References resolve at most {MAX_REFERENCE_CHUNK} identifiers per request. There are no loops, branches, arbitrary expressions, POST requests, browser JavaScript, shell command lines, or writes."
+        "Resolver steps are acyclic, pinned to their declared origins, and limited to {MAX_RESOLVER_STEPS}. A run takes at most {MAX_RUN_ARGS} arguments. A lookup has at most {MAX_LOOKUP_PATHS} requests. References resolve at most {MAX_REFERENCE_CHUNK} identifiers per request. There are no loops, branches, arbitrary expressions, POST requests, browser JavaScript of the manifest's own, shell command lines, or writes. Page sizes are at most {MAX_PAGE_SIZE}."
     )
     .unwrap();
     prompt.push_str("\nValid JSON example:\n\n");
@@ -2124,6 +2242,10 @@ JMESPath selects keys (`a.b`), indices (`a[0]`, `a[-1]`), projections (`a[*].b`)
         "\nValid example whose every request is a command-line program, with no [http]:\n\n",
     );
     prompt.push_str(AUTHORING_CLI_EXAMPLE);
+    prompt.push_str(
+        "\nValid example read through the browser, with pages the site sizes and a feed that reads them all:\n\n",
+    );
+    prompt.push_str(AUTHORING_BROWSER_EXAMPLE);
     prompt.push_str("\nValid example extending a provider to add a download step:\n\n");
     prompt.push_str(AUTHORING_EXTENDS_EXAMPLE);
     prompt.push_str(
@@ -2176,6 +2298,7 @@ impl Manifest {
             extends,
             http,
             mut capabilities,
+            feed,
         } = written;
 
         let (Some(extends), Some(base)) = (extends, base) else {
@@ -2185,6 +2308,7 @@ impl Manifest {
                 name,
                 http,
                 capabilities,
+                feed,
             };
             manifest.validate()?;
             return Ok(Resolved {
@@ -2262,6 +2386,9 @@ impl Manifest {
             name,
             http: base.manifest.http.clone(),
             capabilities,
+            // How a feed reads this provider is said by this manifest, which is
+            // the one a feed follows.
+            feed,
         };
         problems.extend(manifest.problems());
         anyhow::ensure!(
@@ -2394,7 +2521,127 @@ impl Manifest {
         if let Some(resolve) = &capabilities.resolve_download {
             problems.extend(self.resolve_download_problems(resolve));
         }
+        // A capability that requests neither or both ways is refused above,
+        // and has no request to read paging from.
+        let search = capabilities
+            .search
+            .as_ref()
+            .filter(|search| search.path.is_some() != search.run.is_some());
+        let browse = capabilities
+            .browse
+            .as_ref()
+            .filter(|browse| browse.path.is_some() != browse.run.is_some());
+        if let Some(search) = search {
+            problems.extend(page_size_problems(
+                "search",
+                search.page_size,
+                search.request(),
+                search.paged(),
+            ));
+        }
+        if let Some(browse) = browse {
+            problems.extend(page_size_problems(
+                "browse",
+                browse.page_size,
+                browse.request(),
+                browse.paged(),
+            ));
+        }
+        if self.feed.read_all_pages_on_first_use
+            && !search.is_some_and(SearchCapability::paged)
+            && !browse.is_some_and(BrowseCapability::paged)
+        {
+            problems.push(
+                "feed.read_all_pages_on_first_use needs a search or browse that is paged; one that is not has one page, which every refresh reads"
+                    .to_string(),
+            );
+        }
+        if self.transport() == Transport::Browser {
+            problems.extend(self.browser_problems());
+        }
 
+        problems
+    }
+
+    /// How this manifest's requests reach its service.
+    pub fn transport(&self) -> Transport {
+        self.http
+            .as_ref()
+            .map_or(Transport::Http, |http| http.transport)
+    }
+
+    /// What a manifest read through the browser cannot say: the browser sends
+    /// its own headers, runs no program, and hands back a page as it shows
+    /// it, which is HTML whatever the service sent.
+    fn browser_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let capabilities = &self.capabilities;
+        if self
+            .http
+            .as_ref()
+            .is_some_and(|http| !http.headers.is_empty())
+        {
+            problems.push(
+                "http.headers: the browser sends its own headers, so a manifest with transport = \"browser\" declares none"
+                    .to_string(),
+            );
+        }
+        if !capabilities.runs().is_empty() {
+            problems.push(
+                "a manifest with transport = \"browser\" makes every request in the browser; it declares no run"
+                    .to_string(),
+            );
+        }
+        if let Some(search) = &capabilities.search {
+            if search.response_format != ResponseFormat::Html {
+                problems.push(
+                    "search.response_format must be \"html\" with transport = \"browser\": the browser hands back the page as it shows it"
+                        .to_string(),
+                );
+            }
+        }
+        if let Some(browse) = &capabilities.browse {
+            if browse.total.is_some() {
+                problems.push(
+                    "browse.total is read from a JSON response; with transport = \"browser\" every response is a page"
+                        .to_string(),
+                );
+            }
+            if browse
+                .filters
+                .values()
+                .any(|filter| filter.suggest.is_some())
+            {
+                problems.push(
+                    "browse filters cannot suggest with transport = \"browser\": suggestions are read from a JSON response"
+                        .to_string(),
+                );
+            }
+        }
+        for (name, present) in [
+            ("lookup", capabilities.lookup.is_some()),
+            ("references", capabilities.references.is_some()),
+        ] {
+            if present {
+                problems.push(format!(
+                    "{name} reads a JSON record by DOI; a manifest with transport = \"browser\" declares no {name}"
+                ));
+            }
+        }
+        if let Some(resolve) = &capabilities.resolve_download {
+            for (index, step) in resolve.steps.iter().enumerate() {
+                if step.response_format != ResponseFormat::Html {
+                    problems.push(format!(
+                        "resolve_download.steps[{index}].response_format must be \"html\" with transport = \"browser\""
+                    ));
+                }
+                if !step.headers.is_empty() {
+                    problems.push(format!(
+                        "resolve_download.steps[{index}].headers: the browser sends its own headers"
+                    ));
+                }
+            }
+        }
         problems
     }
 
@@ -2846,6 +3093,39 @@ pub fn query_parts(path: &str) -> (&str, Vec<&str>) {
         ),
         None => (path, Vec::new()),
     }
+}
+
+/// The most records a page a service sizes itself may hold.
+pub const MAX_PAGE_SIZE: usize = 1000;
+
+/// A declared page size says how a service that sizes its own pages pages, so
+/// it belongs to a request that is paged and does not say how big a page is.
+fn page_size_problems(
+    capability: &str,
+    page_size: Option<usize>,
+    request: RequestRef<'_>,
+    paged: bool,
+) -> Vec<String> {
+    let Some(page_size) = page_size else {
+        return Vec::new();
+    };
+    let mut problems = Vec::new();
+    if !(1..=MAX_PAGE_SIZE).contains(&page_size) {
+        problems.push(format!(
+            "{capability}.page_size is {page_size}; it is 1 to {MAX_PAGE_SIZE}"
+        ));
+    }
+    if !paged {
+        problems.push(format!(
+            "{capability}.page_size is the size of the service's pages, so its request names {{page}} or {{offset}}"
+        ));
+    }
+    if request.names("limit") {
+        problems.push(format!(
+            "{capability}.page_size is for a service that sizes its own pages; a request that names {{limit}} sizes them itself"
+        ));
+    }
+    problems
 }
 
 fn browse_problems(browse: &BrowseCapability, http: bool) -> Vec<String> {

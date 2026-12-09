@@ -50,6 +50,8 @@ use tracing::error;
 pub const PAGE_EVENT: &str = "browser-pane:page";
 /// The event the main window hears about the page in the agent's pane.
 pub const AGENT_PAGE_EVENT: &str = "browser-agent:page";
+/// The event a window hears about the page in its integration maker's pane.
+pub const MAKER_PAGE_EVENT: &str = "browser-maker:page";
 /// The window the agent's pane lives in.
 pub(crate) const AGENT_OWNER: &str = "main";
 
@@ -60,12 +62,14 @@ const DATA_STORE: [u8; 16] = [
     0x32, 0x79, 0x85, 0x6d, 0x56, 0x0b, 0x4e, 0xa1, 0x94, 0x7c, 0xe6, 0x26, 0x29, 0x52, 0xb9, 0x9d,
 ];
 
-/// Whose pane: the user's own, or the one the agent browses in.
+/// Whose pane: the user's own, the one the agent browses in, or the one a
+/// custom integration is made in, where the page's elements are picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaneKind {
     User,
     Agent,
+    Maker,
 }
 
 /// One pane: the window it is in, and whose it is.
@@ -98,6 +102,7 @@ impl PaneId {
         match self.kind {
             PaneKind::User => format!("browser-pane-{}", self.owner),
             PaneKind::Agent => format!("browser-agent-{}", self.owner),
+            PaneKind::Maker => format!("browser-maker-{}", self.owner),
         }
     }
 
@@ -105,6 +110,7 @@ impl PaneId {
         match self.kind {
             PaneKind::User => PAGE_EVENT,
             PaneKind::Agent => AGENT_PAGE_EVENT,
+            PaneKind::Maker => MAKER_PAGE_EVENT,
         }
     }
 }
@@ -420,7 +426,14 @@ pub(crate) fn route_download(app: &AppHandle, pane: &PaneId, event: DownloadEven
             let key = (pane.label(), url.clone());
             let refuse = |reason: String| {
                 app.state::<PageSaves>().0.lock().unwrap().remove(&key);
-                emit(app, pane, PageEvent::DownloadRefused { url: url.clone(), reason });
+                emit(
+                    app,
+                    pane,
+                    PageEvent::DownloadRefused {
+                        url: url.clone(),
+                        reason,
+                    },
+                );
                 false
             };
             let Some(name) = destination
@@ -838,5 +851,11 @@ mod tests {
         assert_eq!(PaneId::agent().label(), "browser-agent-main");
         assert_eq!(PaneId::agent().event(), AGENT_PAGE_EVENT);
         assert_eq!(user("main").event(), PAGE_EVENT);
+        let maker = PaneId {
+            owner: "main".to_string(),
+            kind: PaneKind::Maker,
+        };
+        assert_eq!(maker.label(), "browser-maker-main");
+        assert_eq!(maker.event(), MAKER_PAGE_EVENT);
     }
 }

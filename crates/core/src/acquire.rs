@@ -313,7 +313,9 @@ pub async fn download_to_root(
     max_download_bytes: u64,
 ) -> Result<DownloadResponse, DownloadError> {
     if max_download_bytes == 0 {
-        return Err(DownloadError::from("Maximum download size must be greater than zero."));
+        return Err(DownloadError::from(
+            "Maximum download size must be greater than zero.",
+        ));
     }
     if !root.is_dir() {
         let message = format!("Current Wilkes root does not exist: {}", root.display());
@@ -327,7 +329,9 @@ pub async fn download_to_root(
     })?;
     if !matches!(url.scheme(), "http" | "https") {
         tracing::warn!(url = %url, scheme = url.scheme(), "download refused: unsupported scheme");
-        return Err(DownloadError::from("Download URL must use HTTP or HTTPS.".to_string()));
+        return Err(DownloadError::from(
+            "Download URL must use HTTP or HTTPS.".to_string(),
+        ));
     }
     let named_by_caller = params.filename.is_some();
     if let Some(name) = params.filename.as_deref() {
@@ -344,7 +348,9 @@ pub async fn download_to_root(
                 filename = name,
                 "download refused: filename is not a single name"
             );
-            return Err(DownloadError::from("filename must be a single file name without directories.".to_string()));
+            return Err(DownloadError::from(
+                "filename must be a single file name without directories.".to_string(),
+            ));
         }
     }
     let filename = params
@@ -459,7 +465,9 @@ pub async fn download_to_root(
             filename = safe,
             "download refused: filename is not a single name"
         );
-        return Err(DownloadError::from("filename must be a single file name without directories.".to_string()));
+        return Err(DownloadError::from(
+            "filename must be a single file name without directories.".to_string(),
+        ));
     }
     let target = root.join(safe_path);
 
@@ -752,7 +760,9 @@ pub struct AcquiredFiles {
 ///
 /// The one way a resolved result reaches a root, whichever entrypoint asked
 /// and whichever root it named: a library's, or Wilkes's own uploads on the
-/// way to an import. A URL is fetched by [`download_to_root`]. A program runs
+/// way to an import. A URL is fetched by [`download_to_root`], or by the app's
+/// browser for a plan that says so, and stored by [`store_file_in_root`]'s
+/// rules as every download is. A program runs
 /// in a directory of its own outside `root`, which is how a program's work
 /// stays apart from what is already there and is gone however the run ends;
 /// what it wrote is then stored in `root` under the rules a download is, one
@@ -784,6 +794,25 @@ pub(crate) async fn acquire_plan(
                 max_download_bytes,
             )
             .await?;
+            Ok(AcquiredFiles {
+                folder: None,
+                files: vec![file],
+            })
+        }
+        DownloadPlan::Browser(download) => {
+            let browser = crate::browser::installed()
+                .ok_or_else(|| crate::browser::BROWSER_UNAVAILABLE.to_string())?;
+            let staged = browser.download(&download.url).await?;
+            let name = saved_as
+                .or(download.filename)
+                .unwrap_or_else(|| staged.suggested_name.clone());
+            let file = store_file_in_root(
+                root,
+                staged.file(),
+                &name,
+                Some(max_download_bytes),
+                &download.url,
+            )?;
             Ok(AcquiredFiles {
                 folder: None,
                 files: vec![file],
@@ -1741,7 +1770,10 @@ mod tests {
             "test",
         )
         .unwrap();
-        assert_eq!(saved.path, display_path(&root.path().join("Wilkes 1992.pdf")));
+        assert_eq!(
+            saved.path,
+            display_path(&root.path().join("Wilkes 1992.pdf"))
+        );
         assert!(!saved.already_present);
 
         let again = store_file_in_root(root.path(), &file, "other.pdf", None, "test").unwrap();

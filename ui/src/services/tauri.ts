@@ -120,6 +120,10 @@ import type {
   BrowserStep,
   BrowserPageEvent,
   BrowserPaneKind,
+  MakerPickState,
+  MakerPreview,
+  MakerPreviewField,
+  MakerRole,
   CookieSourceInfo,
 } from "./api";
 
@@ -621,10 +625,31 @@ export class TauriSearchApi implements SearchApi {
 
   async onBrowserPanePage(kind: BrowserPaneKind, handler: (event: BrowserPageEvent) => void): Promise<() => void> {
     // Addressed to this window only: each window has its own pane.
-    const event = kind === "agent" ? "browser-agent:page" : "browser-pane:page";
+    const event =
+      kind === "agent" ? "browser-agent:page" : kind === "maker" ? "browser-maker:page" : "browser-pane:page";
     return listen<BrowserPageEvent>(event, (event) => handler(event.payload), {
       target: getCurrentWebview().label,
     });
+  }
+
+  async integrationMakerPick(role: MakerRole, label: string, items: string | null): Promise<void> {
+    return invoke("integration_maker_pick", { role, label, items });
+  }
+
+  async integrationMakerTakePick(): Promise<MakerPickState> {
+    return invoke<MakerPickState>("integration_maker_take_pick");
+  }
+
+  async integrationMakerCancelPick(): Promise<void> {
+    return invoke("integration_maker_cancel_pick");
+  }
+
+  async integrationMakerPreview(items: string | null, fields: MakerPreviewField[]): Promise<MakerPreview> {
+    return invoke<MakerPreview>("integration_maker_preview", { items, fields });
+  }
+
+  async integrationMakerClearPreview(): Promise<void> {
+    return invoke("integration_maker_clear_preview");
   }
 
   async writeClipboard(text: string): Promise<void> {

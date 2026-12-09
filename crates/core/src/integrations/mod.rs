@@ -61,6 +61,22 @@ pub struct ProviderCapabilities {
     /// that is sends nothing anywhere when it is asked, and holds nothing
     /// until it has been fetched.
     pub mirrored: bool,
+    /// How many records the service puts on a page of its search, where it
+    /// sizes its pages itself: a page is then that many, whatever is asked,
+    /// and a page holding fewer is the last.
+    #[serde(default)]
+    pub search_page_size: Option<usize>,
+    /// The same, for its listing.
+    #[serde(default)]
+    pub browse_page_size: Option<usize>,
+    /// A feed's first refresh of this provider reads every page and puts
+    /// every item in the inbox.
+    #[serde(default)]
+    pub feed_reads_all_pages_first: bool,
+    /// Whether the provider is read, and its files downloaded, through the
+    /// app's browser, which only the desktop app has.
+    #[serde(default)]
+    pub through_browser: bool,
 }
 
 /// A searchable index of scholarly works.
@@ -944,6 +960,9 @@ title = "t"
         let work = source.search("graphs", 1, 1).await.unwrap().remove(0);
         let download = match source.resolve_download(&work).await.unwrap().unwrap() {
             DownloadPlan::Fetch(download) => download,
+            DownloadPlan::Browser(download) => {
+                panic!("expected a fetch, got {} in the browser", download.url)
+            }
             DownloadPlan::Run(run) => panic!("expected a URL, got a run of {}", run.program),
         };
 

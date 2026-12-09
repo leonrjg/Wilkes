@@ -18,6 +18,7 @@ import {
 import { extendingManifest } from "../lib/integrations/extend";
 import type { SearchApi } from "../services/api";
 import { CopyButton } from "./CopyButton";
+import IntegrationMaker from "./IntegrationMaker";
 
 interface CustomIntegrationsProps {
   api: SearchApi;
@@ -187,6 +188,10 @@ export default function CustomIntegrations({
   /** The service a new integration is asked of the chat for, and the user's
    *  note on it. */
   const [creating, setCreating] = useState<{ url: string; note: string } | null>(null);
+  /** The integration maker is open: a browser to pick a site's elements in,
+   *  which only the desktop app has. */
+  const [making, setMaking] = useState(false);
+  const canMake = typeof api.integrationMakerPick === "function";
 
   useEffect(() => {
     let cancelled = false;
@@ -436,6 +441,11 @@ export default function CustomIntegrations({
             : "Copy the prompt to generate a provider manifest from service documentation."}
         </p>
         <div className="flex items-center gap-1.5 shrink-0">
+          {canMake && (
+            <button type="button" onClick={() => setMaking(true)} className={GHOST_BUTTON_CLASS}>
+              Make from a website
+            </button>
+          )}
           {onSendToChat && (
             <button
               type="button"
@@ -457,6 +467,19 @@ export default function CustomIntegrations({
           </CopyButton>
         </div>
       </div>
+
+      {making && (
+        <IntegrationMaker
+          takenIds={configured.map((config) => config.id)}
+          onClose={() => setMaking(false)}
+          onDone={(manifest) => {
+            setMaking(false);
+            // The editor reads, probes and saves it like any other manifest.
+            openEditor();
+            setDraft(manifest);
+          }}
+        />
+      )}
 
       {creating !== null && (
         <form

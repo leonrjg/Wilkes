@@ -1366,6 +1366,14 @@ export interface ProviderCapabilities {
   /** Answered from a copy held on this machine: asking it sends nothing over
    *  the network, and it holds nothing until it has been fetched. */
   mirrored: boolean;
+  /** Records on a page of its search, for a service that sizes its own. */
+  search_page_size?: number | null;
+  /** Records on a page of its listing, for a service that sizes its own. */
+  browse_page_size?: number | null;
+  /** A feed's first refresh reads every page and inboxes all of it. */
+  feed_reads_all_pages_first?: boolean;
+  /** Read, and its files downloaded, through the desktop app's browser. */
+  through_browser?: boolean;
 }
 
 /** What a request in words came to for one provider: the filters and the sort

@@ -375,6 +375,10 @@ impl LiteratureSource for MirroredSource {
             references: false,
             resolve_download: false,
             mirrored: true,
+            search_page_size: None,
+            browse_page_size: None,
+            feed_reads_all_pages_first: false,
+            through_browser: false,
         }
     }
 

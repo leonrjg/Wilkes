@@ -129,6 +129,9 @@ fn secret_map(secrets: &[(&str, &str)]) -> HashMap<String, String> {
 fn fetched(plan: DownloadPlan) -> ResolvedLiteratureDownload {
     match plan {
         DownloadPlan::Fetch(download) => download,
+        DownloadPlan::Browser(download) => {
+            panic!("expected a fetch, got {} in the browser", download.url)
+        }
         DownloadPlan::Run(run) => panic!("expected a URL, got a run of {}", run.program),
     }
 }
@@ -2772,4 +2775,138 @@ fn capabilities_report_what_the_manifest_declares() {
 
     let capabilities = source(KEYED_MANIFEST, "https://example.test", &[]).capabilities();
     assert!(capabilities.browse.is_none() && !capabilities.lookup && !capabilities.references);
+}
+
+// ── Pages the service sizes; reading through the browser ─────────────────
+
+/// A listing of `count` records, numbered from `first`.
+fn listing_page(first: usize, count: usize) -> String {
+    let items: String = (first..first + count)
+        .map(|n| format!(r#"<li><a class="title" href="/item/{n}">Item {n}</a><a class="pdf" href="/item/{n}.pdf">PDF</a></li>"#))
+        .collect();
+    format!("<!doctype html><html><body><ul>{items}</ul></body></html>")
+}
+
+fn sized_manifest(base_url: &str, transport: &str) -> String {
+    format!(
+        r#"manifest_version = 2
+id = "sized"
+name = "Sized"
+
+[http]
+base_url = "{base_url}"
+transport = "{transport}"
+
+[capabilities.search]
+path = "/list?q={{query}}&start={{offset}}"
+response_format = "html"
+items = "li"
+page_size = 25
+
+[capabilities.search.fields]
+id = {{ path = "a.title", attribute = "href" }}
+title = "a.title"
+pdf_url = {{ path = "a.pdf", attribute = "href", then = "absolute_url(@)" }}
+
+[capabilities.browse]
+path = "/list?q={{query}}&start={{offset}}"
+page_size = 25
+"#
+    )
+}
+
+#[tokio::test]
+async fn a_service_that_sizes_its_pages_is_read_a_whole_page_at_a_time() {
+    let mut server = mockito::Server::new_async().await;
+    // The second page starts after the first page's 25, whatever was asked.
+    let second = server
+        .mock("GET", "/list")
+        .match_query(Matcher::AllOf(vec![
+            Matcher::UrlEncoded("q".into(), "x".into()),
+            Matcher::UrlEncoded("start".into(), "25".into()),
+        ]))
+        .with_body(listing_page(26, 25))
+        .create_async()
+        .await;
+    let provider = CustomSource::new(
+        Manifest::parse(&sized_manifest(&server.url(), "http")).unwrap(),
+        HashMap::new(),
+    )
+    .unwrap();
+
+    let results = provider.run_search("x", 10, 2).await.unwrap();
+    second.assert_async().await;
+    // Every record the page holds, not the ten asked for.
+    assert_eq!(results.len(), 25);
+    assert_eq!(results[0].title.as_deref(), Some("Item 26"));
+
+    let capabilities = provider.capabilities();
+    assert_eq!(capabilities.search_page_size, Some(25));
+    assert_eq!(capabilities.browse_page_size, Some(25));
+    assert!(!capabilities.through_browser);
+}
+
+/// A browser that shows the pages it holds, by address, and downloads
+/// nothing.
+struct ShowingBrowser {
+    pages: HashMap<String, String>,
+}
+
+#[async_trait]
+impl AgentBrowser for ShowingBrowser {
+    async fn download(&self, url: &str) -> Result<crate::browser::StagedDownload, String> {
+        Err(format!("not downloaded in a test: {url}"))
+    }
+
+    async fn read(&self, url: &str) -> Result<crate::browser::BrowserPage, String> {
+        Err(format!("not read in a test: {url}"))
+    }
+
+    async fn render(
+        &self,
+        url: &str,
+        ready: Option<&str>,
+    ) -> Result<crate::browser::RenderedPage, String> {
+        assert_eq!(ready, Some("li"), "the browser waits for the records");
+        self.pages
+            .get(url)
+            .map(|html| crate::browser::RenderedPage {
+                url: url.to_string(),
+                html: html.clone(),
+            })
+            .ok_or_else(|| format!("the browser has no page at {url}"))
+    }
+}
+
+#[tokio::test]
+async fn a_manifest_read_through_the_browser_reads_what_the_browser_shows() {
+    // Nothing listens at this origin: only the browser can answer.
+    let base = "https://browser-only.test";
+    crate::browser::install(Arc::new(ShowingBrowser {
+        pages: HashMap::from([(format!("{base}/list?q=x&start=0"), listing_page(1, 3))]),
+    }));
+    let provider = CustomSource::new(
+        Manifest::parse(&sized_manifest(base, "browser")).unwrap(),
+        HashMap::new(),
+    )
+    .unwrap();
+    assert!(provider.capabilities().through_browser);
+
+    let results = provider.run_search("x", 10, 1).await.unwrap();
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0].title.as_deref(), Some("Item 1"));
+
+    // Its files are downloaded where its pages were read.
+    let plan = provider
+        .resolve_manifest_download(&results[0])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        plan,
+        DownloadPlan::Browser(ResolvedLiteratureDownload {
+            url: format!("{base}/item/1.pdf"),
+            filename: None,
+        })
+    );
 }

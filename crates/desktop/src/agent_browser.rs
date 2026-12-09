@@ -32,7 +32,7 @@ use serde::Deserialize;
 use tauri::webview::Color;
 use tauri::{AppHandle, Manager, Url, Webview};
 use tokio::sync::oneshot;
-use wilkes_agent::browser::{AgentBrowser, BrowserPage, StagedDownload};
+use wilkes_agent::browser::{AgentBrowser, BrowserPage, RenderedPage, StagedDownload};
 
 #[cfg(target_os = "macos")]
 use crate::browser_pane::staging_dir;
@@ -97,6 +97,43 @@ const READ_SCRIPT: &str = r#"JSON.stringify({
   contentType: document.contentType ?? "",
   text: (document.body ?? document.documentElement)?.innerText ?? ""
 })"#;
+
+/// What the page holds, as `RENDER_SCRIPT` encodes it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenderReport {
+    url: String,
+    content_type: String,
+    html: String,
+}
+
+/// The page's address, type and markup as its scripts have left it.
+const RENDER_SCRIPT: &str = r#"JSON.stringify({
+  url: location.href,
+  contentType: document.contentType ?? "",
+  html: document.documentElement?.outerHTML ?? ""
+})"#;
+
+/// Whether the page has drawn anything `selector` matches yet: "yes", "no",
+/// or "invalid" for a selector this browser does not read.
+fn ready_script(selector: &str) -> String {
+    let selector = serde_json::to_string(selector).expect("a string serializes");
+    format!(
+        r#"(() => {{ try {{ return document.querySelector({selector}) ? "yes" : "no"; }} catch (e) {{ return "invalid"; }} }})()"#
+    )
+}
+
+/// How long a loaded page is given to draw the records a render waits for.
+const READY_WAIT: Duration = Duration::from_secs(8);
+/// How often it is looked at meanwhile.
+const READY_LOOK: Duration = Duration::from_millis(250);
+
+/// Whether a document of `content_type` is a page, which is what can be read
+/// or rendered: a file is downloaded.
+fn is_page_type(content_type: &str) -> bool {
+    let content_type = content_type.to_ascii_lowercase();
+    content_type.is_empty() || content_type.contains("html") || content_type.starts_with("text/")
+}
 
 /// A download the agent's pane finished.
 struct Fetched {
@@ -635,11 +672,7 @@ impl AgentBrowser for DesktopAgentBrowser {
         let report = crate::browser_script::evaluate(&webview, READ_SCRIPT).await?;
         let page: PageReport = serde_json::from_str(&report)
             .map_err(|e| format!("The page's report could not be read: {e}"))?;
-        let content_type = page.content_type.to_ascii_lowercase();
-        if !(content_type.is_empty()
-            || content_type.contains("html")
-            || content_type.starts_with("text/"))
-        {
+        if !is_page_type(&page.content_type) {
             return Err(format!(
                 "This address serves a file ({}), not a page; use download with through_browser=true",
                 page.content_type
@@ -650,6 +683,64 @@ impl AgentBrowser for DesktopAgentBrowser {
             title: page.title,
             text: page.text,
         })
+    }
+
+    async fn render(&self, url: &str, ready: Option<&str>) -> Result<RenderedPage, String> {
+        let url = web_url(url)?;
+        let _turn = self.state().turn.lock().await;
+        let _busy = Busy::new(&self.app);
+        let webview = self.webview()?;
+        self.open(&webview, &url, None).await?;
+        if let Some(selector) = ready {
+            self.wait_until_drawn(&webview, selector).await?;
+        }
+        let report = crate::browser_script::evaluate(&webview, RENDER_SCRIPT).await?;
+        let page: RenderReport = serde_json::from_str(&report)
+            .map_err(|e| format!("The page's report could not be read: {e}"))?;
+        if !is_page_type(&page.content_type) {
+            return Err(format!(
+                "{} serves a file ({}), not a page",
+                page.url, page.content_type
+            ));
+        }
+        Ok(RenderedPage {
+            url: page.url,
+            html: page.html,
+        })
+    }
+}
+
+impl DesktopAgentBrowser {
+    /// Give a loaded page a few seconds to draw something `selector` matches:
+    /// a page that fills itself in by script after it has loaded. One that
+    /// never does is taken as it is, since a listing with nothing on it is an
+    /// answer too.
+    async fn wait_until_drawn(&self, webview: &Webview, selector: &str) -> Result<(), String> {
+        let script = ready_script(selector);
+        let deadline = Instant::now() + READY_WAIT;
+        loop {
+            match crate::browser_script::evaluate(webview, &script)
+                .await?
+                .as_str()
+            {
+                "yes" => return Ok(()),
+                "invalid" => {
+                    tracing::warn!(
+                        selector,
+                        "agent browser: the browser does not read this selector, so nothing waits for it"
+                    );
+                    return Ok(());
+                }
+                _ if Instant::now() >= deadline => {
+                    tracing::info!(
+                        selector,
+                        "agent browser: the page drew nothing the selector matches; taking it as it is"
+                    );
+                    return Ok(());
+                }
+                _ => tokio::time::sleep(READY_LOOK).await,
+            }
+        }
     }
 }
 
@@ -808,6 +899,15 @@ mod tests {
         assert_eq!(page_title(&page).as_deref(), Some("Just a moment…"));
         std::fs::write(&page, "<html><body>no title").unwrap();
         assert_eq!(page_title(&page), None);
+    }
+
+    #[test]
+    fn the_ready_script_carries_the_selector_as_a_string() {
+        let script = ready_script(r#"a[href="x"]"#);
+        assert!(script.contains(r#"document.querySelector("a[href=\"x\"]")"#));
+        assert!(is_page_type("text/html; charset=utf-8"));
+        assert!(is_page_type(""));
+        assert!(!is_page_type("application/pdf"));
     }
 
     #[test]

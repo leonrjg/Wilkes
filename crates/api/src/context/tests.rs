@@ -37,6 +37,10 @@ impl LiteratureSource for TitleSearchSource {
             references: false,
             resolve_download: false,
             mirrored: false,
+            search_page_size: None,
+            browse_page_size: None,
+            feed_reads_all_pages_first: false,
+            through_browser: false,
         }
     }
     async fn search(

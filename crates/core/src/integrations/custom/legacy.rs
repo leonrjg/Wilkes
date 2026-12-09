@@ -23,9 +23,9 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::manifest::{
-    Capabilities, FieldSpec, HealthCapability, HttpSpec, Manifest, Missing, ParamValue,
+    Capabilities, FeedSpec, FieldSpec, HealthCapability, HttpSpec, Manifest, Missing, ParamValue,
     ResolveDownloadCapability, ResolverStep, ResponseFormat, SearchCapability, SecretRef,
-    UrlTemplate, MANIFEST_VERSION,
+    Transport, UrlTemplate, MANIFEST_VERSION,
 };
 
 const LEGACY_VERSION: u32 = 1;
@@ -241,6 +241,7 @@ fn convert(legacy: V1Manifest) -> anyhow::Result<Manifest> {
             base_url: legacy.http.base_url,
             headers,
             query,
+            transport: Transport::Http,
         }),
         capabilities: Capabilities {
             health: capabilities.health.map(|health| HealthCapability {
@@ -260,6 +261,7 @@ fn convert(legacy: V1Manifest) -> anyhow::Result<Manifest> {
                             .map(|items| convert_items(&items, format))
                             .transpose()?,
                         fields: convert_fields(search.fields, format)?,
+                        page_size: None,
                     })
                 })
                 .transpose()?,
@@ -291,6 +293,7 @@ fn convert(legacy: V1Manifest) -> anyhow::Result<Manifest> {
                 .transpose()?,
             ..Capabilities::default()
         },
+        feed: FeedSpec::default(),
     })
 }
 

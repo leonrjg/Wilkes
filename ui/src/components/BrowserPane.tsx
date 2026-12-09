@@ -6,7 +6,9 @@
 // The same pane shows the agent's browser (`kind="agent"`): the webview MCP
 // tools fetch and read pages in, which exists whether or not this pane is open.
 // Opening it shows that webview where the agent left it, for the user to watch
-// or take over -- sign in, pass a check -- and closing it only hides it.
+// or take over -- sign in, pass a check -- and closing it only hides it. It is
+// also the integration maker's browser (`kind="maker"`), where a site's
+// elements are picked; closing it there closes the maker.
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Cpu, Download, ExternalLink, Globe, Loader, LogIn, Moon, RotateCw, Trash2, X } from "react-feather";
 import { Tooltip } from "@leonrjg/wilkes-reader";
@@ -301,7 +303,12 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
           </button>
         </Tooltip>
         <Tooltip content="Close">
-          <button type="button" aria-label={agent ? "Close agent browser" : "Close browser pane"} onClick={closePane} className={iconButton}>
+          <button
+            type="button"
+            aria-label={agent ? "Close agent browser" : kind === "maker" ? "Close integration maker" : "Close browser pane"}
+            onClick={closePane}
+            className={iconButton}
+          >
             <X size={12} />
           </button>
         </Tooltip>
@@ -319,7 +326,9 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
       <div ref={stage} className="relative min-h-0 flex-1">
         {!request && !agent && (
           <p className="p-4 text-center text-[11px] text-[var(--text-dim)]">
-            Links you follow open here.
+            {kind === "maker"
+              ? "Open the page that lists what the integration should read: an archive, the latest articles, search results."
+              : "Links you follow open here."}
           </p>
         )}
         {agent && !url && (

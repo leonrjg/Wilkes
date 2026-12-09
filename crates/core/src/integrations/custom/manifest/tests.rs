@@ -1015,6 +1015,9 @@ fn authoring_prompt_examples_are_manifests_the_parser_accepts() {
     Manifest::parse(AUTHORING_REPEATED_KEYS_EXAMPLE).unwrap();
     let run = Manifest::parse(AUTHORING_RUN_EXAMPLE).unwrap();
     assert_eq!(run.programs(), vec!["archive-get"]);
+    let browser = Manifest::parse(AUTHORING_BROWSER_EXAMPLE).unwrap();
+    assert_eq!(browser.transport(), Transport::Browser);
+    assert!(browser.feed.read_all_pages_on_first_use);
     let cli = Manifest::parse(AUTHORING_CLI_EXAMPLE).unwrap();
     assert!(cli.http.is_none());
     assert_eq!(cli.programs(), vec!["catalog"]);
@@ -1054,6 +1057,10 @@ fn authoring_prompt_is_derived_from_the_complete_validation_vocabulary() {
     for kind in SecretKind::ALL {
         assert!(prompt.contains(kind.name()));
     }
+    for transport in Transport::ALL {
+        assert!(prompt.contains(transport.name()));
+    }
+    assert!(prompt.contains(AUTHORING_BROWSER_EXAMPLE));
     for missing in Missing::ALL {
         assert!(prompt.contains(missing.name()));
     }
@@ -1072,4 +1079,164 @@ fn authoring_prompt_is_derived_from_the_complete_validation_vocabulary() {
     assert!(prompt.contains("never copied to a cross-origin step"));
     assert!(prompt.contains(&format!("limited to {MAX_RESOLVER_STEPS}")));
     assert!(prompt.ends_with("before sending the prompt to the model.\n"));
+}
+
+/// A manifest read through the browser, with `extra` appended.
+fn browser_manifest(extra: &str) -> String {
+    format!(
+        r#"manifest_version = 2
+id = "site"
+name = "Site"
+
+[http]
+base_url = "https://site.test"
+transport = "browser"
+
+[capabilities.search]
+path = "/list?page={{page}}"
+response_format = "html"
+items = "li"
+
+[capabilities.search.fields]
+id = {{ path = "a", attribute = "href" }}
+title = "a"
+{extra}"#
+    )
+}
+
+#[test]
+fn a_manifest_read_through_the_browser_declares_only_what_a_page_can_answer() {
+    Manifest::parse(&browser_manifest("")).unwrap();
+
+    let json =
+        browser_manifest("").replace(r#"response_format = "html""#, r#"response_format = "json""#);
+    let error = Manifest::parse(&json).unwrap_err().to_string();
+    assert!(
+        error.contains("search.response_format must be \"html\""),
+        "{error}"
+    );
+
+    let headers = browser_manifest("").replace(
+        "transport = \"browser\"\n",
+        "transport = \"browser\"\n\n[http.headers]\nUser-Agent = \"x\"\n",
+    );
+    let error = Manifest::parse(&headers).unwrap_err().to_string();
+    assert!(
+        error.contains("the browser sends its own headers"),
+        "{error}"
+    );
+
+    let lookup = browser_manifest(
+        "\n[capabilities.lookup]\npaths = [\"/work?doi={doi}\"]\n\n[capabilities.lookup.fields]\nid = \"id\"\n",
+    );
+    let error = Manifest::parse(&lookup).unwrap_err().to_string();
+    assert!(error.contains("declares no lookup"), "{error}");
+
+    let run = browser_manifest(
+        "\n[capabilities.resolve_download]\nrun = { program = \"tool\", args = [\"{id}\", \"{output_dir}\"] }\n",
+    );
+    let error = Manifest::parse(&run).unwrap_err().to_string();
+    assert!(error.contains("declares no run"), "{error}");
+}
+
+#[test]
+fn a_page_size_belongs_to_a_paged_request_that_does_not_size_its_pages() {
+    Manifest::parse(
+        &browser_manifest("").replace("items = \"li\"", "items = \"li\"\npage_size = 25"),
+    )
+    .unwrap();
+
+    let unpaged = browser_manifest("")
+        .replace("/list?page={page}", "/list")
+        .replace("items = \"li\"", "items = \"li\"\npage_size = 25");
+    let error = Manifest::parse(&unpaged).unwrap_err().to_string();
+    assert!(error.contains("names {page} or {offset}"), "{error}");
+
+    let sized = browser_manifest("")
+        .replace("/list?page={page}", "/list?page={page}&n={limit}")
+        .replace("items = \"li\"", "items = \"li\"\npage_size = 25");
+    let error = Manifest::parse(&sized).unwrap_err().to_string();
+    assert!(error.contains("names {limit} sizes them itself"), "{error}");
+
+    let huge = browser_manifest("").replace("items = \"li\"", "items = \"li\"\npage_size = 5000");
+    let error = Manifest::parse(&huge).unwrap_err().to_string();
+    assert!(error.contains("page_size is 5000"), "{error}");
+}
+
+#[test]
+fn reading_every_page_on_first_use_needs_pages() {
+    let manifest = Manifest::parse(&browser_manifest(
+        "\n[feed]\nread_all_pages_on_first_use = true\n",
+    ))
+    .unwrap();
+    assert!(manifest.feed.read_all_pages_on_first_use);
+
+    let unpaged = browser_manifest("\n[feed]\nread_all_pages_on_first_use = true\n")
+        .replace("/list?page={page}", "/list");
+    let error = Manifest::parse(&unpaged).unwrap_err().to_string();
+    assert!(
+        error.contains("read_all_pages_on_first_use needs"),
+        "{error}"
+    );
+}
+
+/// What the integration maker writes (`ui/src/lib/integrations/maker.ts`,
+/// whose test expects this text), which the editor hands to this parser.
+const MAKER_MANIFEST: &str = r##"manifest_version = 2
+id = "journal"
+name = "Journal"
+
+## Made by picking the elements of https://journal.test/latest.
+## Read, and its files downloaded, through Wilkes's own browser.
+[http]
+base_url = "https://journal.test"
+transport = "browser"
+
+[capabilities.search]
+path = "/latest?page={page}"
+response_format = "html"
+items = "#main > ul > li.article"
+page_size = 20
+
+[capabilities.search.fields]
+id = { path = "h3 > a", attribute = "href" }
+title = "h3 > a"
+landing_page_url = { path = "h3 > a", attribute = "href", then = "absolute_url(@)" }
+pdf_url = { path = "a.pdf", attribute = "href", then = "absolute_url(@)" }
+
+[capabilities.browse]
+path = "/latest?page={page}"
+page_size = 20
+
+[feed]
+read_all_pages_on_first_use = true
+"##;
+
+#[test]
+fn the_integration_makers_manifest_is_one_the_parser_accepts() {
+    let manifest = Manifest::parse(MAKER_MANIFEST).unwrap();
+    assert_eq!(manifest.transport(), Transport::Browser);
+    assert_eq!(layout_problems(MAKER_MANIFEST), Vec::<String>::new());
+    // An entry that is its own title.
+    Manifest::parse(
+        &MAKER_MANIFEST
+            .replace(
+                r#"id = { path = "h3 > a", attribute = "href" }"#,
+                r#"id = ":scope""#,
+            )
+            .replace(r#"title = "h3 > a""#, r#"title = ":scope""#),
+    )
+    .unwrap();
+    // Searched by its path, and so not listed.
+    let searched = MAKER_MANIFEST.replace(
+        r#"path = "/latest?page={page}"
+response_format"#,
+        r#"path = "/search/{query}?page={page}"
+response_format"#,
+    );
+    let browse_at = searched.find("[capabilities.browse]").unwrap();
+    let feed_at = searched.find("[feed]").unwrap();
+    let mut without_browse = searched.clone();
+    without_browse.replace_range(browse_at..feed_at, "");
+    Manifest::parse(&without_browse).unwrap();
 }

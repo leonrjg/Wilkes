@@ -37,6 +37,7 @@ mod browser_status;
 mod browser_webkit_download;
 mod chat;
 mod cookie_import;
+mod integration_maker;
 mod lan_share;
 mod platform;
 #[cfg(target_os = "macos")]
@@ -472,6 +473,9 @@ pub fn run() {
                 agent_browser::DesktopAgentBrowser::new(app.handle().clone()),
             );
             app.manage(Arc::clone(&agent_browser));
+            // Custom integrations made to be read through the browser find it
+            // here, wherever a registry is built.
+            wilkes_core::browser::install(Arc::clone(&agent_browser));
             let external_mcp = Arc::new(ExternalMcpManager::new(
                 data_dir.clone(),
                 Some(agent_browser),
@@ -701,6 +705,11 @@ pub fn run() {
             browser_pane::browser_pane_clear_data,
             browser_pane::browser_pane_save_page,
             browser_pane::browser_pane_close,
+            integration_maker::integration_maker_pick,
+            integration_maker::integration_maker_take_pick,
+            integration_maker::integration_maker_cancel_pick,
+            integration_maker::integration_maker_preview,
+            integration_maker::integration_maker_clear_preview,
             browser_find::browser_pane_find,
             browser_find::browser_pane_end_find,
             cookie_import::browser_cookie_sources,

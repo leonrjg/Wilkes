@@ -1,4 +1,5 @@
 pub mod acquire;
+pub mod browser;
 pub mod catalogue;
 pub mod completion;
 pub mod consumer;

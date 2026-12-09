@@ -273,6 +273,17 @@ impl AgentBrowser for FakeBrowser {
             text: "é".repeat(10),
         })
     }
+
+    async fn render(
+        &self,
+        url: &str,
+        _ready: Option<&str>,
+    ) -> Result<crate::browser::RenderedPage, String> {
+        Ok(crate::browser::RenderedPage {
+            url: url.to_string(),
+            html: "<p>Full text</p>".to_string(),
+        })
+    }
 }
 
 fn mcp_with_browser(root: &Path, staging: &Path) -> WilkesMcp {

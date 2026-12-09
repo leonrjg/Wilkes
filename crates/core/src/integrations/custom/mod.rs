@@ -22,6 +22,7 @@ pub mod legacy;
 pub mod manifest;
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use dom_query::{Document, Matcher, Selection};
@@ -34,12 +35,14 @@ use self::manifest::{
     lookup_field_type, placeholders, query_parts, reference_field_type, search_field_type, Bases,
     BrowseCapability, FieldSpec, FieldType, FilterSpec, LookupCapability, Manifest, Missing,
     ParamValue, ReferencesCapability, ReferencesResolve, RequestRef, ResolverStep, ResponseFormat,
-    RunArg, RunSpec, SearchCapability, SecretSlot, UrlTemplate, ValueRule, BROWSE_FILTERS,
-    BROWSE_QUERY, BROWSE_SORT, MAX_FILTER_VALUES, MAX_SUGGESTIONS, MIN_SUGGEST_CHARS,
+    RunArg, RunSpec, SearchCapability, SecretSlot, Transport, UrlTemplate, ValueRule,
+    BROWSE_FILTERS, BROWSE_QUERY, BROWSE_SORT, MAX_FILTER_VALUES, MAX_SUGGESTIONS,
+    MIN_SUGGEST_CHARS,
 };
+use crate::browser::{AgentBrowser, BROWSER_UNAVAILABLE};
 use crate::integrations::{LiteratureSource, ProviderCapabilities};
 use crate::metadata::doi::normalize_doi;
-use crate::network::{ProviderHttpClient, ProviderHttpErrorKind};
+use crate::network::{ProviderHttpClient, ProviderHttpError, ProviderHttpErrorKind};
 use crate::types::{
     BrowsePage, BrowseRequest, CitationReference, CustomIntegrationConfig, DownloadPlan,
     FilterSuggestion, IntegrationState, IntegrationStatus, LiteratureAcquisition,
@@ -90,7 +93,96 @@ pub struct CustomSource {
     /// extends another, the manifest names more than these: the rest are set
     /// on the provider it extends.
     secret_slots: Vec<SecretSlot>,
-    http: ProviderHttpClient,
+    /// Who asks the service: every request this source makes goes through it.
+    browsing: Browsing,
+}
+
+/// The one door a source's requests go through, whichever way the manifest
+/// says they reach the service: Wilkes's HTTP client, or the app's browser.
+/// Behind it both are a GET of an address the manifest assembled, answered
+/// with a document or refused with a [`ProviderHttpError`], so nothing that
+/// reads a response can tell, or needs to know, which one asked.
+enum Browsing {
+    Http(ProviderHttpClient),
+    /// The installation's browser, looked up when a request is made: it is
+    /// the desktop app's, installed once that app has started, and there is
+    /// none anywhere else.
+    Browser {
+        provider: Arc<str>,
+    },
+}
+
+impl Browsing {
+    fn new(transport: Transport, provider: String) -> Self {
+        match transport {
+            Transport::Http => Self::Http(ProviderHttpClient::new_origin_pinned(provider)),
+            Transport::Browser => Self::Browser {
+                provider: provider.into(),
+            },
+        }
+    }
+
+    fn browser(provider: &Arc<str>) -> Result<Arc<dyn AgentBrowser>, ProviderHttpError> {
+        crate::browser::installed().ok_or_else(|| browser_error(provider, BROWSER_UNAVAILABLE))
+    }
+
+    /// The body `url` answers with. In the browser that is the page once its
+    /// scripts have drawn it: given a little longer to draw something `ready`
+    /// matches, where that is the selector of the records it lists. A
+    /// manifest read through the browser declares no headers, so there are
+    /// none to send.
+    async fn get(
+        &self,
+        url: String,
+        headers: &[(&str, String)],
+        ready: Option<&str>,
+    ) -> Result<Vec<u8>, ProviderHttpError> {
+        match self {
+            Self::Http(client) => client.get_bytes(url, headers).await,
+            Self::Browser { provider } => Self::browser(provider)?
+                .render(&url, ready)
+                .await
+                .map(|page| page.html.into_bytes())
+                .map_err(|message| browser_error(provider, &message)),
+        }
+    }
+
+    /// Whether `url` answers at all.
+    async fn reachable(
+        &self,
+        url: String,
+        headers: &[(&str, String)],
+    ) -> Result<(), ProviderHttpError> {
+        match self {
+            Self::Http(client) => client.get_status(url, headers).await.map(|_| ()),
+            Self::Browser { provider } => Self::browser(provider)?
+                .render(&url, None)
+                .await
+                .map(|_| ())
+                .map_err(|message| browser_error(provider, &message)),
+        }
+    }
+
+    /// How a file found at `download` is fetched: by the same one that read
+    /// the page it was found on, so a site that lets only the browser in
+    /// lets its files out to the browser too.
+    fn plan(&self, download: ResolvedLiteratureDownload) -> DownloadPlan {
+        match self {
+            Self::Http(_) => DownloadPlan::Fetch(download),
+            Self::Browser { .. } => DownloadPlan::Browser(download),
+        }
+    }
+}
+
+/// A browser's refusal, in the shape a refused request has.
+fn browser_error(provider: &Arc<str>, message: &str) -> ProviderHttpError {
+    ProviderHttpError {
+        provider: Arc::clone(provider),
+        kind: ProviderHttpErrorKind::Request,
+        status: None,
+        message: message.to_string(),
+        retry_after: None,
+    }
 }
 
 impl CustomSource {
@@ -172,7 +264,7 @@ impl CustomSource {
                 Standing::BuiltIn => manifest.id.clone(),
                 Standing::Custom => format!("custom:{}", manifest.id),
             },
-            http: ProviderHttpClient::new_origin_pinned(display_name.clone()),
+            browsing: Browsing::new(manifest.transport(), display_name.clone()),
             secret_slots: manifest.secret_slots(),
             display_name,
             manifest,
@@ -268,8 +360,8 @@ impl CustomSource {
                 };
                 let redacted = request.redacted_url.clone();
                 let body = self
-                    .http
-                    .get_bytes(request.url, &request.headers)
+                    .browsing
+                    .get(request.url, &request.headers, search.items.as_deref())
                     .await
                     .map_err(|error| error.to_string());
                 (redacted, body)
@@ -691,8 +783,16 @@ impl CustomSource {
 
     // ── Search, browse ───────────────────────────────────────────────────────
 
-    async fn fetch(&self, request: PreparedRequest<'_>) -> anyhow::Result<Vec<u8>> {
-        match self.http.get_bytes(request.url, &request.headers).await {
+    async fn fetch(
+        &self,
+        request: PreparedRequest<'_>,
+        ready: Option<&str>,
+    ) -> anyhow::Result<Vec<u8>> {
+        match self
+            .browsing
+            .get(request.url, &request.headers, ready)
+            .await
+        {
             Ok(body) => Ok(body),
             Err(error) if error.kind == ProviderHttpErrorKind::RateLimited => {
                 anyhow::bail!("{} rate limit reached", self.manifest.name)
@@ -742,7 +842,10 @@ impl CustomSource {
             .search
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("{} cannot search", self.manifest.name))?;
-        let limit = limit.clamp(1, MAX_LIMIT);
+        // A service that sizes its own pages is asked in pages of its size.
+        let limit = search
+            .page_size
+            .unwrap_or_else(|| limit.clamp(1, MAX_LIMIT));
         let page = page.max(1);
         anyhow::ensure!(
             page == 1 || search.paged(),
@@ -752,15 +855,19 @@ impl CustomSource {
         let values = search_values(query, limit, page);
         let body = match search.request() {
             RequestRef::Path(path) => {
-                self.fetch(self.request(&substitute(path, &pairs(&values)))?)
-                    .await?
+                self.fetch(
+                    self.request(&substitute(path, &pairs(&values)))?,
+                    search.items.as_deref(),
+                )
+                .await?
             }
             RequestRef::Run(run) => self.output(run, &values, Unset::Refused).await?,
         };
         // A non-paginated response is the only chance to read these records.
         // Keep the request limit for URL substitution and mapped input fields,
-        // but only truncate records when another page can be requested.
-        let record_limit = search.paged().then_some(limit);
+        // but only truncate records when another page can be requested. A
+        // page the service sized is one page, every record of which is kept.
+        let record_limit = (search.paged() && search.page_size.is_none()).then_some(limit);
         let projection = self.project_response(search, &body, query, limit, record_limit)?;
         self.warn_unmapped(&projection);
         Ok(projection.results)
@@ -780,7 +887,10 @@ impl CustomSource {
             .search
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("{name} cannot search"))?;
-        let limit = request.limit.unwrap_or(10).clamp(1, MAX_LIMIT);
+        // A service that sizes its own pages is asked in pages of its size.
+        let limit = browse
+            .page_size
+            .unwrap_or_else(|| request.limit.unwrap_or(10).clamp(1, MAX_LIMIT));
         let page = request.page.unwrap_or(1).max(1);
         anyhow::ensure!(
             page == 1 || browse.paged(),
@@ -796,8 +906,11 @@ impl CustomSource {
             .map_err(|problem| anyhow::anyhow!("{name} browse: {problem}"))?;
         let body = match browse.request() {
             RequestRef::Path(path) => {
-                self.fetch(self.request(&browse_path(path, limit, page, &written))?)
-                    .await?
+                self.fetch(
+                    self.request(&browse_path(path, limit, page, &written))?,
+                    search.items.as_deref(),
+                )
+                .await?
             }
             RequestRef::Run(run) => {
                 let mut values = search_values(query.unwrap_or(""), limit, page);
@@ -810,8 +923,8 @@ impl CustomSource {
             }
         };
         // As for search: an unpaged response is the only chance to read its
-        // records, so none is cut at the limit.
-        let record_limit = browse.paged().then_some(limit);
+        // records, so none is cut at the limit, nor is a page the service sized.
+        let record_limit = (browse.paged() && browse.page_size.is_none()).then_some(limit);
         let projection =
             self.project_response(search, &body, query.unwrap_or(""), limit, record_limit)?;
         self.warn_unmapped(&projection);
@@ -884,7 +997,7 @@ impl CustomSource {
         ]);
         let body = match request.as_ref() {
             RequestRef::Path(path) => {
-                self.fetch(self.request(&substitute(path, &pairs(&values)))?)
+                self.fetch(self.request(&substitute(path, &pairs(&values)))?, None)
                     .await?
             }
             RequestRef::Run(run) => self.output(run, &values, Unset::Refused).await?,
@@ -958,7 +1071,7 @@ impl CustomSource {
             let body = match request.as_ref() {
                 RequestRef::Path(path) => {
                     let request = self.request(&substitute(path, &[("doi", &doi)]))?;
-                    match self.http.get_bytes(request.url, &request.headers).await {
+                    match self.browsing.get(request.url, &request.headers, None).await {
                         Ok(body) => body,
                         // "No record under this key" — the next request may
                         // know the work under another.
@@ -1203,7 +1316,7 @@ impl CustomSource {
     }
 
     async fn fetch_raw(&self, url: String, headers: &[(&str, String)]) -> anyhow::Result<Vec<u8>> {
-        match self.http.get_bytes(url, headers).await {
+        match self.browsing.get(url, headers, None).await {
             Ok(body) => Ok(body),
             Err(error) if error.kind == ProviderHttpErrorKind::RateLimited => {
                 anyhow::bail!("{} rate limit reached", self.manifest.name)
@@ -1220,7 +1333,7 @@ impl CustomSource {
     ) -> anyhow::Result<Option<DownloadPlan>> {
         let Some(resolve) = &self.manifest.capabilities.resolve_download else {
             return Ok(result.pdf_url.as_ref().map(|url| {
-                DownloadPlan::Fetch(ResolvedLiteratureDownload {
+                self.browsing.plan(ResolvedLiteratureDownload {
                     url: url.clone(),
                     filename: None,
                 })
@@ -1261,7 +1374,10 @@ impl CustomSource {
                         &step.headers,
                         &step.query,
                     )?;
-                    let body = self.http.get_bytes(request.url, &request.headers).await?;
+                    let body = self
+                        .browsing
+                        .get(request.url, &request.headers, None)
+                        .await?;
                     (body, Some(step_base_url))
                 }
                 // A program's relative URLs mean the primary origin's, as a
@@ -1347,7 +1463,7 @@ impl CustomSource {
             "resolved download URL uses unsupported scheme '{}'",
             url.scheme()
         );
-        Ok(Some(DownloadPlan::Fetch(ResolvedLiteratureDownload {
+        Ok(Some(self.browsing.plan(ResolvedLiteratureDownload {
             url: url.to_string(),
             filename,
         })))
@@ -2204,6 +2320,16 @@ impl LiteratureSource for CustomSource {
             references: capabilities.references.is_some(),
             resolve_download: capabilities.resolve_download.is_some(),
             mirrored: false,
+            search_page_size: capabilities
+                .search
+                .as_ref()
+                .and_then(|search| search.page_size),
+            browse_page_size: capabilities
+                .browse
+                .as_ref()
+                .and_then(|browse| browse.page_size),
+            feed_reads_all_pages_first: self.manifest.feed.read_all_pages_on_first_use,
+            through_browser: self.manifest.transport() == Transport::Browser,
         }
     }
 
@@ -2303,7 +2429,7 @@ impl LiteratureSource for CustomSource {
             }
         };
         let request = self.request(path)?;
-        match self.http.get_status(request.url, &request.headers).await {
+        match self.browsing.reachable(request.url, &request.headers).await {
             Ok(_) => Ok(status_of(
                 IntegrationState::Ready,
                 format!("{} is reachable.", self.manifest.name),

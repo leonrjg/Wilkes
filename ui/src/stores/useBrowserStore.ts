@@ -147,8 +147,13 @@ export function agentBrowserInUse(state: Pick<BrowserStore, "url" | "busy" | "pa
   return state.url !== null || state.busy || state.paneOpen;
 }
 
+/** The pane a custom integration is made in, inside the integration maker. */
+export const useMakerBrowserStore = createBrowserStore();
+
 export function browserStoreFor(kind: BrowserPaneKind) {
-  return kind === "agent" ? useAgentBrowserStore : useBrowserStore;
+  if (kind === "agent") return useAgentBrowserStore;
+  if (kind === "maker") return useMakerBrowserStore;
+  return useBrowserStore;
 }
 
 /** Keep `kind`'s store following its pane's page for as long as the window

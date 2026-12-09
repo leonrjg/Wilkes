@@ -46,6 +46,10 @@ const LISTING_PAGE_SIZE: usize = 50;
 /// ...for at most this many pages: newest first, until a page holds an item
 /// already seen; in any other order, until its last page.
 const LISTING_MAX_PAGES: usize = 5;
+/// The most pages a first refresh reads of a provider that asks for every
+/// page on first use: an archive, not an endless listing, but one that is
+/// not read forever if it never says it ended.
+const LISTING_ALL_PAGES_MAX: usize = 200;
 /// The least time between the end of one request and the start of the next.
 const REQUEST_SPACING: Duration = Duration::from_secs(1);
 /// How often the timer looks again when nothing is due sooner, so a changed
@@ -303,6 +307,9 @@ enum Listing {
         /// Set when the listing was not read as far as it needed: to an item
         /// already seen, newest first; to its last page, in any other order.
         missed: bool,
+        /// Every page was read, as the provider asks of a first refresh: what
+        /// it listed is all wanted, and none of it is taken as old news.
+        whole: bool,
     },
     Failed {
         message: String,
@@ -719,8 +726,24 @@ impl AppContext {
 /// keyword, or that has none, is followed through its keyword search, read
 /// whole the same way. Filters and a sort are a listing's alone.
 enum ListingRoute {
-    Browse { newest: Option<String>, paged: bool },
-    Search { paged: bool },
+    Browse {
+        newest: Option<String>,
+        paged: bool,
+        page_size: Option<usize>,
+    },
+    Search {
+        paged: bool,
+        page_size: Option<usize>,
+    },
+}
+
+impl ListingRoute {
+    /// How many records a page holds, for a provider that sizes its own.
+    fn page_size(&self) -> Option<usize> {
+        match self {
+            Self::Browse { page_size, .. } | Self::Search { page_size, .. } => *page_size,
+        }
+    }
 }
 
 fn listing_route(
@@ -741,9 +764,11 @@ fn listing_route(
                     .map(|(value, _)| value.clone())
             }),
             paged: browse.paged,
+            page_size: info.capabilities.browse_page_size,
         }),
         _ if keyword && !refined => Ok(ListingRoute::Search {
             paged: info.capabilities.paged_search,
+            page_size: info.capabilities.search_page_size,
         }),
         Some(_) => anyhow::bail!(
             "{}'s listing takes no keyword and its search takes no filters, so a keyword with filters cannot be followed",
@@ -1012,8 +1037,12 @@ impl AppContext {
                     .await?
             }
         };
-        let (listed, missed) = match listing {
-            Listing::Items { items, missed } => (items, missed),
+        let (listed, missed, whole) = match listing {
+            Listing::Items {
+                items,
+                missed,
+                whole,
+            } => (items, missed, whole),
             Listing::Failed {
                 message,
                 retry_after,
@@ -1075,7 +1104,7 @@ impl AppContext {
                     .published
                     .map(|date| date.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
                 first_seen_at_ms: now,
-                status: if first_refresh && index >= FIRST_REFRESH_INBOX {
+                status: if first_refresh && !whole && index >= FIRST_REFRESH_INBOX {
                     FeedItemStatus::Seen
                 } else {
                     FeedItemStatus::Inbox
@@ -1182,6 +1211,7 @@ impl AppContext {
         Ok(Listing::Items {
             items,
             missed: false,
+            whole: false,
         })
     }
 
@@ -1216,25 +1246,32 @@ impl AppContext {
             }
         };
         let (newest_first, paged) = match &route {
-            ListingRoute::Browse { newest, paged } => {
+            ListingRoute::Browse { newest, paged, .. } => {
                 (newest.is_some() && *newest == request.sort, *paged)
             }
-            ListingRoute::Search { paged } => (false, *paged),
+            ListingRoute::Search { paged, .. } => (false, *paged),
         };
+        // A provider that sizes its own pages answers that many to a page,
+        // whatever is asked, so a page holding fewer is the last.
+        let page_size = route.page_size().unwrap_or(LISTING_PAGE_SIZE);
+        // Read whole on first use where the provider asks for it.
+        let whole = paged && first_refresh && info.capabilities.feed_reads_all_pages_first;
         // Newest first, a refresh stops at the first page holding an item it
         // has seen, and a first refresh reads one page: what came before it is
         // not news. In any other order a new item can be on any page, so every
         // refresh reads to the last.
-        let pages = match (paged, newest_first && first_refresh) {
-            (false, _) | (true, true) => 1,
-            (true, false) => LISTING_MAX_PAGES,
+        let pages = match (paged, whole, newest_first && first_refresh) {
+            (false, _, _) => 1,
+            (true, true, _) => LISTING_ALL_PAGES_MAX,
+            (true, false, true) => 1,
+            (true, false, false) => LISTING_MAX_PAGES,
         };
         let mut items = Vec::new();
         let mut listed = HashSet::new();
         for page in 1..=pages {
             let mut request = request.clone();
             request.page = Some(page);
-            request.limit = Some(LISTING_PAGE_SIZE);
+            request.limit = Some(page_size);
             let answer = self
                 .feed_upkeep
                 .gate
@@ -1276,17 +1313,24 @@ impl AppContext {
             }
             // A page that lists nothing the earlier ones did not is a service
             // repeating itself, not a listing going on.
-            let last = !paged || count < LISTING_PAGE_SIZE || !grew;
-            if last || (newest_first && reached_known) {
+            let last = !paged || count < page_size || !grew;
+            if last || (newest_first && reached_known && !whole) {
                 return Ok(Listing::Items {
                     items,
                     missed: false,
+                    whole,
                 });
             }
+        }
+        if whole {
+            warn!(
+                "feeds: {provider} listed more than {LISTING_ALL_PAGES_MAX} pages on its first refresh; the rest are left for later refreshes"
+            );
         }
         Ok(Listing::Items {
             items,
             missed: pages > 1,
+            whole,
         })
     }
 
@@ -2657,6 +2701,90 @@ mod tests {
             60
         );
         assert_eq!(requests("/links"), 2);
+    }
+
+    /// A provider that sizes its own pages and asks to be read whole on first
+    /// use: the first refresh reads every page, to the one holding fewer than
+    /// the provider's page, and puts all of it in the inbox; a later one,
+    /// newest first, stops at what it has seen.
+    #[tokio::test]
+    async fn a_listing_read_whole_on_first_use_inboxes_every_page_of_its_own_size() {
+        let library = tempfile::tempdir().unwrap();
+        let server = serve().await;
+        let (_dir, ctx) = context(library.path()).await;
+        let manifest = format!(
+            "manifest_version = 2\nid = \"archive\"\nname = \"archive\"\n[http]\nbase_url = \"{}\"\n\
+             [capabilities.search]\npath = \"/search?q={{query}}\"\nitems = \"data\"\n\
+             [capabilities.search.fields]\nid = \"id\"\ntitle = \"title\"\n\
+             [capabilities.browse]\npath = \"/archive/{{page}}?order={{sort}}\"\npage_size = 20\n\
+             [capabilities.browse.sort]\ndefault = \"new\"\noptions = [[\"new\", \"Newest\"]]\n\
+             equivalent_to = {{ new = \"newest\" }}\n\
+             [feed]\nread_all_pages_on_first_use = true\n",
+            server.url("")
+        );
+        ctx.update_settings(serde_json::json!({ "integrations": { "custom": [
+            {"id": "archive", "enabled": true, "manifest": manifest, "secrets": {}},
+        ]}}))
+        .await
+        .unwrap();
+        let page = |ids: Vec<String>| {
+            let data: Vec<_> = ids
+                .iter()
+                .map(|id| serde_json::json!({"id": id, "title": id}))
+                .collect();
+            Reply::Ok(
+                "application/json",
+                serde_json::json!({ "data": data }).to_string().into_bytes(),
+            )
+        };
+        let works = |range: std::ops::Range<usize>| range.map(|i| format!("w{i}")).collect();
+        let requests = || {
+            server
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(asked, _, _)| asked.starts_with("/archive/"))
+                .count()
+        };
+        server.set("/archive/1", page(works(0..20)));
+        server.set("/archive/2", page(works(20..40)));
+        server.set("/archive/3", page(works(40..47)));
+        let feed = ctx
+            .feed_add(NewFeed {
+                source: FeedSource::Listing {
+                    provider: "custom:archive".into(),
+                    request: BrowseRequest::default(),
+                },
+                name: None,
+                root: library.path().to_path_buf(),
+                folder: None,
+                auto_import: false,
+            })
+            .await
+            .unwrap();
+        let started = Instant::now();
+        while reload(&ctx, &feed.id).last_success_at_ms.is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "no refresh came"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(items(&ctx, FeedItemStatus::Inbox).len(), 47);
+        assert!(items(&ctx, FeedItemStatus::Seen).is_empty());
+        assert_eq!(requests(), 3);
+
+        // Newest first, the next refresh stops at the page it has seen.
+        let mut first: Vec<String> = vec!["fresh".to_string()];
+        first.extend(works(0..19));
+        server.set("/archive/1", page(first));
+        ctx.refresh_feed(&reload(&ctx, &feed.id), &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(items(&ctx, FeedItemStatus::Inbox).len(), 48);
+        assert_eq!(requests(), 4);
+        ctx.shutdown().await;
     }
 
     /// A keyword alone needs no listing: a provider that only searches is

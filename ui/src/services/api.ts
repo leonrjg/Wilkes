@@ -111,8 +111,57 @@ export type RgbColor = [number, number, number];
 
 export type BrowserStep = "back" | "forward" | "reload";
 
-/** Whose browser pane: the user's own, or the one the agent browses in. */
-export type BrowserPaneKind = "user" | "agent";
+/** Whose browser pane: the user's own, the one the agent browses in, or the
+ *  one a custom integration is made in. */
+export type BrowserPaneKind = "user" | "agent" | "maker";
+
+/** What the integration maker asks to be picked in its page. */
+export type MakerRole =
+  | "record"
+  | "title"
+  | "link"
+  | "image"
+  | "description"
+  | "authors"
+  | "date"
+  | "download"
+  | "next";
+
+/** Where a pick in the integration maker's page stands. `idle` while a pick
+ *  was expected means the page moved on and took the picker with it. */
+export type MakerPickState =
+  | { status: "idle" }
+  | { status: "waiting"; role: MakerRole }
+  | { status: "cancelled"; role: MakerRole }
+  | { status: "failed"; role: MakerRole; error: string }
+  | {
+      status: "picked";
+      role: MakerRole;
+      /** The entries' selector over the whole page. */
+      items?: string | null;
+      /** The field's selector inside one entry; `:scope` is the entry. */
+      path?: string | null;
+      /** The attribute a link's or a picture's value is in. */
+      attribute?: string | null;
+      count?: number | null;
+      found?: number | null;
+      /** The next page's address, for the next-page link. */
+      href?: string | null;
+      sample?: string | null;
+    };
+
+/** One field as the maker's preview reads the page by it. */
+export interface MakerPreviewField {
+  name: string;
+  path: string;
+  attribute: string | null;
+}
+
+/** What the maker's page holds by the selectors picked so far. */
+export interface MakerPreview {
+  records: number;
+  fields: Record<string, { found: number; sample: string | null }>;
+}
 
 /** A browser whose cookies for a site can be brought into the browser pane. */
 export interface CookieSourceInfo {
@@ -214,6 +263,16 @@ export interface SearchApi {
   /** Close `kind`'s pane. The agent's is only hidden: an agent may be using it. */
   browserPaneClose?(kind: BrowserPaneKind): Promise<void>;
   onBrowserPanePage?(kind: BrowserPaneKind, handler: (event: BrowserPageEvent) => void): Promise<() => void>;
+  /** Desktop-only integration maker: the next click in the maker's page picks
+   *  `role` rather than acting; a field is picked inside the entries `items`
+   *  selects, once they are known. */
+  integrationMakerPick?(role: MakerRole, label: string, items: string | null): Promise<void>;
+  /** How the last pick stands; one that ended is answered once. */
+  integrationMakerTakePick?(): Promise<MakerPickState>;
+  integrationMakerCancelPick?(): Promise<void>;
+  /** Outline the entries and fields picked so far, and say what they hold. */
+  integrationMakerPreview?(items: string | null, fields: MakerPreviewField[]): Promise<MakerPreview>;
+  integrationMakerClearPreview?(): Promise<void>;
   /** Desktop-only lifecycle controls for the opt-in external MCP endpoint. */
   getExternalMcpStatus?(): Promise<ExternalMcpStatus>;
   /** Desktop-only live viewer context exposed by the external MCP endpoint. */
