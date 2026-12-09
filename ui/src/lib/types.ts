@@ -1213,6 +1213,8 @@ export interface ProbeReport {
   raw_response: string;
   results: LiteratureSearchResult[];
   issues: ProjectionIssue[];
+  /** Fields the manifest reads that no result had: evidence, not a fault. */
+  unfound?: string[];
   ok: boolean;
   error: string | null;
 }

@@ -136,4 +136,26 @@ describe("the maker's picker", () => {
     click(document.querySelector("ul.authors")!);
     expect(maker().take()).toMatchObject({ path: "ul.authors > li", sample: "A1", found: 2 });
   });
+
+  it("leaves out classes a build tool made up and classes that say a state", () => {
+    // As substack.com/@kelseytuoc/posts draws its posts.
+    page(`<main class="reader-nav-page logged-out-top-nav"><div class="pageStack-_TN0zS">${[1, 2, 3]
+      .map(
+        (n) => `<div class="linkRow-ddH7S0 reader2-post-container"><a class="pencraft pc-reset" href="/p/${n}">
+        <div class="reader2-post-title reader2-clamp-lines">Post ${n}</div>
+        <div class="pencraft pc-reset nowrap-HmtdJX color-secondary-a5M5vW">${n} DEC</div></a></div>`,
+      )
+      .join("")}</div></main>`);
+    maker().start("title", "Title", null);
+    click(document.querySelectorAll(".reader2-post-title")[1]);
+    const title = maker().take();
+    expect(title).toMatchObject({ items: "div.reader2-post-container", path: "div.reader2-post-title.reader2-clamp-lines", found: 3 });
+
+    maker().start("date", "Date", "div.reader2-post-container");
+    click(document.querySelectorAll(".nowrap-HmtdJX")[0]);
+    const date = maker().take() as { path: string };
+    expect(date.path).not.toMatch(/HmtdJX|a5M5vW/);
+    expect(date).toMatchObject({ sample: "1 DEC", found: 3 });
+  });
 });
+

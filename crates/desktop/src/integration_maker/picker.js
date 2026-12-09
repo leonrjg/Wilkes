@@ -26,12 +26,24 @@
 
   const escape = (name) => CSS.escape(name);
 
+  // The last part of a class a build tool made up: `linkRow-ddH7S0`,
+  // `pageStack-_TN0zS`, `nowrap-HmtdJX` (CSS modules), which a site's next
+  // release names otherwise: a short last part that mixes letters with
+  // digits, or lower case with upper case the way no word does.
+  const hashed = (name) => {
+    const last = name.split(/[-_]+/).pop() ?? "";
+    if (name === last || !/^[A-Za-z0-9]{5,8}$/.test(last)) return false;
+    return (/\d/.test(last) && /[A-Za-z]/.test(last)) || /[a-z][A-Z]|[A-Z]{2}/.test(last);
+  };
+
   // A class worth keeping in a selector: a word a site chose, not a state
-  // (active, hover:...) or a hash its build tool made up.
+  // (active, logged-out, hover:...) or a hash its build tool made up.
   const stable = (name) =>
     /^[A-Za-z_][\w-]*$/.test(name) &&
     !/^(active|selected|current|hover|focus|open|is-|has-|js-)/i.test(name) &&
+    !/(^|-)(logged-(in|out)|signed-(in|out)|loading|loaded)(-|$)/i.test(name) &&
     !/[0-9a-f]{6,}/i.test(name) &&
+    !hashed(name) &&
     !/^(css|sc|jsx|emotion)-/i.test(name);
 
   const stepOf = (element) => {

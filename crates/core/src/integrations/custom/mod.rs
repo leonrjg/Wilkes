@@ -423,6 +423,7 @@ impl CustomSource {
                     raw_response: raw_preview,
                     results: projection.results,
                     issues: projection.issues,
+                    unfound: projection.unfound,
                     // Clean means: records arrived, and every value that was
                     // present was usable. A probe that maps nothing, or that maps
                     // some fields and reports the rest, is a failed probe even
@@ -480,6 +481,7 @@ impl CustomSource {
         let records_seen = record_limit.map_or(items.len(), |cap| items.len().min(cap));
         let mut results = Vec::with_capacity(records_seen);
         let mut issues = Vec::new();
+        let mut found = Found::default();
         for (index, item) in items.iter().take(records_seen).enumerate() {
             let fields = self.project_fields(
                 &search.fields,
@@ -490,6 +492,7 @@ impl CustomSource {
                 &evaluator,
                 |spec, field_type| self.select_json(spec, item, field_type, &evaluator),
             );
+            found.note(&fields);
             match self.search_result(fields, &search.fields, index, &mut issues) {
                 Some(result) => results.push(result),
                 None => note_missing_id(index, &mut issues),
@@ -500,6 +503,7 @@ impl CustomSource {
             records_seen,
             results,
             issues,
+            unfound: found.unfound(&search.fields, records_seen),
         })
     }
 
@@ -526,6 +530,7 @@ impl CustomSource {
         let records_seen = record_limit.map_or(items.length(), |cap| items.length().min(cap));
         let mut results = Vec::with_capacity(records_seen);
         let mut issues = Vec::new();
+        let mut found = Found::default();
         for (index, item) in items.iter().take(records_seen).enumerate() {
             let fields = self.project_fields(
                 &search.fields,
@@ -536,6 +541,7 @@ impl CustomSource {
                 &evaluator,
                 |spec, field_type| self.select_html(spec, &item, field_type, &evaluator),
             );
+            found.note(&fields);
             match self.search_result(fields, &search.fields, index, &mut issues) {
                 Some(result) => results.push(result),
                 None => note_missing_id(index, &mut issues),
@@ -545,6 +551,7 @@ impl CustomSource {
             records_seen,
             results,
             issues,
+            unfound: found.unfound(&search.fields, records_seen),
         })
     }
 
@@ -2205,6 +2212,35 @@ struct Projection {
     records_seen: usize,
     results: Vec<LiteratureSearchResult>,
     issues: Vec<ProjectionIssue>,
+    /// Fields read from the response that no record had.
+    unfound: Vec<String>,
+}
+
+/// How many records each field was found in.
+#[derive(Default)]
+struct Found(HashMap<String, usize>);
+
+impl Found {
+    fn note(&mut self, fields: &Fields) {
+        for field in fields.0.keys() {
+            *self.0.entry(field.clone()).or_default() += 1;
+        }
+    }
+
+    /// The fields read from the response (not a search input) that none of
+    /// `records` had. Not a fault, since a field may be one most records
+    /// lack, but where a page shows a field the response does not hold, this
+    /// is how it is told.
+    fn unfound(&self, specs: &BTreeMap<String, FieldSpec>, records: usize) -> Vec<String> {
+        if records == 0 {
+            return Vec::new();
+        }
+        specs
+            .iter()
+            .filter(|(field, spec)| spec.input().is_none() && !self.0.contains_key(*field))
+            .map(|(field, _)| field.clone())
+            .collect()
+    }
 }
 
 /// The projected values of one record, by field name, taken out as they are
@@ -2264,6 +2300,10 @@ pub struct ProbeReport {
     pub raw_response: String,
     pub results: Vec<LiteratureSearchResult>,
     pub issues: Vec<ProjectionIssue>,
+    /// Fields the manifest reads that no result had: evidence, not a fault,
+    /// as a field most records lack may be absent from a few.
+    #[serde(default)]
+    pub unfound: Vec<String>,
     pub ok: bool,
     pub error: Option<String>,
 }
@@ -2277,6 +2317,7 @@ impl ProbeReport {
             raw_response: String::new(),
             results: Vec::new(),
             issues: Vec::new(),
+            unfound: Vec::new(),
             ok: false,
             error: Some(error),
         }

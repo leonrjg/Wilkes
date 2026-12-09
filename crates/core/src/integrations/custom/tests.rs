@@ -2910,3 +2910,33 @@ async fn a_manifest_read_through_the_browser_reads_what_the_browser_shows() {
         })
     );
 }
+
+#[test]
+fn a_field_no_record_has_is_told_apart_from_one_some_lack() {
+    let manifest = r#"manifest_version = 2
+id = "posts"
+name = "Posts"
+[http]
+base_url = "https://posts.test"
+[capabilities.search]
+path = "/posts"
+response_format = "html"
+items = "li"
+[capabilities.search.fields]
+id = { path = "a", attribute = "href" }
+title = "a"
+description = "p.subtitle"
+image_url = { path = "img", attribute = "src", then = "absolute_url(@)" }
+"#;
+    let provider = source(manifest, "https://posts.test", &[]);
+    let search = provider.manifest.capabilities.search.as_ref().unwrap();
+    // The page drawn for a person had subtitles; the one read has none, and
+    // one record has a picture.
+    let body =
+        br#"<ul><li><a href="/1">One</a><img src="/1.png"></li><li><a href="/2">Two</a></li></ul>"#;
+    let projection = provider
+        .project_response(search, body, "", 10, None)
+        .unwrap();
+    assert!(projection.issues.is_empty());
+    assert_eq!(projection.unfound, vec!["description".to_string()]);
+}

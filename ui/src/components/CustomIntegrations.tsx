@@ -301,6 +301,7 @@ export default function CustomIntegrations({
         raw_response: "",
         results: [],
         issues: [],
+        unfound: [],
         ok: false,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -983,6 +984,13 @@ function ProbeReportView({ report }: { report: ProbeReport }) {
             </li>
           ))}
         </ul>
+      )}
+
+      {(report.unfound?.length ?? 0) > 0 && report.results.length > 0 && (
+        <p className="text-xs text-[var(--text-muted)]">
+          Not in any of these {report.results.length} results: {report.unfound!.join(", ")}. A page can show
+          what its response lacks: one read through the browser is read as Wilkes's browser draws it.
+        </p>
       )}
 
       {report.results.length > 0 && (
