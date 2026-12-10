@@ -53,6 +53,9 @@ interface ContextMenuState<T> {
   target: T;
   items: ContextMenuItem[];
   size?: "default" | "content";
+  /** Which of the menu's edges `position` is: its left one, or for a menu
+   *  hung from a button at the end of a row, its right one. */
+  align?: "start" | "end";
 }
 
 interface OpenContextMenuArgs<T> {
@@ -60,6 +63,7 @@ interface OpenContextMenuArgs<T> {
   target: T;
   items: ContextMenuItem[];
   size?: "default" | "content";
+  align?: "start" | "end";
 }
 
 export function useContextMenu<T>() {
@@ -82,10 +86,10 @@ export function useContextMenu<T>() {
   /** Opens the menu at a point, for a menu opened by something other than a
    *  pointer: a button's own corner, or a command chosen from the native menu. */
   const openMenuAt = useCallback(
-    ({ position, target, items, size = "default" }: Omit<OpenContextMenuArgs<T>, "event"> & {
+    ({ position, target, items, size = "default", align = "start" }: Omit<OpenContextMenuArgs<T>, "event"> & {
       position: ContextMenuPosition;
     }) => {
-      setMenu({ position, target, items, size });
+      setMenu({ position, target, items, size, align });
     },
     [],
   );
@@ -172,8 +176,9 @@ export function ContextMenu<T>({ menu, onClose }: ContextMenuProps<T>) {
     const maxX = Math.max(margin, window.innerWidth - bounds.width - margin);
     const maxY = Math.max(margin, window.innerHeight - bounds.height - margin);
 
+    const left = menu.align === "end" ? menu.position.x - bounds.width : menu.position.x;
     setPosition({
-      x: Math.min(Math.max(menu.position.x, margin), maxX),
+      x: Math.min(Math.max(left, margin), maxX),
       y: Math.min(Math.max(menu.position.y, margin), maxY),
     });
   }, [menu]);

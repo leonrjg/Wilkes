@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import CustomIntegrations, { chatCreateMessage } from "./CustomIntegrations";
@@ -23,6 +23,12 @@ vi.mock("./IntegrationMaker", async (importOriginal) => ({
     </div>
   ),
 }));
+
+/** Opens a row's "⋯" menu: the actions a row does not show. */
+function openRowMenu(row: HTMLElement) {
+  fireEvent.click(row);
+  return screen.getByRole("menu");
+}
 
 function settings(custom: CustomIntegrationConfig[] = []): Settings {
   return {
@@ -262,9 +268,12 @@ describe("CustomIntegrations", () => {
       />,
     );
 
-    const buttons = await screen.findAllByRole("button", { name: "Extend" });
-    expect(buttons).toHaveLength(1);
-    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^More for/ })).toHaveLength(2));
+    const [first, second] = screen.getAllByRole("button", { name: /^More for/ });
+    // One that itself extends has nothing to take, and offers nothing.
+    expect(within(openRowMenu(second)).queryByRole("menuitem", { name: "Extend" })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(within(openRowMenu(first)).getByRole("menuitem", { name: "Extend" }));
 
     const manifest = (screen.getByLabelText("Manifest") as HTMLTextAreaElement).value;
     expect(manifest).toContain('id = "crossref-extended-2"');
@@ -510,7 +519,11 @@ describe("CustomIntegrations", () => {
       );
       await screen.findByText("Crossref");
 
-      fireEvent.click(screen.getByText("Rename"));
+      fireEvent.click(
+        within(openRowMenu(screen.getByRole("button", { name: /^More for/ }))).getByRole("menuitem", {
+          name: "Rename",
+        }),
+      );
       fireEvent.change(screen.getByLabelText("Name for crossref"), {
         target: { value: "  Work DOIs  " },
       });
@@ -544,7 +557,11 @@ describe("CustomIntegrations", () => {
       );
       expect(await screen.findByText("Work DOIs")).toBeInTheDocument();
 
-      fireEvent.click(screen.getByText("Rename"));
+      fireEvent.click(
+        within(openRowMenu(screen.getByRole("button", { name: /^More for/ }))).getByRole("menuitem", {
+          name: "Rename",
+        }),
+      );
       fireEvent.change(screen.getByLabelText("Name for crossref"), {
         target: { value: "   " },
       });
@@ -883,7 +900,11 @@ describe("CustomIntegrations", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit with chat" }));
+    fireEvent.click(
+      within(openRowMenu(screen.getByRole("button", { name: /^More for/ }))).getByRole("menuitem", {
+        name: "Edit with chat",
+      }),
+    );
     const send = screen.getByRole("button", { name: "Send to chat" });
     expect(send).toBeDisabled();
     fireEvent.change(screen.getByPlaceholderText("What should change?"), {
@@ -912,7 +933,8 @@ describe("CustomIntegrations", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Create with chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add integration" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Describe it to the chat" }));
     const start = screen.getByRole("button", { name: "Start chat" });
     expect(start).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Service URL"), {
@@ -945,8 +967,32 @@ describe("CustomIntegrations", () => {
         onUpdate={vi.fn()}
       />,
     );
-    expect(screen.queryByRole("button", { name: "Edit with chat" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Create with chat" })).not.toBeInTheDocument();
+    const menu = openRowMenu(screen.getByRole("button", { name: /^More for/ }));
+    expect(within(menu).queryByRole("menuitem", { name: "Edit with chat" })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    // With one way to add an integration, the button is that way: no menu.
+    fireEvent.click(screen.getByRole("button", { name: "Add integration" }));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Manifest")).toBeInTheDocument();
+  });
+
+  it("offers every way to add an integration this app has, in one menu", () => {
+    render(
+      <CustomIntegrations
+        api={apiWith({ integrationMakerPick: vi.fn() })}
+        settings={settings()}
+        onUpdate={vi.fn()}
+        onSendToChat={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add integration" }));
+    expect(
+      within(screen.getByRole("menu")).getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Pick parts of a website", "Describe it to the chat", "Write a manifest"]);
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pick parts of a website" }));
+    expect(screen.getByRole("dialog", { name: "maker" })).toHaveTextContent("New");
   });
 
   describe("made by picking a website's elements", () => {
@@ -988,7 +1034,12 @@ describe("CustomIntegrations", () => {
           onUpdate={onUpdate}
         />,
       );
-      fireEvent.click(await screen.findByRole("button", { name: "Edit in maker" }));
+      // Its manifest is still there to edit, a menu item away.
+      const menu = openRowMenu(await screen.findByRole("button", { name: "More for My site" }));
+      expect(within(menu).getByRole("menuitem", { name: "Edit manifest" })).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "Escape" });
+
+      fireEvent.click(await screen.findByRole("button", { name: "Edit My site in the maker" }));
       expect(await screen.findByText("Editing site: li")).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "Maker save" }));
@@ -1007,7 +1058,8 @@ describe("CustomIntegrations", () => {
         />,
       );
       await waitFor(() => expect(summarize).toHaveBeenCalled());
-      expect(screen.queryByRole("button", { name: "Edit in maker" })).not.toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Edit My site's manifest" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Edit My site in the maker" })).not.toBeInTheDocument();
       unmount();
 
       const withMaker = vi.fn().mockResolvedValue(summary(made));
@@ -1019,7 +1071,8 @@ describe("CustomIntegrations", () => {
         />,
       );
       await waitFor(() => expect(withMaker).toHaveBeenCalled());
-      expect(screen.queryByRole("button", { name: "Edit in maker" })).not.toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Edit My site's manifest" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Edit My site in the maker" })).not.toBeInTheDocument();
     });
   });
 });

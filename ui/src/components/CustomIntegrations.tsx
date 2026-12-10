@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CornerDownRight, FileText, MessageSquare, MoreHorizontal, MousePointer, Plus, Trash2, Type } from "react-feather";
 import type {
   CustomIntegrationConfig,
   IntegrationStatus,
@@ -14,10 +15,13 @@ import {
   FIELD_LABEL_CLASS,
   GHOST_BUTTON_CLASS,
   INPUT_CLASS,
+  ROW_BUTTON_CLASS,
 } from "../lib/integrations/styles";
+import { isUsableProviderStatus } from "../lib/integrations/providers";
 import { extendingManifest } from "../lib/integrations/extend";
 import { withMadeIntegration } from "../lib/integrations/maker";
 import type { SearchApi } from "../services/api";
+import { ContextMenu, type ContextMenuItem, useContextMenu } from "./ContextMenu";
 import { CopyButton } from "./CopyButton";
 import IntegrationMaker, { madeForEditing, type MakerEditing } from "./IntegrationMaker";
 import ProbeReportView from "./ProbeReportView";
@@ -197,6 +201,10 @@ export default function CustomIntegrations({
   const canMake = typeof api.integrationMakerPick === "function";
   /** The rows the maker made, which it can open again. */
   const [made, setMade] = useState<Set<string>>(new Set());
+  /** The row whose Test is being answered. */
+  const [testing, setTesting] = useState<string | null>(null);
+  const { menu, openMenuAt, closeMenu } = useContextMenu<null>();
+  const addButton = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -447,6 +455,7 @@ export default function CustomIntegrations({
 
   const checkStatus = async (config: CustomIntegrationConfig) => {
     setBusy(true);
+    setTesting(config.id);
     try {
       const status = await api.literatureProviderStatus(`custom:${config.id}`);
       setStatuses((current) => ({ ...current, [config.id]: status }));
@@ -463,46 +472,327 @@ export default function CustomIntegrations({
       }));
     } finally {
       setBusy(false);
+      setTesting(null);
     }
   };
 
   const probeIsClean = report?.ok === true;
 
-  return (
+  /** The ways to add an integration this app has. With one, the button is
+   *  that way; with more, it opens a menu of them. */
+  const addWays: ContextMenuItem[] = [
+    ...(canMake
+      ? [{ id: "maker", label: "Pick parts of a website", icon: MousePointer, run: () => setMaking({ editing: null }) }]
+      : []),
+    ...(onSendToChat
+      ? [{ id: "chat", label: "Describe it to the chat", icon: MessageSquare, run: () => {
+          closeEditor();
+          setCreating({ url: "", note: "" });
+        } }]
+      : []),
+    { id: "manifest", label: "Write a manifest", icon: FileText, run: () => {
+      setCreating(null);
+      openEditor();
+    } },
+  ];
+
+  const openAddMenu = () => {
+    if (addWays.length === 1) {
+      void addWays[0].run?.();
+      return;
+    }
+    const anchor = addButton.current?.getBoundingClientRect();
+    openMenuAt({
+      position: { x: anchor?.right ?? 0, y: (anchor?.bottom ?? 0) + 4 },
+      target: null,
+      items: addWays,
+      align: "end",
+    });
+  };
+
+  const openRowMenu = (config: CustomIntegrationConfig, button: HTMLElement) => {
+    const base = extendable(config);
+    const items: ContextMenuItem[] = [
+      ...(canMake && made.has(config.id)
+        ? [{ id: "manifest", label: "Edit manifest", icon: FileText, run: () => openEditor(config) }]
+        : []),
+      ...(onSendToChat
+        ? [{ id: "chat", label: "Edit with chat", icon: MessageSquare, run: () => {
+            setRenaming(null);
+            setAsking({ id: config.id, value: "" });
+          } }]
+        : []),
+      { id: "rename", label: "Rename", icon: Type, run: () => {
+        setAsking(null);
+        setRenaming({ id: config.id, value: config.name ?? "" });
+      } },
+      ...(base
+        ? [{ id: "extend", label: "Extend", icon: CornerDownRight, run: () => extend(base) }]
+        : []),
+      { id: "remove", label: "Remove", icon: Trash2, dividerBefore: true, run: () => remove(config) },
+    ];
+    const anchor = button.getBoundingClientRect();
+    openMenuAt({ position: { x: anchor.right, y: anchor.bottom + 4 }, target: null, items, align: "end" });
+  };
+
+  const editor = draft === null ? null : (
     <div className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-xs text-[var(--text-muted)]">
-          {onSendToChat
-            ? "Have the chat write a provider manifest for a service, or copy the prompt to generate one from service documentation."
-            : "Copy the prompt to generate a provider manifest from service documentation."}
-        </p>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {canMake && (
-            <button type="button" onClick={() => setMaking({ editing: null })} className={GHOST_BUTTON_CLASS}>
-              Make from a website
-            </button>
-          )}
-          {onSendToChat && (
+      <div className="space-y-1">
+        <label className={FIELD_LABEL_CLASS} htmlFor="manifest">
+          Manifest
+        </label>
+        <textarea
+          id="manifest"
+          value={draft}
+          spellCheck={false}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setSummary(null);
+            setReport(null);
+          }}
+          rows={16}
+          className={`${INPUT_CLASS} font-mono leading-relaxed`}
+        />
+      </div>
+
+      <div className="flex items-center gap-2">
+        {/* Reading is the step to take until it is taken; then saving is. */}
+        <button
+          type="button"
+          onClick={readManifest}
+          disabled={busy}
+          className={summary ? GHOST_BUTTON_CLASS : BUTTON_CLASS}
+        >
+          {busy ? "Working" : "Read manifest"}
+        </button>
+        <CopyButton
+          copy={() => api.writeClipboard(draft)}
+          onCopyError={reportCopyError}
+          aria-label="Copy manifest"
+          copiedAriaLabel="Manifest copied"
+          copiedChildren="Copied"
+          className={GHOST_BUTTON_CLASS}
+        >
+          Copy manifest
+        </CopyButton>
+        <button type="button" onClick={closeEditor} className={GHOST_BUTTON_CLASS}>
+          Cancel
+        </button>
+      </div>
+
+      {summary && summary.problems.length > 0 && (
+        <ul className="space-y-1">
+          {summary.problems.map((problem) => (
+            <li
+              key={problem}
+              className={ERROR_TEXT_CLASS}
+            >
+              {problem}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {/* A manifest written before version 2 is refused, and what it would
+          be as version 2 is on offer — replacing the text is the user's
+          act, and nothing is saved by it. */}
+      {summary?.upgraded && (
+        <button
+          type="button"
+          onClick={() => {
+            setDraft(summary.upgraded ?? null);
+            setSummary(null);
+            setReport(null);
+          }}
+          className={BUTTON_CLASS}
+        >
+          Convert to version 2
+        </button>
+      )}
+
+      {summary && summary.problems.length === 0 && (
+        <div className="space-y-3">
+          <dl className="text-xs text-[var(--text-muted)] space-y-1">
+            <div className="flex gap-2">
+              <dt className="text-[var(--text-dim)]">Origins</dt>
+              <dd className="text-[var(--text-main)]">
+                {/* A manifest whose every request is a program reaches none. */}
+                {summary.origins.join(", ") || "none"}
+              </dd>
+            </div>
+            {/* A program is code this machine runs, so it is named as
+                plainly as an origin, and runs only once allowed by name. */}
+            {(summary.programs ?? []).map(({ program, allowed }) => (
+              <div key={program} className="flex gap-2">
+                <dt className="text-[var(--text-dim)]">Runs</dt>
+                <dd className="space-y-1">
+                  <div className="font-mono text-[var(--text-main)]">{program}</div>
+                  {summary.programs_editable ? (
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowed}
+                        disabled={busy}
+                        aria-label={`Allow running ${program}`}
+                        onChange={(e) => setProgramAllowed(program, e.target.checked)}
+                        className={CHECKBOX_CLASS}
+                      />
+                      <span>
+                        Allow this program to run on this computer when a result
+                        is added. Any integration naming it may then run it.
+                      </span>
+                    </label>
+                  ) : (
+                    <div>
+                      {allowed
+                        ? "Allowed by this server's WILKES_ALLOWED_PROGRAMS."
+                        : "Not allowed on this server. Its operator allows programs with WILKES_ALLOWED_PROGRAMS."}
+                    </div>
+                  )}
+                </dd>
+              </div>
+            ))}
+            <div className="flex gap-2">
+              <dt className="text-[var(--text-dim)]">Capabilities</dt>
+              <dd>{summary.capabilities.join(", ") || "none"}</dd>
+            </div>
+            {/* What is another provider's is said apart from what is this
+                manifest's own, and its secrets are not asked for here. */}
+            {summary.extends && (
+              <>
+                <div className="flex gap-2">
+                  <dt className="text-[var(--text-dim)]">Extends</dt>
+                  <dd>
+                    {summary.extends.name} ({summary.extends.provider}), taking{" "}
+                    {summary.extends.capabilities.join(", ")}. Its origin and
+                    secrets are set on {summary.extends.name}.
+                  </dd>
+                </div>
+                {(summary.result_fields?.length ?? 0) > 0 && (
+                  <div className="flex gap-2">
+                    <dt className="text-[var(--text-dim)]">Result fields</dt>
+                    <dd className="font-mono">
+                      {summary.result_fields?.join(", ")}
+                    </dd>
+                  </div>
+                )}
+              </>
+            )}
+          </dl>
+
+          {summary.secrets.map((slot) => (
+            <div key={slot.name} className="space-y-1">
+              <label className={FIELD_LABEL_CLASS}>
+                Secret: {slot.name}
+                {slot.optional ? " (optional)" : ""}
+              </label>
+              <input
+                type={slot.kind}
+                aria-label={`Secret ${slot.name}`}
+                value={secrets[slot.name] ?? ""}
+                onChange={(e) =>
+                  setSecrets((current) => ({
+                    ...current,
+                    [slot.name]: e.target.value,
+                  }))
+                }
+                className={INPUT_CLASS}
+              />
+            </div>
+          ))}
+
+          <div className="space-y-1">
+            <label className={FIELD_LABEL_CLASS} htmlFor="custom-probe-query">
+              Example query
+            </label>
+            <input
+              id="custom-probe-query"
+              type="text"
+              value={probeQuery}
+              onChange={(event) => {
+                setProbeQuery(event.target.value);
+                setReport(null);
+              }}
+              className={INPUT_CLASS}
+            />
+            <p className="text-[10px] text-[var(--text-dim)]">
+              Choose terms that should return at least one representative result.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setCreating({ url: "", note: "" })}
+              onClick={probe}
+              disabled={busy || probeQuery.trim().length === 0}
               className={GHOST_BUTTON_CLASS}
             >
-              Create with chat
+              {busy ? "Probing" : "Probe"}
             </button>
+            <button
+              type="button"
+              onClick={() => save(false)}
+              disabled={busy}
+              className={GHOST_BUTTON_CLASS}
+            >
+              Save disabled
+            </button>
+            <button
+              type="button"
+              onClick={() => save(true)}
+              disabled={busy}
+              className={BUTTON_CLASS}
+            >
+              Save and enable
+            </button>
+          </div>
+          {/* Said, not enforced. A provider that is down or rate-limiting
+              says nothing about whether the manifest is worth keeping, so
+              this is a note about what is known — not a locked button. */}
+          {!probeIsClean && (
+            <p className="text-[10px] text-[var(--text-dim)]">
+              {report === null
+                ? "Not tested. You can save without testing."
+                : "Test found issues. You can still save."}
+            </p>
           )}
+        </div>
+      )}
+
+
+      {report && <ProbeReportView report={report} />}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-0.5 text-xs">
+          <p className="text-[var(--text-muted)]">Search services Wilkes doesn't include.</p>
           <CopyButton
             copy={copyAuthoringPrompt}
             onCopyError={reportCopyError}
             aria-label="Copy manifest generation prompt"
             copiedAriaLabel="Manifest generation prompt copied"
             copiedChildren="Prompt copied"
-            className={GHOST_BUTTON_CLASS}
+            className="text-left text-[var(--accent-blue)] hover:underline"
           >
-            Copy generation prompt
+            Copy a prompt that writes a manifest from a service's documentation
           </CopyButton>
         </div>
+        <button
+          ref={addButton}
+          type="button"
+          aria-haspopup={addWays.length > 1 ? "menu" : undefined}
+          onClick={openAddMenu}
+          className={`${BUTTON_CLASS} shrink-0 inline-flex items-center gap-1`}
+        >
+          <Plus size={12} aria-hidden="true" />
+          Add integration
+        </button>
       </div>
+
+      {copyError && <p className={ERROR_TEXT_CLASS}>{copyError}</p>}
 
       {making && (
         <IntegrationMaker
@@ -515,13 +805,15 @@ export default function CustomIntegrations({
 
       {creating !== null && (
         <form
-          className="space-y-2 border border-[var(--border-main)] rounded p-2.5"
+          aria-label="Describe an integration to the chat"
+          className="space-y-3 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] p-3"
           onSubmit={(e) => {
             e.preventDefault();
             createWithChat();
           }}
           onKeyDown={(e) => e.key === "Escape" && setCreating(null)}
         >
+          <h3 className="text-xs font-medium text-[var(--text-main)]">New integration, written by the chat</h3>
           <div className="space-y-1">
             <label className={FIELD_LABEL_CLASS} htmlFor="create-with-chat-url">
               Service URL
@@ -569,405 +861,178 @@ export default function CustomIntegrations({
         </form>
       )}
 
-      {copyError && <p className={ERROR_TEXT_CLASS}>{copyError}</p>}
-
-      {configured.map((config) => (
-        <div
-          key={config.id}
-          className="space-y-2 border border-[var(--border-main)] rounded p-2.5"
+      {/* A new manifest is written above the list; an existing one is edited
+          in its own row, where the user asked for it. */}
+      {editor && editingId === null && (
+        <section
+          aria-label="New integration"
+          className="space-y-3 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] p-3"
         >
           <div className="flex items-center justify-between gap-2">
-            {renaming?.id === config.id ? (
-              <form
-                className="flex flex-1 items-center gap-1.5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void commitRename();
-                }}
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  aria-label={`Name for ${config.id}`}
-                  placeholder={declaredNames[config.id] ?? config.id}
-                  value={renaming.value}
-                  onChange={(e) => setRenaming({ id: config.id, value: e.target.value })}
-                  onKeyDown={(e) => e.key === "Escape" && setRenaming(null)}
-                  className={INPUT_CLASS}
-                />
-                <button type="submit" disabled={busy} className={GHOST_BUTTON_CLASS}>
-                  Save name
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRenaming(null)}
-                  className={GHOST_BUTTON_CLASS}
-                >
-                  Cancel
-                </button>
-              </form>
-            ) : asking?.id === config.id ? (
-              <form
-                className="flex flex-1 items-center gap-1.5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  sendToChat(config);
-                }}
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  aria-label={`Change to ask for in ${config.id}`}
-                  placeholder="What should change?"
-                  value={asking.value}
-                  onChange={(e) => setAsking({ id: config.id, value: e.target.value })}
-                  onKeyDown={(e) => e.key === "Escape" && setAsking(null)}
-                  className={INPUT_CLASS}
-                />
-                <button
-                  type="submit"
-                  disabled={!asking.value.trim()}
-                  className={GHOST_BUTTON_CLASS}
-                >
-                  Send to chat
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAsking(null)}
-                  className={GHOST_BUTTON_CLASS}
-                >
-                  Cancel
-                </button>
-              </form>
-            ) : (
-              <>
-                <label className="flex items-center gap-2.5 cursor-pointer group">
-                  <input
-                    type="checkbox"
-                    checked={config.enabled}
-                    disabled={busy}
-                    onChange={(e) => setEnabled(config, e.target.checked)}
-                    className={CHECKBOX_CLASS}
-                  />
-                  <span className="text-xs text-[var(--text-main)]">
-                    {displayName(config)}
-                  </span>
-                  {/* The id stays visible whatever the row is called: it is
-                      what a stored provider filter and every log line name. */}
-                  <span className="text-[10px] text-[var(--text-dim)]">
-                    custom:{config.id}
-                  </span>
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => checkStatus(config)}
-                    disabled={busy}
-                    className={GHOST_BUTTON_CLASS}
-                  >
-                    Test
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAsking(null);
-                      setRenaming({ id: config.id, value: config.name ?? "" });
-                    }}
-                    className={GHOST_BUTTON_CLASS}
-                  >
-                    Rename
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openEditor(config)}
-                    className={GHOST_BUTTON_CLASS}
-                  >
-                    Edit
-                  </button>
-                  {canMake && made.has(config.id) && (
-                    <button
-                      type="button"
-                      onClick={() => void editInMaker(config)}
-                      className={GHOST_BUTTON_CLASS}
-                    >
-                      Edit in maker
-                    </button>
-                  )}
-                  {onSendToChat && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRenaming(null);
-                        setAsking({ id: config.id, value: "" });
-                      }}
-                      className={GHOST_BUTTON_CLASS}
-                    >
-                      Edit with chat
-                    </button>
-                  )}
-                  {extendable(config) && (
-                    <button
-                      type="button"
-                      onClick={() => extend(extendable(config)!)}
-                      className={GHOST_BUTTON_CLASS}
-                    >
-                      Extend
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => remove(config)}
-                    disabled={busy}
-                    className={GHOST_BUTTON_CLASS}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </>
-            )}
+            <h3 className="text-xs font-medium text-[var(--text-main)]">New integration</h3>
           </div>
-          {statuses[config.id] && (
-            <p className="text-xs text-[var(--text-muted)]">
-              {statuses[config.id].message}
+          {editor}
+        </section>
+      )}
+
+      {saveError && <p className={ERROR_TEXT_CLASS}>{saveError}</p>}
+
+      {configured.length === 0 ? (
+        draft === null &&
+        creating === null && (
+          <div className="rounded-lg border border-dashed border-[var(--border-main)] px-4 py-8 text-center">
+            <p className="text-xs text-[var(--text-main)]">No custom integrations yet.</p>
+            <p className="mt-1 text-xs text-[var(--text-dim)]">
+              Add one to search a library, archive or site from Wilkes.
             </p>
-          )}
-        </div>
-      ))}
-
-      {saveError && (
-        <p className={ERROR_TEXT_CLASS}>{saveError}</p>
-      )}
-
-      {draft === null ? (
-        <button type="button" onClick={() => openEditor()} className={BUTTON_CLASS}>
-          Add integration
-        </button>
+          </div>
+        )
       ) : (
-        <div className="space-y-3 border border-[var(--border-main)] rounded p-2.5">
-          <div className="space-y-1">
-            <label className={FIELD_LABEL_CLASS} htmlFor="manifest">
-              Manifest
-            </label>
-            <textarea
-              id="manifest"
-              value={draft}
-              spellCheck={false}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                setSummary(null);
-                setReport(null);
-              }}
-              rows={16}
-              className={`${INPUT_CLASS} font-mono leading-relaxed`}
-            />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={readManifest}
-              disabled={busy}
-              className={BUTTON_CLASS}
-            >
-              {busy ? "Working" : "Read manifest"}
-            </button>
-            <CopyButton
-              copy={() => api.writeClipboard(draft)}
-              onCopyError={reportCopyError}
-              aria-label="Copy manifest"
-              copiedAriaLabel="Manifest copied"
-              copiedChildren="Copied"
-              className={GHOST_BUTTON_CLASS}
-            >
-              Copy manifest
-            </CopyButton>
-            <button type="button" onClick={closeEditor} className={GHOST_BUTTON_CLASS}>
-              Cancel
-            </button>
-          </div>
-
-          {summary && summary.problems.length > 0 && (
-            <ul className="space-y-1">
-              {summary.problems.map((problem) => (
-                <li
-                  key={problem}
-                  className={ERROR_TEXT_CLASS}
-                >
-                  {problem}
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {/* A manifest written before version 2 is refused, and what it would
-              be as version 2 is on offer — replacing the text is the user's
-              act, and nothing is saved by it. */}
-          {summary?.upgraded && (
-            <button
-              type="button"
-              onClick={() => {
-                setDraft(summary.upgraded ?? null);
-                setSummary(null);
-                setReport(null);
-              }}
-              className={BUTTON_CLASS}
-            >
-              Convert to version 2
-            </button>
-          )}
-
-          {summary && summary.problems.length === 0 && (
-            <div className="space-y-3">
-              <dl className="text-xs text-[var(--text-muted)] space-y-1">
-                <div className="flex gap-2">
-                  <dt className="text-[var(--text-dim)]">Origins</dt>
-                  <dd className="text-[var(--text-main)]">
-                    {/* A manifest whose every request is a program reaches none. */}
-                    {summary.origins.join(", ") || "none"}
-                  </dd>
-                </div>
-                {/* A program is code this machine runs, so it is named as
-                    plainly as an origin, and runs only once allowed by name. */}
-                {(summary.programs ?? []).map(({ program, allowed }) => (
-                  <div key={program} className="flex gap-2">
-                    <dt className="text-[var(--text-dim)]">Runs</dt>
-                    <dd className="space-y-1">
-                      <div className="font-mono text-[var(--text-main)]">{program}</div>
-                      {summary.programs_editable ? (
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={allowed}
-                            disabled={busy}
-                            aria-label={`Allow running ${program}`}
-                            onChange={(e) => setProgramAllowed(program, e.target.checked)}
-                            className={CHECKBOX_CLASS}
-                          />
-                          <span>
-                            Allow this program to run on this computer when a result
-                            is added. Any integration naming it may then run it.
+        <ul className="divide-y divide-[var(--border-main)] rounded-lg border border-[var(--border-main)]">
+          {configured.map((config) => {
+            const name = displayName(config);
+            const isMade = canMake && made.has(config.id);
+            const status = statuses[config.id];
+            return (
+              <li key={config.id} className="space-y-2 px-3 py-2.5">
+                <div className="flex items-center gap-3">
+                  {renaming?.id === config.id ? (
+                    <form
+                      className="flex min-w-0 flex-1 items-center gap-1.5"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void commitRename();
+                      }}
+                    >
+                      <input
+                        type="text"
+                        autoFocus
+                        aria-label={`Name for ${config.id}`}
+                        placeholder={declaredNames[config.id] ?? config.id}
+                        value={renaming.value}
+                        onChange={(e) => setRenaming({ id: config.id, value: e.target.value })}
+                        onKeyDown={(e) => e.key === "Escape" && setRenaming(null)}
+                        className={INPUT_CLASS}
+                      />
+                      <button type="submit" disabled={busy} className={ROW_BUTTON_CLASS}>
+                        Save name
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenaming(null)}
+                        className={ROW_BUTTON_CLASS}
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={config.enabled}
+                          disabled={busy}
+                          onChange={(e) => setEnabled(config, e.target.checked)}
+                          className={`${CHECKBOX_CLASS} shrink-0`}
+                        />
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-medium text-[var(--text-main)]">
+                            {name}
                           </span>
-                        </label>
-                      ) : (
-                        <div>
-                          {allowed
-                            ? "Allowed by this server's WILKES_ALLOWED_PROGRAMS."
-                            : "Not allowed on this server. Its operator allows programs with WILKES_ALLOWED_PROGRAMS."}
-                        </div>
-                      )}
-                    </dd>
-                  </div>
-                ))}
-                <div className="flex gap-2">
-                  <dt className="text-[var(--text-dim)]">Capabilities</dt>
-                  <dd>{summary.capabilities.join(", ") || "none"}</dd>
-                </div>
-                {/* What is another provider's is said apart from what is this
-                    manifest's own, and its secrets are not asked for here. */}
-                {summary.extends && (
-                  <>
-                    <div className="flex gap-2">
-                      <dt className="text-[var(--text-dim)]">Extends</dt>
-                      <dd>
-                        {summary.extends.name} ({summary.extends.provider}), taking{" "}
-                        {summary.extends.capabilities.join(", ")}. Its origin and
-                        secrets are set on {summary.extends.name}.
-                      </dd>
-                    </div>
-                    {(summary.result_fields?.length ?? 0) > 0 && (
-                      <div className="flex gap-2">
-                        <dt className="text-[var(--text-dim)]">Result fields</dt>
-                        <dd className="font-mono">
-                          {summary.result_fields?.join(", ")}
-                        </dd>
+                          {/* The id stays visible whatever the row is called:
+                              it is what a stored provider filter and every
+                              log line name. */}
+                          <span className="block truncate font-mono text-[10px] text-[var(--text-dim)]">
+                            custom:{config.id}
+                            {isMade && <span className="font-sans"> · made by picking a website</span>}
+                          </span>
+                        </span>
+                      </label>
+                      <div className="flex shrink-0 items-center">
+                        <button
+                          type="button"
+                          onClick={() => checkStatus(config)}
+                          disabled={busy}
+                          className={ROW_BUTTON_CLASS}
+                        >
+                          {testing === config.id ? "Testing…" : "Test"}
+                        </button>
+                        {/* A made integration is edited where it was made; its
+                            manifest is still a menu item away. */}
+                        <button
+                          type="button"
+                          aria-label={isMade ? `Edit ${name} in the maker` : `Edit ${name}'s manifest`}
+                          onClick={() => (isMade ? void editInMaker(config) : openEditor(config))}
+                          className={ROW_BUTTON_CLASS}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`More for ${name}`}
+                          aria-haspopup="menu"
+                          onClick={(e) => openRowMenu(config, e.currentTarget)}
+                          className={ROW_BUTTON_CLASS}
+                        >
+                          <MoreHorizontal size={14} aria-hidden="true" />
+                        </button>
                       </div>
-                    )}
-                  </>
-                )}
-              </dl>
-
-              {summary.secrets.map((slot) => (
-                <div key={slot.name} className="space-y-1">
-                  <label className={FIELD_LABEL_CLASS}>
-                    Secret: {slot.name}
-                    {slot.optional ? " (optional)" : ""}
-                  </label>
-                  <input
-                    type={slot.kind}
-                    aria-label={`Secret ${slot.name}`}
-                    value={secrets[slot.name] ?? ""}
-                    onChange={(e) =>
-                      setSecrets((current) => ({
-                        ...current,
-                        [slot.name]: e.target.value,
-                      }))
-                    }
-                    className={INPUT_CLASS}
-                  />
+                    </>
+                  )}
                 </div>
-              ))}
-
-              <div className="space-y-1">
-                <label className={FIELD_LABEL_CLASS} htmlFor="custom-probe-query">
-                  Example query
-                </label>
-                <input
-                  id="custom-probe-query"
-                  type="text"
-                  value={probeQuery}
-                  onChange={(event) => {
-                    setProbeQuery(event.target.value);
-                    setReport(null);
-                  }}
-                  className={INPUT_CLASS}
-                />
-                <p className="text-[10px] text-[var(--text-dim)]">
-                  Choose terms that should return at least one representative result.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={probe}
-                  disabled={busy || probeQuery.trim().length === 0}
-                  className={BUTTON_CLASS}
-                >
-                  {busy ? "Probing" : "Probe"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => save(false)}
-                  disabled={busy}
-                  className={GHOST_BUTTON_CLASS}
-                >
-                  Save disabled
-                </button>
-                <button
-                  type="button"
-                  onClick={() => save(true)}
-                  disabled={busy}
-                  className={BUTTON_CLASS}
-                >
-                  Save and enable
-                </button>
-              </div>
-              {/* Said, not enforced. A provider that is down or rate-limiting
-                  says nothing about whether the manifest is worth keeping, so
-                  this is a note about what is known — not a locked button. */}
-              {!probeIsClean && (
-                <p className="text-[10px] text-[var(--text-dim)]">
-                  {report === null
-                    ? "Not tested. You can save without testing."
-                    : "Test found issues. You can still save."}
-                </p>
-              )}
-            </div>
-          )}
-
-          {report && <ProbeReportView report={report} />}
-        </div>
+                {status && (
+                  <p
+                    className={`pl-6.5 ${
+                      isUsableProviderStatus(status) ? "text-xs text-[var(--text-muted)]" : ERROR_TEXT_CLASS
+                    }`}
+                  >
+                    {status.message}
+                  </p>
+                )}
+                {asking?.id === config.id && (
+                  <form
+                    className="flex items-center gap-1.5 pl-6.5"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      sendToChat(config);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      aria-label={`Change to ask for in ${config.id}`}
+                      placeholder="What should change?"
+                      value={asking.value}
+                      onChange={(e) => setAsking({ id: config.id, value: e.target.value })}
+                      onKeyDown={(e) => e.key === "Escape" && setAsking(null)}
+                      className={INPUT_CLASS}
+                    />
+                    <button
+                      type="submit"
+                      disabled={!asking.value.trim()}
+                      className={`${ROW_BUTTON_CLASS} shrink-0`}
+                    >
+                      Send to chat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAsking(null)}
+                      className={`${ROW_BUTTON_CLASS} shrink-0`}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+                {editor && editingId === config.id && (
+                  <div className="border-t border-[var(--border-main)] pt-3">{editor}</div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       )}
+
+      <ContextMenu menu={menu} onClose={closeMenu} />
     </div>
   );
 }
