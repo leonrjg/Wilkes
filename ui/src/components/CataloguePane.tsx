@@ -1,6 +1,6 @@
 import { Tooltip } from "@leonrjg/wilkes-reader";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bookmark, Rss, Search, Sliders, Square, X } from "react-feather";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Bookmark, ChevronDown, Rss, Search, Sliders, Square, X } from "react-feather";
 import type {
   BrowseControls,
   CatalogueGrain,
@@ -80,7 +80,7 @@ function CataloguePaneBody({ paneId }: { paneId: string }) {
   const providers = useCatalogueSearch((s) => s.providers);
   const providerOptions = useCatalogueStore((s) => s.providerOptions);
   const providerOptionsError = useCatalogueStore((s) => s.providerOptionsError);
-  const toggleProvider = useCatalogueSearch((s) => s.toggleProvider);
+  const chooseProviders = useCatalogueSearch((s) => s.chooseProviders);
   const loadProviders = useCatalogueStore((s) => s.loadProviders);
   const runSearch = useCatalogueSearch((s) => s.search);
   const clearSearch = useCatalogueSearch((s) => s.clearSearch);
@@ -268,12 +268,7 @@ function CataloguePaneBody({ paneId }: { paneId: string }) {
                 The providers could not be listed: {providerOptionsError}
               </p>
             ) : (
-              <FilterChips
-                selection={providers}
-                all={enabledProviderIds(providerOptions)}
-                label={(id) => enabled.find((option) => option.provider === id)?.name ?? id}
-                onToggle={toggleProvider}
-              />
+              <SourcePicker selection={providers} options={enabled} onChoose={chooseProviders} />
             )}
             {!selectsAny(providers) ? (
               <Note>No source selected, so nothing was searched.</Note>
@@ -490,52 +485,173 @@ function RepeatedPage({
   );
 }
 
+/** The kinds of source the picker groups by: what Wilkes knows of each one
+ *  without being told, which is where its answers come from. */
+const SOURCE_GROUPS: { label: string; holds: (option: LiteratureProviderInfo) => boolean }[] = [
+  { label: "Catalogues", holds: (option) => option.builtin && option.capabilities.mirrored },
+  { label: "Research databases", holds: (option) => option.builtin && !option.capabilities.mirrored },
+  { label: "Your integrations", holds: (option) => !option.builtin },
+];
+
+/** What the closed picker says is searched. */
+export function sourcesSummary(selection: Selection<string>, options: LiteratureProviderInfo[]): string {
+  const chosen = options.filter((option) => selects(selection, option.provider));
+  if (chosen.length === options.length) return "All sources";
+  if (chosen.length === 0) return "No sources";
+  if (chosen.length <= 2) return chosen.map((option) => option.name).join(", ");
+  return `${chosen.length} of ${options.length} sources`;
+}
+
 /**
  * Which sources are asked, above what they answered.
  *
- * Nothing stored means every member is on, so a chip reads as pressed when the
- * selection admits it rather than when the selection happens to name it —
- * otherwise the default state would show every chip lit and every chip
- * unpressed to a screen reader.
+ * One line, saying what is searched, rather than a chip per source: with ten
+ * sources the chips took four lines above the results, and searching one of
+ * them took nine clicks. Opened, it is a checklist grouped by where each
+ * source's answers come from, where Only asks just one source and All a whole
+ * group.
+ *
+ * Nothing stored means every source is on, so a source reads as checked when
+ * the selection admits it rather than when the selection happens to name it.
  */
-function FilterChips<T extends string>({
+function SourcePicker({
   selection,
-  all,
-  label,
-  onToggle,
+  options,
+  onChoose,
 }: {
-  selection: Selection<T>;
-  all: T[];
-  label: (item: T) => string;
-  onToggle: (item: T) => void;
+  selection: Selection<string>;
+  options: LiteratureProviderInfo[];
+  onChoose: (next: Selection<string>) => void;
 }) {
-  if (all.length === 0) return null;
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement | null>(null);
+  const panelId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+
+  if (options.length === 0) return null;
+  const all = options.map((option) => option.provider);
+  const chosen = all.filter((id) => selects(selection, id));
+  const groups = SOURCE_GROUPS.map((group) => ({
+    label: group.label,
+    members: options.filter(group.holds),
+  })).filter((group) => group.members.length > 0);
+  // Choosing every source is said as "every source", so one switched on later
+  // is searched too.
+  const choose = (ids: string[]) =>
+    onChoose(all.every((id) => ids.includes(id)) ? null : all.filter((id) => ids.includes(id)));
+  const toggle = (id: string) =>
+    choose(chosen.includes(id) ? chosen.filter((member) => member !== id) : [...chosen, id]);
+
   return (
-    // Named for what it decides. These chips choose which sources are asked;
-    // the Filters button beside the search box narrows what one of them
-    // returns, and both being called "filters" sent people to the wrong one.
-    <div role="group" aria-label="Search in" className="flex flex-wrap items-center gap-1 pb-1 pt-2">
-      <span className="pr-0.5 text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
-        Search in
-      </span>
-      {all.map((item) => {
-        const on = selects(selection, item);
-        return (
-          <button
-            key={item}
-            type="button"
-            onClick={() => onToggle(item)}
-            aria-pressed={on}
-            className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider transition-colors ${
-              on
-                ? "border-[var(--border-strong)] bg-[var(--bg-active)] text-[var(--text-main)]"
-                : "border-[var(--border-main)] bg-[var(--bg-app)] text-[var(--text-dim)]"
-            }`}
-          >
-            {label(item)}
-          </button>
-        );
-      })}
+    // Named for what it decides. It chooses which sources are asked; the
+    // Filters button beside the search box narrows what one of them returns,
+    // and both being called "filters" sent people to the wrong one.
+    <div ref={root} role="group" aria-label="Search in" className="relative flex items-center gap-1.5 pb-1 pt-2">
+      <span className="text-[9px] uppercase tracking-wider text-[var(--text-muted)]">Search in</span>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        aria-label={`Sources: ${sourcesSummary(selection, options)}`}
+        onClick={() => setOpen((current) => !current)}
+        className={`inline-flex min-w-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] transition-colors hover:text-[var(--text-main)] ${
+          open
+            ? "border-[var(--border-strong)] bg-[var(--bg-active)] text-[var(--text-main)]"
+            : "border-[var(--border-main)] text-[var(--text-muted)]"
+        }`}
+      >
+        <span className="truncate">{sourcesSummary(selection, options)}</span>
+        <ChevronDown size={11} aria-hidden="true" className="shrink-0" />
+      </button>
+      {open && (
+        <div
+          id={panelId}
+          className="absolute left-0 top-full z-30 mt-0.5 w-64 max-w-[calc(100vw-1.5rem)] rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] p-1 shadow-2xl"
+        >
+          {groups.map((group) => {
+            const ids = group.members.map((option) => option.provider);
+            const whole = ids.every((id) => chosen.includes(id));
+            return (
+              <div key={group.label} role="group" aria-label={group.label} className="py-0.5">
+                {groups.length > 1 && (
+                  <div className="flex items-center justify-between px-2 pb-0.5 pt-1">
+                    <span className="text-[9px] uppercase tracking-wider text-[var(--text-dim)]">
+                      {group.label}
+                    </span>
+                    {!whole && (
+                      <button
+                        type="button"
+                        aria-label={`Search all ${group.label.toLowerCase()}`}
+                        onClick={() => choose([...chosen, ...ids])}
+                        className="text-[10px] text-[var(--text-dim)] hover:text-[var(--text-main)] hover:underline"
+                      >
+                        All
+                      </button>
+                    )}
+                  </div>
+                )}
+                {group.members.map((option) => (
+                  <div
+                    key={option.provider}
+                    className="group flex items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-[var(--bg-hover)]"
+                  >
+                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-xs text-[var(--text-main)]">
+                      <input
+                        type="checkbox"
+                        checked={chosen.includes(option.provider)}
+                        onChange={() => toggle(option.provider)}
+                        className="h-3.5 w-3.5 shrink-0 rounded border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--accent-blue)]"
+                      />
+                      <span className="truncate">{option.name}</span>
+                    </label>
+                    <button
+                      type="button"
+                      aria-label={`Search only ${option.name}`}
+                      onClick={() => {
+                        choose([option.provider]);
+                        setOpen(false);
+                      }}
+                      className="shrink-0 text-[10px] text-[var(--text-dim)] opacity-0 hover:text-[var(--text-main)] hover:underline focus:opacity-100 group-hover:opacity-100"
+                    >
+                      Only
+                    </button>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          {chosen.length < all.length && (
+            <>
+              <div role="separator" className="my-1 border-t border-[var(--border-main)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  onChoose(null);
+                  setOpen(false);
+                }}
+                className="w-full rounded-md px-2 py-1 text-left text-xs text-[var(--text-main)] hover:bg-[var(--bg-hover)]"
+              >
+                Search all sources
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

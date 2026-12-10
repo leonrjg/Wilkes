@@ -42,16 +42,6 @@ export function selectsAny<T>(selection: Selection<T>): boolean {
   return selection === null || selection.length > 0;
 }
 
-/** Toggling one member of a filter. Turning one off while everything is
- *  selected enumerates the rest; turning the last one back off leaves an empty
- *  selection, which is "search nothing here" and is allowed to be said. */
-export function toggled<T>(selection: Selection<T>, all: T[], item: T): Selection<T> {
-  const current = selection ?? all;
-  return current.includes(item)
-    ? current.filter((member) => member !== item)
-    : all.filter((member) => current.includes(member) || member === item);
-}
-
 /**
  * What the pane stored before a catalogue was a provider: a grain filter over
  * the mirror beside the provider filter, which then named no catalogue.
@@ -307,7 +297,10 @@ export interface CatalogueSearchState {
   composedQuery: { text: string; keyword: string } | null;
   setQuery: (query: string) => void;
   clearSearch: () => void;
-  toggleProvider: (provider: string) => void;
+  /** Chooses which sources are asked: a provider switched on is asked the
+   *  query, and one switched off is dropped. An empty selection is "search
+   *  nothing here", and is allowed to be said. */
+  chooseProviders: (providers: Selection<string>) => void;
   /** Replaces the selection without asking anything. `loadProviders` is the
    *  caller: it is what learns which of the ids a selection names still exist. */
   setProviders: (providers: Selection<string>) => void;
@@ -888,16 +881,19 @@ export function createCatalogueSearch(providers: Selection<string>): CatalogueSe
 
     setProviders: (next) => set({ providers: next }),
 
-    toggleProvider: (provider) => {
+    chooseProviders: (next) => {
       const options = providerOptions();
       const enabled = enabledProviderIds(options);
-      const next = toggled(get().providers, enabled, provider);
+      const before = get().providers;
       set({ providers: next });
       useCatalogueStore.getState().setPreferredProviders(next);
-      // A filtered listing follows its provider's chip: switching the provider
-      // off removes it and switching it on asks for it, as it would a search.
-      if (browseProviderIds(options).includes(provider)) {
-        void get().refine(get().query, provider);
+      // A filtered listing follows its provider's choice: switching the
+      // provider off removes it and switching it on asks for it, as it would a
+      // search.
+      for (const provider of browseProviderIds(options)) {
+        if (selects(before, provider) !== selects(next, provider)) {
+          void get().refine(get().query, provider);
+        }
       }
       const query = get().query.trim();
       if (!query) return;

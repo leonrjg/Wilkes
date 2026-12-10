@@ -258,6 +258,14 @@ const composeCancel = api.literatureComposeCancel as unknown as ReturnType<typeo
 const acquireCourse = api.catalogueAcquireCourse as unknown as ReturnType<typeof vi.fn>;
 const importFiles = (source as unknown as { importFiles: ReturnType<typeof vi.fn> }).importFiles;
 
+
+/** A source's checkbox in the Search in picker, opening the picker first. */
+async function findSource(name: string): Promise<HTMLInputElement> {
+  const picker = await screen.findByRole("button", { name: /^Sources:/ });
+  if (picker.getAttribute("aria-expanded") !== "true") fireEvent.click(picker);
+  return screen.getByRole("checkbox", { name }) as HTMLInputElement;
+}
+
 describe("CataloguePane", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -419,13 +427,13 @@ describe("CataloguePane", () => {
   it("asks a catalogue and an index the same question, each under its own name", async () => {
     withCatalogue();
     render(<CataloguePane pane={pane()} />);
-    await screen.findByRole("button", { name: "DevDocs" });
+    await screen.findByRole("button", { name: /^Sources:/ });
     submit("python lists");
     expect(await screen.findByText("Python 3.12")).toBeTruthy();
     expect(screen.getByText("Persistent Lists Revisited")).toBeTruthy();
     expect(literature).toHaveBeenCalledTimes(1);
     expect(literature).toHaveBeenCalledWith("python lists", 10, undefined);
-    // No second section and no second filter: both are chips of the one row.
+    // No second section and no second filter: both are sources of the one picker.
     expect(screen.getAllByRole("group", { name: "Search in" })).toHaveLength(1);
     expect(screen.queryByRole("region", { name: "Open catalogues" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Textbooks" })).toBeNull();
@@ -439,7 +447,7 @@ describe("CataloguePane", () => {
   it("leaves a deselected catalogue out of the question", async () => {
     withCatalogue();
     render(<CataloguePane pane={pane()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "DevDocs" }));
+    fireEvent.click(await findSource("DevDocs"));
     submit("python lists");
     await screen.findByText("Persistent Lists Revisited");
     expect(literature).toHaveBeenCalledWith("python lists", 10, ["openalex"]);
@@ -546,10 +554,7 @@ describe("CataloguePane", () => {
     expect(JSON.parse(localStorage.getItem("wilkes.catalogue.filters") ?? "null")).toEqual({
       providers: ["devdocs", "openalex"],
     });
-    expect(screen.getByRole("button", { name: "LibreTexts" })).toHaveProperty(
-      "ariaPressed",
-      "false",
-    );
+    expect((await findSource("LibreTexts")).checked).toBe(false);
   });
 
   /// Nothing was filtered before, so nothing is now — and a source added
@@ -561,7 +566,7 @@ describe("CataloguePane", () => {
       provider("openalex", "OpenAlex"),
     ]);
     render(<CataloguePane pane={pane()} />);
-    await screen.findByRole("button", { name: "DevDocs" });
+    await screen.findByRole("button", { name: /^Sources:/ });
     expect(held().providers).toBeNull();
     expect(held().legacy).toBeUndefined();
   });
@@ -571,8 +576,8 @@ describe("CataloguePane", () => {
   /// results it then threw away.
   it("asks only the selected providers and remembers the choice", async () => {
     render(<CataloguePane pane={pane()} />);
-    await screen.findByRole("button", { name: "OpenAlex" });
-    fireEvent.click(screen.getByRole("button", { name: "Semantic Scholar" }));
+    await screen.findByRole("button", { name: /^Sources:/ });
+    fireEvent.click(await findSource("Semantic Scholar"));
     submit("python lists");
     await screen.findByText("Persistent Lists Revisited");
     expect(literature).toHaveBeenCalledWith("python lists", 10, ["openalex"]);
@@ -592,10 +597,10 @@ describe("CataloguePane", () => {
       ],
     });
     render(<CataloguePane pane={pane()} />);
-    await screen.findByRole("button", { name: "OpenAlex" });
+    await screen.findByRole("button", { name: /^Sources:/ });
     submit("python lists");
     await screen.findByText("Persistent Lists Revisited");
-    fireEvent.click(screen.getByRole("button", { name: "OpenAlex" }));
+    fireEvent.click(await findSource("OpenAlex"));
     await waitFor(() => expect(screen.queryByText("Persistent Lists Revisited")).toBeNull());
     expect(literature).toHaveBeenCalledTimes(1);
   });
@@ -605,7 +610,7 @@ describe("CataloguePane", () => {
   it("asks only the provider a widened filter adds", async () => {
     setCatalogue({ providers: ["openalex"] });
     render(<CataloguePane pane={pane()} />);
-    await screen.findByRole("button", { name: "Semantic Scholar" });
+    await screen.findByRole("button", { name: /^Sources:/ });
     submit("python lists");
     await screen.findByText("Persistent Lists Revisited");
     literature.mockResolvedValue({
@@ -614,7 +619,7 @@ describe("CataloguePane", () => {
         { provider: "semantic_scholar", name: "Semantic Scholar", results: [], error: null },
       ],
     });
-    fireEvent.click(screen.getByRole("button", { name: "Semantic Scholar" }));
+    fireEvent.click(await findSource("Semantic Scholar"));
     await waitFor(() => {
       expect(literature).toHaveBeenLastCalledWith("python lists", 10, [
         "semantic_scholar",
@@ -630,11 +635,11 @@ describe("CataloguePane", () => {
   it("keeps the answers it holds when a widening request fails", async () => {
     setCatalogue({ providers: ["openalex"] });
     render(<CataloguePane pane={pane()} />);
-    await screen.findByRole("button", { name: "Semantic Scholar" });
+    await screen.findByRole("button", { name: /^Sources:/ });
     submit("python lists");
     await screen.findByText("Persistent Lists Revisited");
     literature.mockRejectedValue(new Error("network is down"));
-    fireEvent.click(screen.getByRole("button", { name: "Semantic Scholar" }));
+    fireEvent.click(await findSource("Semantic Scholar"));
     expect(await screen.findByText(/network is down/)).toBeTruthy();
     expect(screen.getByText("Persistent Lists Revisited")).toBeTruthy();
   });
@@ -834,9 +839,53 @@ describe("CataloguePane", () => {
     expect(screen.getByRole("button", { name: "Load more from OpenAlex" })).toBeTruthy();
   });
 
-  it("names the source chips for what they decide, apart from the Filters button", async () => {
+  /// The picker is one line saying what is searched; opened, it groups the
+  /// sources by where their answers come from, and one or a whole group is a
+  /// click away.
+  it("says what is searched, and asks one source, a group or every one in a click", async () => {
+    providers.mockResolvedValue([
+      catalogue("libretexts", "LibreTexts", "textbook"),
+      catalogue("devdocs", "DevDocs", "reference"),
+      provider("openalex", "OpenAlex"),
+      { ...provider("custom:blog", "A blog"), builtin: false },
+    ]);
     render(<CataloguePane pane={pane()} />);
-    await screen.findByRole("button", { name: "OpenAlex" });
+    const picker = await screen.findByRole("button", { name: "Sources: All sources" });
+    fireEvent.click(picker);
+    expect(
+      screen.getAllByRole("group").map((group) => group.getAttribute("aria-label")),
+    ).toEqual(["Search in", "Catalogues", "Research databases", "Your integrations"]);
+    // Nothing is left out, so there is nothing to search all of.
+    expect(screen.queryByRole("button", { name: "Search all sources" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Search only OpenAlex" }));
+    expect(pane().search.getState().providers).toEqual(["openalex"]);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sources: OpenAlex" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Search all catalogues" }));
+    expect(pane().search.getState().providers).toEqual(["libretexts", "devdocs", "openalex"]);
+    expect(screen.getByRole("button", { name: "Sources: 3 of 4 sources" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "A blog" }));
+    // Every source chosen is said as every source, so one added later joins.
+    expect(pane().search.getState().providers).toBeNull();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "OpenAlex" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "DevDocs" }));
+    expect(screen.getByRole("button", { name: "Sources: LibreTexts, A blog" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Search all sources" }));
+    expect(pane().search.getState().providers).toBeNull();
+    expect(screen.getByRole("button", { name: "Sources: All sources" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sources: All sources" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("names the source picker for what it decides, apart from the Filters button", async () => {
+    render(<CataloguePane pane={pane()} />);
+    await screen.findByRole("button", { name: /^Sources:/ });
     expect(screen.getAllByRole("group", { name: "Search in" })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Filters" })).toBeTruthy();
   });
@@ -895,7 +944,7 @@ describe("CataloguePane", () => {
   it("offers filters only when an enabled provider declares something to refine", async () => {
     providers.mockResolvedValue([provider("semantic_scholar", "Semantic Scholar")]);
     render(<CataloguePane pane={pane()} />);
-    await screen.findByRole("button", { name: "Semantic Scholar" });
+    await screen.findByRole("button", { name: /^Sources:/ });
     expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull();
   });
 
@@ -1152,13 +1201,13 @@ describe("CataloguePane", () => {
     await screen.findByText("Browsed work 0");
     expect(browse).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(await screen.findByRole("button", { name: "OpenAlex" }));
+    fireEvent.click(await findSource("OpenAlex"));
     expect(screen.queryByRole("group", { name: "OpenAlex filters" })).toBeNull();
     expect(screen.queryByLabelText("OpenAlex listing")).toBeNull();
     expect(within(panel).getByText(/None of the sources selected above can be filtered/)).toBeTruthy();
 
     // Switching it back on asks for the listing again, with its filters kept.
-    fireEvent.click(screen.getByRole("button", { name: "OpenAlex" }));
+    fireEvent.click(await findSource("OpenAlex"));
     await waitFor(() => expect(browse).toHaveBeenCalledTimes(2));
     expect(browse.mock.calls[1][1].filters).toEqual({ type: ["article"] });
   });
@@ -1692,7 +1741,7 @@ describe("CataloguePane", () => {
     useGenerationStore.setState({ ready: true });
     providers.mockResolvedValue([provider("semantic_scholar", "Semantic Scholar")]);
     render(<CataloguePane pane={pane()} />);
-    await screen.findByRole("button", { name: "Semantic Scholar" });
+    await screen.findByRole("button", { name: /^Sources:/ });
     expect(screen.queryByRole("button", { name: /Compose filters/ })).toBeNull();
   });
 
@@ -1861,7 +1910,7 @@ describe("CataloguePane", () => {
     expect(searchBox()).toHaveProperty("value", REQUEST);
   });
 
-  /// Composing follows the source chips, as a search does: a provider that is
+  /// Composing follows the chosen sources, as a search does: a provider that is
   /// deselected is not composed for.
   it("composes only for the providers that are selected", async () => {
     useGenerationStore.setState({ ready: true });
@@ -1913,14 +1962,14 @@ describe("CataloguePane", () => {
   /// stored; changing them there leaves the pane already open alone.
   it("opens a new pane on the sources last chosen", async () => {
     render(<CataloguePane pane={pane()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Semantic Scholar" }));
+    fireEvent.click(await findSource("Semantic Scholar"));
     const first = pane();
     expect(first.search.getState().providers).toEqual(["openalex"]);
 
     useCatalogueStore.getState().newPane();
 
     expect(pane().search.getState().providers).toEqual(["openalex"]);
-    pane().search.getState().toggleProvider("openalex");
+    pane().search.getState().chooseProviders([]);
     expect(first.search.getState().providers).toEqual(["openalex"]);
   });
 
