@@ -294,6 +294,7 @@ fn convert(legacy: V1Manifest) -> anyhow::Result<Manifest> {
             ..Capabilities::default()
         },
         feed: FeedSpec::default(),
+        maker: None,
     })
 }
 

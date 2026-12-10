@@ -67,6 +67,21 @@ pub struct Manifest {
     /// How a feed that follows this provider reads it.
     #[serde(default, skip_serializing_if = "FeedSpec::is_default")]
     pub feed: FeedSpec,
+    /// Where the integration maker picked this manifest's elements, for it to
+    /// open there again. Nothing that reads the service reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<MakerSpec>,
+}
+
+/// What the integration maker knows of a manifest it wrote that the manifest
+/// does not otherwise say: the page its elements were picked on, and the
+/// words that page was a search for, which the manifest writes as `{query}`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MakerSpec {
+    pub listing_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub search_term: String,
 }
 
 /// How a feed that follows a provider reads it, where the service calls for
@@ -104,6 +119,8 @@ struct Written {
     capabilities: Capabilities,
     #[serde(default)]
     feed: FeedSpec,
+    #[serde(default)]
+    maker: Option<MakerSpec>,
 }
 
 /// What a derived manifest takes from another provider.
@@ -2190,6 +2207,8 @@ Reading through the browser:
 - A result's file (pdf_url, or resolve_download.url) is downloaded in the browser too.
 - It works only while the desktop app is running; elsewhere the provider says so.
 
+A manifest the desktop app's integration maker wrote ends with `[maker]`: `listing_url`, the page its elements were picked on, and `search_term`, the words that page searched for. It is how the maker opens the manifest again and is read by nothing else; a manifest written by hand leaves it out.
+
 Requests that are programs:
 Wherever the schema above takes a request's `path` (health, search, browse, references, references.resolve, a resolver step), it may take `run` instead, never both. Where it takes a request as a value (a filter's `suggest`, each entry of lookup.paths), the value may be a run's table itself: `suggest = { program = "tool", args = ["suggest", "{query}"] }`.
 run = { program = "tool", args = ["search", "{query}", "--limit", "{limit}"], env = { TOOL_TOKEN = { secret = "token" } } }
@@ -2299,6 +2318,7 @@ impl Manifest {
             http,
             mut capabilities,
             feed,
+            maker,
         } = written;
 
         let (Some(extends), Some(base)) = (extends, base) else {
@@ -2309,6 +2329,7 @@ impl Manifest {
                 http,
                 capabilities,
                 feed,
+                maker,
             };
             manifest.validate()?;
             return Ok(Resolved {
@@ -2389,6 +2410,7 @@ impl Manifest {
             // How a feed reads this provider is said by this manifest, which is
             // the one a feed follows.
             feed,
+            maker,
         };
         problems.extend(manifest.problems());
         anyhow::ensure!(
@@ -2558,6 +2580,16 @@ impl Manifest {
         }
         if self.transport() == Transport::Browser {
             problems.extend(self.browser_problems());
+        }
+        if let Some(maker) = &self.maker {
+            if !Url::parse(&maker.listing_url)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+            {
+                problems.push(format!(
+                    "maker.listing_url '{}' is not an http(s) address",
+                    maker.listing_url
+                ));
+            }
         }
 
         problems

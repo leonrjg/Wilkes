@@ -1188,6 +1188,35 @@ export interface ManifestSummary {
    *  version 2. Nothing has been saved or changed: it is what the editor
    *  offers to replace the text with. */
   upgraded?: string | null;
+  /** The manifest as read, absent when it could not be: what the
+   *  integration maker opens a manifest it wrote from. Only the parts the
+   *  maker reads are typed; the rest is compared as it is. */
+  manifest?: ReadManifest | null;
+}
+
+/** A field's specification as a manifest reads it: a selector, or a table. */
+export type ReadFieldSpec =
+  | string
+  | { path?: string; attribute?: string | null; all?: boolean; then?: string | null; [key: string]: unknown };
+
+/** The parts of a read manifest the integration maker writes. */
+export interface ReadManifest {
+  id: string;
+  name: string;
+  http?: { base_url?: string; [key: string]: unknown } | null;
+  capabilities?: {
+    search?: {
+      path?: string;
+      items?: string;
+      page_size?: number | null;
+      fields?: Record<string, ReadFieldSpec>;
+      [key: string]: unknown;
+    } | null;
+    [key: string]: unknown;
+  };
+  feed?: { read_all_pages_on_first_use?: boolean };
+  maker?: { listing_url: string; search_term?: string } | null;
+  [key: string]: unknown;
 }
 
 /** One field of one record a manifest could not map. */

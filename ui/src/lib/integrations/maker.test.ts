@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { makerId, makerManifest, pagingFrom, withSearchTerm, type MakerDraft } from "./maker";
+import type { ManifestSummary, ReadManifest } from "../types";
+import {
+  makerDraftFrom,
+  makerEditing,
+  makerId,
+  makerManifest,
+  manifestDifferences,
+  pagingFrom,
+  withMadeIntegration,
+  withSearchTerm,
+  type MakerDraft,
+} from "./maker";
 
 describe("pagingFrom", () => {
   it("reads a page number in the query string", () => {
@@ -104,7 +115,6 @@ describe("makerManifest", () => {
 id = "journal"
 name = "Journal"
 
-## Made by picking the elements of https://journal.test/latest.
 ## Read, and its files downloaded, through Wilkes's own browser.
 [http]
 base_url = "https://journal.test"
@@ -128,6 +138,10 @@ page_size = 20
 
 [feed]
 read_all_pages_on_first_use = true
+
+## Where the integration maker picked the elements, to open it there again.
+[maker]
+listing_url = "https://journal.test/latest"
 `);
   });
 
@@ -170,5 +184,109 @@ read_all_pages_on_first_use = true
     expect(makerManifest(untitled, [])).toContain('id = ":scope"\ntitle = ":scope"');
     expect(() => makerManifest(draft({ fields: {} }), [])).toThrow(/title/);
     expect(() => makerManifest(draft({ name: " " }), [])).toThrow(/name/);
+  });
+});
+
+/** The manifest `draft()` writes, as the backend reads it back. */
+const read = (overrides: Partial<ReadManifest> = {}): ReadManifest => ({
+  manifest_version: 2,
+  id: "journal",
+  name: "Journal",
+  http: { base_url: "https://journal.test", transport: "browser" },
+  capabilities: {
+    search: {
+      path: "/latest?page={page}",
+      response_format: "html",
+      items: "#main > ul > li.article",
+      page_size: 20,
+      fields: {
+        id: { path: "h3 > a", attribute: "href" },
+        title: "h3 > a",
+        landing_page_url: { path: "h3 > a", attribute: "href", then: "absolute_url(@)" },
+        pdf_url: { path: "a.pdf", attribute: "href", then: "absolute_url(@)" },
+      },
+    },
+    browse: { path: "/latest?page={page}", page_size: 20 },
+  },
+  feed: { read_all_pages_on_first_use: true },
+  maker: { listing_url: "https://journal.test/latest" },
+  ...overrides,
+});
+
+describe("makerDraftFrom", () => {
+  it("reads back the picks a manifest was written from", () => {
+    expect(makerDraftFrom(read())).toEqual(draft());
+  });
+
+  it("puts the words searched for back where the manifest says {query}", () => {
+    const searched = read({
+      capabilities: {
+        search: { ...read().capabilities!.search!, path: "/search?q={query}&page={page}" },
+      },
+      maker: { listing_url: "https://journal.test/search?q=cell%20walls", search_term: "cell walls" },
+    });
+    const back = makerDraftFrom(searched) as MakerDraft;
+    expect(back.searchTerm).toBe("cell walls");
+    expect(back.paging).toEqual({
+      kind: "page",
+      template: "https://journal.test/search?q=cell%20walls&page={page}",
+      step: null,
+    });
+    expect(makerManifest(back, [], "journal")).toContain('path = "/search?q={query}&page={page}"');
+  });
+
+  it("reads an offset's step from the page size, and refuses a manifest written by hand", () => {
+    const offset = read({
+      capabilities: { search: { ...read().capabilities!.search!, path: "/latest?start={offset}", page_size: 25 } },
+    });
+    expect((makerDraftFrom(offset) as MakerDraft).paging).toMatchObject({ kind: "offset", step: 25 });
+    expect(makerDraftFrom(read({ maker: null }))).toMatch(/not made by picking/);
+  });
+});
+
+describe("manifestDifferences", () => {
+  it("names what differs, whatever order the keys are in, and takes null for absent", () => {
+    expect(manifestDifferences({ a: 1, b: { c: [1, 2] } }, { b: { c: [1, 2] }, a: 1, d: null })).toEqual([]);
+    expect(manifestDifferences({ a: { b: 1, c: 2 } }, { a: { b: 1 } })).toEqual(["a.c"]);
+    expect(manifestDifferences({ a: [1] }, { a: [1, 2] })).toEqual(["a"]);
+  });
+});
+
+describe("makerEditing", () => {
+  const config = { id: "journal", enabled: true, manifest: "written", secrets: {} };
+  const summarize = (handWritten: ReadManifest) => async (manifest: string) =>
+    ({ manifest: manifest === "written" ? handWritten : read() }) as ManifestSummary;
+
+  it("opens the picks again under the same id, saying what writing them would change", async () => {
+    expect(await makerEditing(config, summarize(read()))).toEqual({ draft: draft(), changed: [] });
+
+    const captured = read();
+    captured.capabilities!.search!.fields!.title = { path: "h3 > a", capture: "^(.*)$" };
+    captured.capabilities!.search!.fields!.doi = ".doi";
+    const answer = await makerEditing(config, summarize(captured));
+    expect(answer).toMatchObject({
+      changed: ["capabilities.search.fields.doi", "capabilities.search.fields.title"],
+    });
+  });
+
+  it("says why a manifest cannot be opened in the maker", async () => {
+    expect(await makerEditing(config, summarize(read({ maker: null })))).toMatch(/not made by picking/);
+    expect(await makerEditing(config, async () => ({ manifest: null }) as ManifestSummary)).toMatch(/could not be read/);
+  });
+});
+
+describe("withMadeIntegration", () => {
+  it("adds a new one switched on, and keeps an existing one's name, state and secrets", () => {
+    expect(withMadeIntegration([], "site", "m")).toEqual([
+      { id: "site", name: undefined, enabled: true, manifest: "m", secrets: {} },
+    ]);
+    const existing = [
+      { id: "other", enabled: true, manifest: "o", secrets: {} },
+      { id: "site", name: "Mine", enabled: false, manifest: "old", secrets: { k: "v" } },
+    ];
+    expect(withMadeIntegration(existing, "site", "new")).toEqual([
+      existing[0],
+      { id: "site", name: "Mine", enabled: false, manifest: "new", secrets: { k: "v" } },
+    ]);
   });
 });

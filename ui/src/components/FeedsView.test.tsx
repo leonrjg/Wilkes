@@ -1,6 +1,31 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Feed, FeedItem } from "../lib/types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import type { Feed, FeedItem, Settings } from "../lib/types";
+import type IntegrationMaker from "./IntegrationMaker";
+
+// The maker is a browser of its own, tested apart: here it says what it was
+// opened on and saves what it is told to.
+vi.mock("./IntegrationMaker", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./IntegrationMaker")>()),
+  default: ({ editing, onSave, saveLabel }: ComponentProps<typeof IntegrationMaker>) => (
+    <div role="dialog" aria-label="maker">
+      {editing ? `Editing ${editing.id}` : "New"}
+      <button
+        type="button"
+        onClick={() =>
+          void onSave({
+            id: editing?.id ?? "site",
+            manifest: "remade",
+            draft: editing?.draft ?? ({ name: "Site", searchTerm: "cells" } as never),
+          })
+        }
+      >
+        {saveLabel ?? "Save"}
+      </button>
+    </div>
+  ),
+}));
 
 vi.mock("../services", () => ({
   isTauri: true,
@@ -14,6 +39,8 @@ vi.mock("../services", () => ({
     feedsRefresh: vi.fn(() => Promise.resolve()),
     feedsRefreshCancel: vi.fn(() => Promise.resolve()),
     feedItemSetStatus: vi.fn(),
+    updateSettings: vi.fn(),
+    customIntegrationSummary: vi.fn(),
     onFeedsChanged: vi.fn(() => Promise.resolve(() => {})),
     listSavedWorks: vi.fn(() => Promise.resolve([])),
     listFiles: vi.fn(() => Promise.resolve({ files: [], omitted: [] })),
@@ -264,5 +291,78 @@ describe("FeedsView", () => {
       root: "/library",
     });
     expect(await screen.findByText(/Following OpenAlex: graph theory/)).toBeInTheDocument();
+  });
+
+  describe("an integration made from a website", () => {
+    const made = { id: "site", enabled: true, manifest: "written", secrets: {} };
+    const withCustom = (custom: (typeof made)[]) =>
+      ({
+        theme: "System",
+        favorites: [],
+        recent_dirs: [],
+        last_directory: "/library",
+        integrations: { builtin: {}, custom },
+      }) as unknown as Settings;
+
+    beforeEach(() => {
+      mocked.integrationMakerPick = vi.fn();
+      mocked.updateSettings.mockImplementation(async (patch: Partial<Settings>) => withCustom(patch.integrations!.custom as never));
+      useSettingsStore.setState({ settings: withCustom([]) });
+    });
+    afterEach(() => {
+      delete mocked.integrationMakerPick;
+    });
+
+    it("is made, saved and followed from the form that adds a feed", async () => {
+      mocked.feedAdd.mockResolvedValue(feed({ name: "Site" }));
+      show([], []);
+      fireEvent.click(await screen.findByRole("button", { name: "Add a feed" }));
+      fireEvent.click(screen.getByRole("button", { name: "pick its listing's parts" }));
+      expect(screen.getByRole("dialog", { name: "maker" }).textContent).toContain("New");
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save and follow" }));
+      });
+      expect(mocked.updateSettings).toHaveBeenCalledWith({
+        integrations: { builtin: {}, custom: [{ id: "site", name: undefined, enabled: true, manifest: "remade", secrets: {} }] },
+      });
+      expect(mocked.feedAdd).toHaveBeenCalledWith({
+        source: { kind: "listing", provider: "custom:site", request: { query: "cells", page: null, limit: null } },
+        name: null,
+        root: "/library",
+        auto_import: false,
+      });
+      expect(screen.queryByRole("dialog", { name: "maker" })).not.toBeInTheDocument();
+    });
+
+    it("opens again from the feed that follows it", async () => {
+      useSettingsStore.setState({ settings: withCustom([made]) });
+      mocked.customIntegrationSummary.mockResolvedValue({
+        id: "site",
+        name: "Site",
+        problems: [],
+        manifest: {
+          id: "site",
+          name: "Site",
+          http: { base_url: "https://site.test" },
+          capabilities: { search: { path: "/list", items: "li", fields: { id: "a", title: "a" } } },
+          maker: { listing_url: "https://site.test/list" },
+        },
+      });
+      show([], [feed({ source: { kind: "listing", provider: "custom:site", request: {} } })]);
+      await waitFor(() => expect(mocked.customIntegrationSummary).toHaveBeenCalled());
+      const edit = await screen.findByRole("button", { name: "Edit Site in the maker" });
+      await act(async () => {
+        fireEvent.click(edit);
+      });
+      expect(screen.getByRole("dialog", { name: "maker" }).textContent).toContain("Editing site");
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      });
+      expect(mocked.updateSettings).toHaveBeenCalledWith({
+        integrations: { builtin: {}, custom: [{ ...made, name: undefined, manifest: "remade" }] },
+      });
+      expect(mocked.feedAdd).not.toHaveBeenCalled();
+    });
   });
 });

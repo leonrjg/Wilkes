@@ -7,8 +7,21 @@
  * the backend's validation is the only judge of it.
  */
 
+import type { CustomIntegrationConfig, ManifestSummary, ReadFieldSpec, ReadManifest } from "../types";
+
 /** Fields the maker can pick, beside the entries themselves. */
 export type MakerField = "title" | "link" | "image" | "description" | "authors" | "date" | "download";
+
+/** The result field each pick is written as. */
+const RESULT_FIELD: Record<MakerField, string> = {
+  title: "title",
+  link: "landing_page_url",
+  image: "image_url",
+  description: "description",
+  authors: "authors",
+  date: "publication_date",
+  download: "pdf_url",
+};
 
 export const MAKER_FIELDS: { role: MakerField; label: string; hint: string }[] = [
   { role: "title", label: "Title", hint: "Required. The entry's name or headline." },
@@ -242,7 +255,7 @@ function fieldSpec(field: PickedField, extra: Record<string, string | boolean> =
  * goes where the engine reads it: the link is the entry's page and tells
  * entries apart; a link's and a picture's addresses are made absolute.
  */
-export function makerManifest(draft: MakerDraft, takenIds: string[]): string {
+export function makerManifest(draft: MakerDraft, takenIds: string[], id?: string): string {
   const name = draft.name.trim();
   if (name === "") throw new Error("Give the integration a name.");
   if (!draft.items) throw new Error("Pick an entry of the list first.");
@@ -262,21 +275,20 @@ export function makerManifest(draft: MakerDraft, takenIds: string[]): string {
   const fields: [string, string][] = [
     // What tells entries apart: their own page, or else their title.
     ["id", link ? fieldSpec(link) : fieldSpec(title)],
-    ["title", fieldSpec(title)],
+    [RESULT_FIELD.title, fieldSpec(title)],
   ];
-  if (link) fields.push(["landing_page_url", fieldSpec(link, absolute)]);
-  if (image) fields.push(["image_url", fieldSpec(image, absolute)]);
-  if (description) fields.push(["description", fieldSpec(description)]);
-  if (authors) fields.push(["authors", fieldSpec(authors, { all: true, then: "join(', ', @)" })]);
-  if (date) fields.push(["publication_date", fieldSpec(date)]);
-  if (download) fields.push(["pdf_url", fieldSpec(download, absolute)]);
+  if (link) fields.push([RESULT_FIELD.link, fieldSpec(link, absolute)]);
+  if (image) fields.push([RESULT_FIELD.image, fieldSpec(image, absolute)]);
+  if (description) fields.push([RESULT_FIELD.description, fieldSpec(description)]);
+  if (authors) fields.push([RESULT_FIELD.authors, fieldSpec(authors, { all: true, then: "join(', ', @)" })]);
+  if (date) fields.push([RESULT_FIELD.date, fieldSpec(date)]);
+  if (download) fields.push([RESULT_FIELD.download, fieldSpec(download, absolute)]);
 
   const lines = [
     "manifest_version = 2",
-    `id = ${toml(makerId(name, takenIds))}`,
+    `id = ${toml(id ?? makerId(name, takenIds))}`,
     `name = ${toml(name)}`,
     "",
-    `## Made by picking the elements of ${draft.listingUrl}.`,
     "## Read, and its files downloaded, through Wilkes's own browser.",
     "[http]",
     `base_url = ${toml(listing.origin)}`,
@@ -299,5 +311,119 @@ export function makerManifest(draft: MakerDraft, takenIds: string[]): string {
   if (draft.readAllPagesOnFirstUse && paged) {
     lines.push("", "[feed]", "read_all_pages_on_first_use = true");
   }
+  // What the rest does not say, for the maker to open this again: the page
+  // the elements were picked on, and the words it searched for.
+  lines.push(
+    "",
+    "## Where the integration maker picked the elements, to open it there again.",
+    "[maker]",
+    `listing_url = ${toml(draft.listingUrl)}`,
+    ...(draft.searchTerm.trim() ? [`search_term = ${toml(draft.searchTerm.trim())}`] : []),
+  );
   return `${lines.join("\n")}\n`;
+}
+
+/** A picked field as a manifest reads it. */
+function pickedFrom(spec: ReadFieldSpec): PickedField | null {
+  if (typeof spec === "string") return { path: spec, attribute: null };
+  return spec.path ? { path: spec.path, attribute: spec.attribute ?? null } : null;
+}
+
+/**
+ * The picks a manifest the maker wrote came from, read back from the manifest
+ * itself, or why it has none: one written by hand has no `[maker]` record of
+ * where its elements were picked.
+ */
+export function makerDraftFrom(read: ReadManifest): MakerDraft | string {
+  const made = read.maker;
+  if (!made) return "It was not made by picking a website's elements.";
+  const search = read.capabilities?.search;
+  const base = read.http?.base_url;
+  if (!search?.path || !search.items || !base) return "It reads no listing the maker can show.";
+
+  const fields: Partial<Record<MakerField, PickedField>> = {};
+  for (const [role, name] of Object.entries(RESULT_FIELD) as [MakerField, string][]) {
+    const spec = search.fields?.[name];
+    const picked = spec === undefined ? null : pickedFrom(spec);
+    if (picked) fields[role] = picked;
+  }
+  const searchTerm = made.search_term ?? "";
+  const pageSize = search.page_size ?? null;
+  const kind = search.path.includes("{page}") ? "page" : search.path.includes("{offset}") ? "offset" : null;
+  // The next page's address as the maker read it, with the words searched
+  // for where the manifest says {query}: writing the manifest finds them there.
+  const template = `${base.replace(/\/$/, "")}${search.path.split("{query}").join(encodeURIComponent(searchTerm))}`;
+  return {
+    name: read.name,
+    listingUrl: made.listing_url,
+    items: search.items,
+    fields,
+    searchTerm,
+    paging: kind ? { kind, template, step: kind === "offset" ? pageSize : null } : null,
+    pageSize,
+    readAllPagesOnFirstUse: read.feed?.read_all_pages_on_first_use ?? false,
+  };
+}
+
+/** Where two read manifests differ, as dotted paths: what writing one from
+ *  the maker's picks would change in the other. */
+export function manifestDifferences(before: unknown, after: unknown, at = ""): string[] {
+  if (Object.is(before, after)) return [];
+  const isTable = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  if (isTable(before) && isTable(after)) {
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
+    return keys.flatMap((key) => {
+      // An absent value and a null one say the same: nothing is there.
+      if (before[key] == null && after[key] == null) return [];
+      return manifestDifferences(before[key], after[key], at ? `${at}.${key}` : key);
+    });
+  }
+  if (Array.isArray(before) && Array.isArray(after) && before.length === after.length) {
+    return before.flatMap((value, index) => manifestDifferences(value, after[index], `${at}[${index}]`));
+  }
+  return [at || "the manifest"];
+}
+
+/**
+ * A made integration's picks, for the maker to open again under the same id,
+ * and what that would change of the manifest as it stands: anything written
+ * into it by hand since that the maker does not show. Or why it cannot be
+ * opened in the maker.
+ */
+export async function makerEditing(
+  config: CustomIntegrationConfig,
+  summarize: (manifest: string) => Promise<ManifestSummary>,
+): Promise<{ draft: MakerDraft; changed: string[] } | string> {
+  const read = (await summarize(config.manifest)).manifest;
+  if (!read) return "Its manifest could not be read.";
+  const draft = makerDraftFrom(read);
+  if (typeof draft === "string") return draft;
+  let again: string;
+  try {
+    again = makerManifest(draft, [], config.id);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const written = (await summarize(again)).manifest;
+  if (!written) return "The maker could not write it again.";
+  return { draft, changed: manifestDifferences(read, written) };
+}
+
+/** The custom integrations with `manifest` saved under `id`: a new one
+ *  switched on, or an existing one with its name, state and secrets kept. */
+export function withMadeIntegration(
+  configured: CustomIntegrationConfig[],
+  id: string,
+  manifest: string,
+): CustomIntegrationConfig[] {
+  const previous = configured.find((config) => config.id === id);
+  const config: CustomIntegrationConfig = {
+    id,
+    name: previous?.name,
+    enabled: previous?.enabled ?? true,
+    manifest,
+    secrets: previous?.secrets ?? {},
+  };
+  return previous ? configured.map((existing) => (existing.id === id ? config : existing)) : [...configured, config];
 }

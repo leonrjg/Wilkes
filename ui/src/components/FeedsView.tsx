@@ -1,7 +1,8 @@
 import { Tooltip } from "@leonrjg/wilkes-reader";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Download, Plus, RefreshCw, Square, Trash2, X } from "react-feather";
-import type { BrowseRequest, Feed, FeedItem, OfferedFeed } from "../lib/types";
+import { Download, Edit2, Plus, RefreshCw, Square, Trash2, X } from "react-feather";
+import type { BrowseRequest, CustomIntegrationConfig, Feed, FeedItem, OfferedFeed } from "../lib/types";
+import { withMadeIntegration } from "../lib/integrations/maker";
 import { api } from "../services";
 import { configuredLibraryRoots } from "../lib/configuredRoots";
 import { formatTimestampFullDate } from "../lib/dateFormatting";
@@ -11,6 +12,32 @@ import { useToasts } from "./Toast";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useViewerStore } from "../stores/useViewerStore";
 import CatalogueCandidate from "./CatalogueCandidate";
+import IntegrationMaker, { madeForEditing, type MakerEditing } from "./IntegrationMaker";
+
+const NO_INTEGRATIONS: CustomIntegrationConfig[] = [];
+
+/** The custom integrations as saved. */
+function useCustomIntegrations(): CustomIntegrationConfig[] {
+  return useSettingsStore((s) => s.settings?.integrations.custom) ?? NO_INTEGRATIONS;
+}
+
+/** Whether this app can make an integration from a website: only the desktop
+ *  app has a browser to pick a site's elements in. */
+const canMake = () => typeof api.integrationMakerPick === "function";
+
+/** Saves what the maker made under `id`, as the integrations settings would. */
+async function saveMadeIntegration(id: string, manifest: string): Promise<void> {
+  const { settings, refreshSettings, replaceSettings } = useSettingsStore.getState();
+  const current = settings ?? (await refreshSettings());
+  replaceSettings(
+    await api.updateSettings({
+      integrations: {
+        ...current.integrations,
+        custom: withMadeIntegration(current.integrations.custom ?? [], id, manifest),
+      },
+    }),
+  );
+}
 
 /**
  * The feeds a workspace follows and the one inbox they fill.
@@ -104,116 +131,160 @@ function AddFeedForm({ onDone }: { onDone: () => void }) {
   // The feeds the address offers, once looked up; null until then.
   const [offered, setOffered] = useState<OfferedFeed[] | null>(null);
   const [chosen, setChosen] = useState("");
+  const custom = useCustomIntegrations();
+  const [making, setMaking] = useState(false);
 
   if (roots.length === 0) {
     return <Hint>Choose a library directory first: a feed's posts are written into one.</Hint>;
   }
 
   return (
-    <form
-      className="flex flex-col gap-1.5 rounded border border-[var(--border-main)] bg-[var(--bg-app)] p-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (url.trim() === "" || busy) return;
-        setBusy(true);
-        setFailure(null);
-        const follow = (feedUrl: string) =>
-          add({
-            source: { kind: "syndication", url: feedUrl },
-            name: name.trim() === "" ? null : name.trim(),
-            root,
-            auto_import: autoImport,
-          }).then(onDone);
-        const step =
-          offered !== null
-            ? follow(chosen)
-            : api.feedDiscover(url.trim()).then((feeds) => {
-                if (feeds.length === 1) return follow(feeds[0].url);
-                setOffered(feeds);
-                setChosen(feeds[0].url);
-              });
-        step.catch((error) => setFailure(`${error}`)).finally(() => setBusy(false));
-      }}
-    >
-      <input
-        value={url}
-        onChange={(event) => {
-          setUrl(event.target.value);
-          setOffered(null);
+    <>
+      <form
+        className="flex flex-col gap-1.5 rounded border border-[var(--border-main)] bg-[var(--bg-app)] p-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (url.trim() === "" || busy) return;
+          setBusy(true);
+          setFailure(null);
+          const follow = (feedUrl: string) =>
+            add({
+              source: { kind: "syndication", url: feedUrl },
+              name: name.trim() === "" ? null : name.trim(),
+              root,
+              auto_import: autoImport,
+            }).then(onDone);
+          const step =
+            offered !== null
+              ? follow(chosen)
+              : api.feedDiscover(url.trim()).then((feeds) => {
+                  if (feeds.length === 1) return follow(feeds[0].url);
+                  setOffered(feeds);
+                  setChosen(feeds[0].url);
+                });
+          step.catch((error) => setFailure(`${error}`)).finally(() => setBusy(false));
         }}
-        placeholder="Blog or feed address"
-        aria-label="Blog or feed address"
-        autoFocus
-        className="rounded border border-[var(--border-main)] bg-[var(--bg-sidebar)] px-1.5 py-1 text-[11px] text-[var(--text-main)] outline-none"
-      />
-      {offered !== null && (
-        <fieldset className="flex flex-col gap-1 text-[10px]">
-          <legend className="mb-0.5 text-[var(--text-dim)]">This page offers {offered.length} feeds</legend>
-          {offered.map((feed) => (
-            <label key={feed.url} className="flex items-start gap-1.5">
-              <input
-                type="radio"
-                name="offered-feed"
-                value={feed.url}
-                checked={chosen === feed.url}
-                onChange={() => setChosen(feed.url)}
-                className="mt-0.5"
-              />
-              <span className="min-w-0">
-                <span className="text-[var(--text-main)]">{feed.title ?? feed.url}</span>
-                <span className="text-[var(--text-dim)]"> · {feed.entries} items</span>
-                <span className="block truncate text-[var(--text-dim)]">{feed.url}</span>
-              </span>
-            </label>
-          ))}
-        </fieldset>
-      )}
-      <input
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        placeholder="Name (the feed's own when empty)"
-        aria-label="Feed name"
-        className="rounded border border-[var(--border-main)] bg-[var(--bg-sidebar)] px-1.5 py-1 text-[11px] text-[var(--text-main)] outline-none"
-      />
-      {roots.length > 1 && (
-        <label className="flex items-center gap-1.5 text-[10px] text-[var(--text-dim)]">
-          Into
-          <select
-            value={root}
-            onChange={(event) => setRoot(event.target.value)}
-            aria-label="Library the feed writes into"
-            className="min-w-0 flex-1 rounded border border-[var(--border-main)] bg-[var(--bg-sidebar)] px-1 py-0.5 text-[10px] text-[var(--text-main)]"
-          >
-            {roots.map((candidate) => (
-              <option key={candidate} value={candidate}>
-                {candidate}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <label className="flex items-center gap-1.5 text-[10px] text-[var(--text-dim)]">
+      >
         <input
-          type="checkbox"
-          checked={autoImport}
-          onChange={(event) => setAutoImport(event.target.checked)}
+          value={url}
+          onChange={(event) => {
+            setUrl(event.target.value);
+            setOffered(null);
+          }}
+          placeholder="Blog or feed address"
+          aria-label="Blog or feed address"
+          autoFocus
+          className="rounded border border-[var(--border-main)] bg-[var(--bg-sidebar)] px-1.5 py-1 text-[11px] text-[var(--text-main)] outline-none"
         />
-        Import new posts straight away
-      </label>
-      {failure !== null && <Failure>{failure}</Failure>}
-      <div className="flex justify-end gap-2 text-[10px]">
-        <button type="button" onClick={onDone} className="text-[var(--text-dim)] hover:text-[var(--text-main)]">
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={busy || url.trim() === ""}
-          className="font-bold text-[var(--accent-blue)] hover:underline disabled:opacity-50"
-        >
-          {offered === null ? (busy ? "Looking…" : "Add feed") : busy ? "Adding…" : "Follow this feed"}
-        </button>
-      </div>
-    </form>
+        {canMake() && (
+          <p className="text-[10px] text-[var(--text-dim)]">
+            A site with no feed:{" "}
+            <button
+              type="button"
+              onClick={() => setMaking(true)}
+              className="text-[var(--accent-blue)] hover:underline"
+            >
+              pick its listing's parts
+            </button>{" "}
+            to make an integration of it and follow that.
+          </p>
+        )}
+        {offered !== null && (
+          <fieldset className="flex flex-col gap-1 text-[10px]">
+            <legend className="mb-0.5 text-[var(--text-dim)]">This page offers {offered.length} feeds</legend>
+            {offered.map((feed) => (
+              <label key={feed.url} className="flex items-start gap-1.5">
+                <input
+                  type="radio"
+                  name="offered-feed"
+                  value={feed.url}
+                  checked={chosen === feed.url}
+                  onChange={() => setChosen(feed.url)}
+                  className="mt-0.5"
+                />
+                <span className="min-w-0">
+                  <span className="text-[var(--text-main)]">{feed.title ?? feed.url}</span>
+                  <span className="text-[var(--text-dim)]"> · {feed.entries} items</span>
+                  <span className="block truncate text-[var(--text-dim)]">{feed.url}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+        <input
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Name (the feed's own when empty)"
+          aria-label="Feed name"
+          className="rounded border border-[var(--border-main)] bg-[var(--bg-sidebar)] px-1.5 py-1 text-[11px] text-[var(--text-main)] outline-none"
+        />
+        {roots.length > 1 && (
+          <label className="flex items-center gap-1.5 text-[10px] text-[var(--text-dim)]">
+            Into
+            <select
+              value={root}
+              onChange={(event) => setRoot(event.target.value)}
+              aria-label="Library the feed writes into"
+              className="min-w-0 flex-1 rounded border border-[var(--border-main)] bg-[var(--bg-sidebar)] px-1 py-0.5 text-[10px] text-[var(--text-main)]"
+            >
+              {roots.map((candidate) => (
+                <option key={candidate} value={candidate}>
+                  {candidate}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="flex items-center gap-1.5 text-[10px] text-[var(--text-dim)]">
+          <input
+            type="checkbox"
+            checked={autoImport}
+            onChange={(event) => setAutoImport(event.target.checked)}
+          />
+          Import new posts straight away
+        </label>
+        {failure !== null && <Failure>{failure}</Failure>}
+        <div className="flex justify-end gap-2 text-[10px]">
+          <button type="button" onClick={onDone} className="text-[var(--text-dim)] hover:text-[var(--text-main)]">
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={busy || url.trim() === ""}
+            className="font-bold text-[var(--accent-blue)] hover:underline disabled:opacity-50"
+          >
+            {offered === null ? (busy ? "Looking…" : "Add feed") : busy ? "Adding…" : "Follow this feed"}
+          </button>
+        </div>
+      </form>
+      {making && (
+        <IntegrationMaker
+          takenIds={custom.map((config) => config.id)}
+          saveLabel="Save and follow"
+          onClose={() => setMaking(false)}
+          onSave={async ({ id, manifest, draft }) => {
+            await saveMadeIntegration(id, manifest);
+            setMaking(false);
+            // Saved whatever happens next: a feed that cannot be added is
+            // said here, and the integration is in Settings to follow later.
+            const term = draft.searchTerm.trim();
+            setBusy(true);
+            setFailure(null);
+            add({
+              source: listingSource(`custom:${id}`, term ? { query: term } : {}),
+              name: name.trim() === "" ? null : name.trim(),
+              root,
+              auto_import: autoImport,
+            })
+              .then(onDone)
+              .catch((error) =>
+                setFailure(`${draft.name} was saved as an integration, but could not be followed: ${error}`),
+              )
+              .finally(() => setBusy(false));
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -261,6 +332,8 @@ function FeedRow({
   const remove = useFeedsStore((s) => s.remove);
   const [failure, setFailure] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
+  const made = useMadeIntegration(feed);
+  const [editing, setEditing] = useState<MakerEditing | null>(null);
   const status =
     feed.last_success_at_ms === null
       ? feed.last_attempt_at_ms === null
@@ -306,6 +379,29 @@ function FeedRow({
                 Auto
               </label>
             </Tooltip>
+            {made && (
+              <Tooltip content={`Edit ${made.name} in the integration maker`}>
+                <button
+                  type="button"
+                  aria-label={`Edit ${made.name} in the maker`}
+                  onClick={async () => {
+                    setFailure(null);
+                    try {
+                      const opened = await madeForEditing(made.config, made.name, (manifest) =>
+                        api.customIntegrationSummary(manifest),
+                      );
+                      if (typeof opened === "string") setFailure(opened);
+                      else if (opened) setEditing(opened);
+                    } catch (error) {
+                      setFailure(`${error}`);
+                    }
+                  }}
+                  className="shrink-0 text-[var(--text-dim)] hover:text-[var(--text-main)]"
+                >
+                  <Edit2 size={10} />
+                </button>
+              </Tooltip>
+            )}
             <Tooltip content="Remove this feed">
               <button
                 type="button"
@@ -353,8 +449,48 @@ function FeedRow({
       )}
       {feed.last_error !== null && <Failure>{feed.last_error}</Failure>}
       {failure !== null && <Failure>{failure}</Failure>}
+      {editing && made && (
+        <IntegrationMaker
+          takenIds={[]}
+          editing={editing}
+          onClose={() => setEditing(null)}
+          onSave={async ({ id, manifest }) => {
+            await saveMadeIntegration(id, manifest);
+            setEditing(null);
+          }}
+        />
+      )}
     </div>
   );
+}
+
+/** The integration a feed follows when the maker made it, which it can open
+ *  again: its saved config and what it is called. */
+function useMadeIntegration(feed: Feed): { config: CustomIntegrationConfig; name: string } | null {
+  const custom = useCustomIntegrations();
+  const id =
+    feed.source.kind === "listing" && feed.source.provider.startsWith("custom:")
+      ? feed.source.provider.slice("custom:".length)
+      : null;
+  const config = id === null ? undefined : custom.find((candidate) => candidate.id === id);
+  const [made, setMade] = useState<{ config: CustomIntegrationConfig; name: string } | null>(null);
+  useEffect(() => {
+    setMade(null);
+    if (!config || !canMake()) return;
+    let cancelled = false;
+    api
+      .customIntegrationSummary(config.manifest)
+      .then((summary) => {
+        if (!cancelled && summary.manifest?.maker) {
+          setMade({ config, name: config.name?.trim() || summary.name || config.id });
+        }
+      })
+      .catch((error) => console.error(`feeds: integration ${config.id} could not be read`, error));
+    return () => {
+      cancelled = true;
+    };
+  }, [config]);
+  return made;
 }
 
 /** Where a feed's new imports go: a library of the workspace and a folder

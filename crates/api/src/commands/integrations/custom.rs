@@ -71,6 +71,11 @@ pub struct ManifestSummary {
     /// to replace the text with.
     #[serde(default)]
     pub upgraded: Option<String>,
+    /// The manifest as read, for an editor that shows it in its own terms:
+    /// the integration maker opens one it wrote from this. Absent when the
+    /// manifest could not be read.
+    #[serde(default)]
+    pub manifest: Option<Manifest>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -146,6 +151,7 @@ pub fn custom_integration_summary(
                 secrets,
                 problems: Vec::new(),
                 upgraded: None,
+                manifest: Some(manifest.clone()),
             }
         }
         // A manifest that does not parse has no id, name or origins to report;
@@ -181,6 +187,7 @@ pub fn custom_integration_summary(
                 result_fields: Vec::new(),
                 problems,
                 upgraded,
+                manifest: None,
             }
         }
     }
@@ -447,6 +454,23 @@ title = "title[0]"
                 .label,
             "Email"
         );
+    }
+
+    #[test]
+    fn summary_carries_the_manifest_as_read_for_the_maker_to_open_again() {
+        let made =
+            format!("{MANIFEST}\n[maker]\nlisting_url = \"https://api.crossref.org/works\"\n");
+        let summary = custom_integration_summary(made, &IntegrationsSettings::default());
+        let read = summary.manifest.expect("a manifest that reads is carried");
+        assert_eq!(
+            read.maker.map(|maker| maker.listing_url).as_deref(),
+            Some("https://api.crossref.org/works")
+        );
+        let unread = custom_integration_summary(
+            "manifest_version = 2".to_string(),
+            &IntegrationsSettings::default(),
+        );
+        assert!(unread.manifest.is_none());
     }
 
     #[test]

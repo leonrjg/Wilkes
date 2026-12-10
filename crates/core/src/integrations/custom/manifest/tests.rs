@@ -1105,6 +1105,31 @@ title = "a"
 }
 
 #[test]
+fn the_maker_record_says_where_the_elements_were_picked_and_nothing_else_reads_it() {
+    let made = Manifest::parse(&browser_manifest(
+        "\n[maker]\nlisting_url = \"https://site.test/list?q=cells\"\nsearch_term = \"cells\"\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        made.maker,
+        Some(MakerSpec {
+            listing_url: "https://site.test/list?q=cells".into(),
+            search_term: "cells".into(),
+        })
+    );
+    let plain = Manifest::parse(&browser_manifest("")).unwrap();
+    assert_eq!(plain.maker, None);
+    assert_eq!(made.capabilities, plain.capabilities);
+
+    let problems = Manifest::parse(&browser_manifest(
+        "\n[maker]\nlisting_url = \"site.test/list\"\n",
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(problems.contains("maker.listing_url"), "{problems}");
+}
+
+#[test]
 fn a_manifest_read_through_the_browser_declares_only_what_a_page_can_answer() {
     Manifest::parse(&browser_manifest("")).unwrap();
 
@@ -1186,7 +1211,6 @@ const MAKER_MANIFEST: &str = r##"manifest_version = 2
 id = "journal"
 name = "Journal"
 
-## Made by picking the elements of https://journal.test/latest.
 ## Read, and its files downloaded, through Wilkes's own browser.
 [http]
 base_url = "https://journal.test"
@@ -1210,6 +1234,10 @@ page_size = 20
 
 [feed]
 read_all_pages_on_first_use = true
+
+## Where the integration maker picked the elements, to open it there again.
+[maker]
+listing_url = "https://journal.test/latest"
 "##;
 
 #[test]

@@ -3,17 +3,22 @@
 // listing, picks an entry and then each part of it by clicking it in the page,
 // clicks the link to the next page to say how its pages are numbered, and sets
 // what is not an element of the page. What comes out is a manifest read
-// through Wilkes's own browser, handed to the integrations editor to check and
-// save like any other: the maker saves nothing itself.
+// through Wilkes's own browser, which the maker probes on request and hands to
+// whoever opened it to save. A manifest it wrote says where its elements were
+// picked, so the maker can open it there again.
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Loader, X } from "react-feather";
 import { api } from "../services";
+import type { CustomIntegrationConfig, ManifestSummary, ProbeReport } from "../lib/types";
+import { confirmDialog } from "../lib/utils/dialog";
 import type { MakerPickState, MakerPreview, MakerPreviewField, MakerRole } from "../services/api";
 import { useBrowserPageEvents, useMakerBrowserStore } from "../stores/useBrowserStore";
 import {
   MAKER_FIELDS,
+  makerEditing,
   makerManifest,
   pagingFrom,
+  type MakerDraft,
   type MakerField,
   type Paging,
   type PickedField,
@@ -27,16 +32,52 @@ import {
   INPUT_CLASS,
 } from "../lib/integrations/styles";
 import BrowserPane from "./BrowserPane";
+import ProbeReportView from "./ProbeReportView";
 
 /** How often a pick in progress is asked about. */
 const PICK_POLL_MS = 300;
 
+/** A made integration opened in the maker again: its picks, kept under its
+ *  id whatever it is renamed to. */
+export interface MakerEditing {
+  id: string;
+  draft: MakerDraft;
+}
+
+/**
+ * What to open the maker on for a made integration called `name`, once the
+ * user agrees to write over what was written into its manifest by hand that
+ * the maker cannot show. Null when they do not; why not when it cannot be
+ * opened in the maker.
+ */
+export async function madeForEditing(
+  config: CustomIntegrationConfig,
+  name: string,
+  summarize: (manifest: string) => Promise<ManifestSummary>,
+): Promise<MakerEditing | string | null> {
+  const answer = await makerEditing(config, summarize);
+  if (typeof answer === "string") return `${name} cannot be opened in the maker: ${answer}`;
+  if (
+    answer.changed.length > 0 &&
+    !(await confirmDialog(
+      `${name}'s manifest was changed by hand where the maker cannot show it (${answer.changed.join(", ")}). Saving from the maker writes over those changes. Open it in the maker?`,
+    ))
+  ) {
+    return null;
+  }
+  return { id: config.id, draft: answer.draft };
+}
+
 interface IntegrationMakerProps {
-  /** Ids already taken, which the new one keeps apart from. */
+  /** Ids already taken, which a new one keeps apart from. */
   takenIds: string[];
+  editing?: MakerEditing | null;
   onClose: () => void;
-  /** The manifest the picks came to, for the editor to check and save. */
-  onDone: (manifest: string) => void;
+  /** Saves what the picks came to under `id`. A refusal is thrown, and said
+   *  here; the maker stays open until the save is done. */
+  onSave: (made: { id: string; manifest: string; draft: MakerDraft }) => Promise<void>;
+  /** What saving is called where the maker was opened. */
+  saveLabel?: string;
 }
 
 const PREVIEW_FIELD_NAMES: Record<MakerField, string> = {
@@ -55,29 +96,47 @@ function roleLabel(role: MakerRole): string {
   return MAKER_FIELDS.find((field) => field.role === role)?.label ?? role;
 }
 
-export default function IntegrationMaker({ takenIds, onClose, onDone }: IntegrationMakerProps) {
+export default function IntegrationMaker({
+  takenIds,
+  editing = null,
+  onClose,
+  onSave,
+  saveLabel = "Save",
+}: IntegrationMakerProps) {
   useBrowserPageEvents("maker");
   const url = useMakerBrowserStore((s) => s.url);
+  const loading = useMakerBrowserStore((s) => s.loading);
   const paneOpen = useMakerBrowserStore((s) => s.paneOpen);
 
-  const [name, setName] = useState("");
-  const [listingUrl, setListingUrl] = useState<string | null>(null);
-  const [items, setItems] = useState<string | null>(null);
-  const [fields, setFields] = useState<Partial<Record<MakerField, PickedField>>>({});
-  const [paging, setPaging] = useState<Paging | null>(null);
-  const [pageSize, setPageSize] = useState<number | null>(null);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [readAll, setReadAll] = useState(false);
+  const start = editing?.draft;
+  const [name, setName] = useState(start?.name ?? "");
+  const [listingUrl, setListingUrl] = useState<string | null>(start?.listingUrl ?? null);
+  const [items, setItems] = useState<string | null>(start?.items ?? null);
+  const [fields, setFields] = useState<Partial<Record<MakerField, PickedField>>>(start?.fields ?? {});
+  const [paging, setPaging] = useState<Paging | null>(start?.paging ?? null);
+  const [pageSize, setPageSize] = useState<number | null>(start?.pageSize ?? null);
+  const [searchTerm, setSearchTerm] = useState(start?.searchTerm ?? "");
+  const [readAll, setReadAll] = useState(start?.readAllPagesOnFirstUse ?? false);
   const [picking, setPicking] = useState<MakerRole | null>(null);
   const [preview, setPreview] = useState<MakerPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<ProbeReport | null>(null);
+  const [busy, setBusy] = useState<"checking" | "saving" | null>(null);
   const polling = useRef<number | null>(null);
 
-  // The pane opens empty, for the user to say where the listing is; closing
-  // it, from its own close button, closes the maker.
+  // The pane opens empty, for the user to say where the listing is, or on
+  // the listing a made integration was picked on; closing it, from its own
+  // close button, closes the maker.
   useEffect(() => {
-    useMakerBrowserStore.setState({ paneOpen: true, request: null, url: null, title: null });
+    useMakerBrowserStore.setState({
+      paneOpen: true,
+      request: start ? { url: start.listingUrl } : null,
+      url: null,
+      title: null,
+    });
     return () => useMakerBrowserStore.getState().closePane();
+    // Where the pane starts is decided once, when the maker opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const wasOpen = useRef(false);
   useEffect(() => {
@@ -116,6 +175,21 @@ export default function IntegrationMaker({ takenIds, onClose, onDone }: Integrat
       setError(`The page could not be read: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+
+  // The picks are shown on the listing whenever it has loaded: on a made
+  // integration opened again, and on coming back to it from another page.
+  const picks = useRef({ items, fields });
+  picks.current = { items, fields };
+  useEffect(() => {
+    if (loading || !url || url !== listingUrl || !picks.current.items) return;
+    void refreshPreview(picks.current.items, picks.current.fields);
+    // Asked again only when the page loads, not at every pick: a pick asks
+    // for its own preview.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, url, listingUrl]);
+
+  // A probe says what the picks were when it ran; any change leaves it behind.
+  useEffect(() => setReport(null), [name, listingUrl, items, fields, paging, pageSize, searchTerm, readAll]);
 
   // A pick's answer, put where it belongs.
   const settle = (state: MakerPickState) => {
@@ -211,30 +285,62 @@ export default function IntegrationMaker({ takenIds, onClose, onDone }: Integrat
     void refreshPreview(items, rest);
   };
 
-  const finish = () => {
+  /** The manifest the picks come to, and the picks, or null with what stands
+   *  in the way said. */
+  const written = (): { draft: MakerDraft; manifest: string } | null => {
     setError(null);
     if (!listingUrl || !items) {
       setError("Pick an entry of the list first.");
-      return;
+      return null;
     }
+    const draft: MakerDraft = {
+      name,
+      listingUrl,
+      items,
+      fields,
+      searchTerm,
+      paging,
+      pageSize,
+      readAllPagesOnFirstUse: readAll,
+    };
     try {
-      onDone(
-        makerManifest(
-          {
-            name,
-            listingUrl,
-            items,
-            fields,
-            searchTerm,
-            paging,
-            pageSize,
-            readAllPagesOnFirstUse: readAll,
-          },
-          takenIds,
-        ),
-      );
+      return { draft, manifest: makerManifest(draft, takenIds, editing?.id) };
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return null;
+    }
+  };
+
+  // Read once as Wilkes will read it: through its browser, from the address
+  // the manifest names, which is not the page on screen.
+  const check = async () => {
+    const made = written();
+    if (!made) return;
+    setBusy("checking");
+    try {
+      setReport(await api.customIntegrationProbe(made.manifest, {}, searchTerm.trim() || name.trim() || "listing"));
+    } catch (e) {
+      setError(`It could not be checked: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const save = async () => {
+    const made = written();
+    if (!made) return;
+    setBusy("saving");
+    try {
+      const summary = await api.customIntegrationSummary(made.manifest);
+      if (summary.problems.length > 0) {
+        setError(summary.problems.join("\n"));
+        return;
+      }
+      await onSave({ id: summary.id, manifest: made.manifest, draft: made.draft });
+    } catch (e) {
+      setError(`It could not be saved: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -262,7 +368,7 @@ export default function IntegrationMaker({ takenIds, onClose, onDone }: Integrat
   return (
     <div
       role="dialog"
-      aria-label="Make an integration from a website"
+      aria-label={editing ? `Edit ${start?.name} in the maker` : "Make an integration from a website"}
       className="fixed inset-0 z-[160] flex bg-[var(--bg-app)]"
     >
       <div className="min-w-0 flex-1">
@@ -270,7 +376,9 @@ export default function IntegrationMaker({ takenIds, onClose, onDone }: Integrat
       </div>
       <aside className="flex w-80 shrink-0 flex-col border-l border-[var(--border-main)] bg-[var(--bg-sidebar)]">
         <header className="flex items-center justify-between border-b border-[var(--border-main)] px-3 py-2">
-          <h2 className="text-xs font-semibold text-[var(--text-main)]">Integration from a website</h2>
+          <h2 className="text-xs font-semibold text-[var(--text-main)]">
+            {editing ? `Editing ${start?.name}` : "Integration from a website"}
+          </h2>
           <button
             type="button"
             aria-label="Close"
@@ -415,14 +523,28 @@ export default function IntegrationMaker({ takenIds, onClose, onDone }: Integrat
             </label>
           </section>
 
-          {error && <p className={ERROR_TEXT_CLASS}>{error}</p>}
+          {error && <p className={`${ERROR_TEXT_CLASS} whitespace-pre-line`}>{error}</p>}
+          {report && <ProbeReportView report={report} />}
         </div>
         <footer className="flex justify-end gap-2 border-t border-[var(--border-main)] p-3">
           <button type="button" onClick={onClose} className={GHOST_BUTTON_CLASS}>
             Cancel
           </button>
-          <button type="button" onClick={finish} disabled={!items || !fields.title} className={BUTTON_CLASS}>
-            Check and save
+          <button
+            type="button"
+            onClick={() => void check()}
+            disabled={!items || !fields.title || busy !== null}
+            className={GHOST_BUTTON_CLASS}
+          >
+            {busy === "checking" ? "Checking…" : "Check"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void save()}
+            disabled={!items || !fields.title || busy !== null}
+            className={BUTTON_CLASS}
+          >
+            {busy === "saving" ? "Saving…" : saveLabel}
           </button>
         </footer>
       </aside>

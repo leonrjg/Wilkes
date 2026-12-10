@@ -1,11 +1,28 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
 import CustomIntegrations, { chatCreateMessage } from "./CustomIntegrations";
+import type IntegrationMaker from "./IntegrationMaker";
 import type {
   CustomIntegrationConfig,
   ProbeReport,
+  ReadManifest,
   Settings,
 } from "../lib/types";
+
+// The maker is a browser of its own, tested apart: here it says what it was
+// opened on and saves what it is told to.
+vi.mock("./IntegrationMaker", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./IntegrationMaker")>()),
+  default: ({ editing, onSave }: ComponentProps<typeof IntegrationMaker>) => (
+    <div role="dialog" aria-label="maker">
+      {editing ? `Editing ${editing.id}: ${editing.draft.items}` : "New"}
+      <button type="button" onClick={() => void onSave({ id: editing?.id ?? "site", manifest: "remade", draft: editing!.draft })}>
+        Maker save
+      </button>
+    </div>
+  ),
+}));
 
 function settings(custom: CustomIntegrationConfig[] = []): Settings {
   return {
@@ -930,5 +947,79 @@ describe("CustomIntegrations", () => {
     );
     expect(screen.queryByRole("button", { name: "Edit with chat" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create with chat" })).not.toBeInTheDocument();
+  });
+
+  describe("made by picking a website's elements", () => {
+    const made: ReadManifest = {
+      id: "site",
+      name: "Site",
+      http: { base_url: "https://site.test", transport: "browser" },
+      capabilities: { search: { path: "/list", items: "li", fields: { id: "a", title: "a" } } },
+      maker: { listing_url: "https://site.test/list" },
+    };
+    const config: CustomIntegrationConfig = {
+      id: "site",
+      name: "My site",
+      enabled: false,
+      manifest: "written",
+      secrets: {},
+    };
+    const summary = (manifest: ReadManifest | null) => ({
+      id: "site",
+      name: "Site",
+      origins: [],
+      capabilities: ["search"],
+      required_secrets: [],
+      optional_secrets: [],
+      secrets: [],
+      problems: [],
+      manifest,
+    });
+
+    it("opens a made row in the maker again, and saves it in place", async () => {
+      const onUpdate = vi.fn().mockResolvedValue(undefined);
+      render(
+        <CustomIntegrations
+          api={apiWith({
+            integrationMakerPick: vi.fn(),
+            customIntegrationSummary: vi.fn().mockResolvedValue(summary(made)),
+          })}
+          settings={settings([config])}
+          onUpdate={onUpdate}
+        />,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Edit in maker" }));
+      expect(await screen.findByText("Editing site: li")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Maker save" }));
+      await waitFor(() => expect(onUpdate).toHaveBeenCalled());
+      expect(onUpdate.mock.calls[0][0].integrations.custom).toEqual([{ ...config, manifest: "remade" }]);
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "maker" })).not.toBeInTheDocument());
+    });
+
+    it("offers no maker for a manifest written by hand, nor where there is no browser", async () => {
+      const summarize = vi.fn().mockResolvedValue(summary({ ...made, maker: null }));
+      const { unmount } = render(
+        <CustomIntegrations
+          api={apiWith({ integrationMakerPick: vi.fn(), customIntegrationSummary: summarize })}
+          settings={settings([config])}
+          onUpdate={vi.fn()}
+        />,
+      );
+      await waitFor(() => expect(summarize).toHaveBeenCalled());
+      expect(screen.queryByRole("button", { name: "Edit in maker" })).not.toBeInTheDocument();
+      unmount();
+
+      const withMaker = vi.fn().mockResolvedValue(summary(made));
+      render(
+        <CustomIntegrations
+          api={apiWith({ customIntegrationSummary: withMaker })}
+          settings={settings([config])}
+          onUpdate={vi.fn()}
+        />,
+      );
+      await waitFor(() => expect(withMaker).toHaveBeenCalled());
+      expect(screen.queryByRole("button", { name: "Edit in maker" })).not.toBeInTheDocument();
+    });
   });
 });
