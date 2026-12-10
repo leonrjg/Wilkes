@@ -36,7 +36,9 @@ function formatBytes(bytes: number): string {
  * and a four-line one. Clamped at two lines, with the whole thing on hover,
  * because these are facts to skim past, not to read.
  */
-function MetaLine({ parts }: { parts: (string | null | undefined | false)[] }) {
+/** The facts a row shows under its title, one line of them, or nothing when
+ *  the provider reported none. */
+function metaText(parts: (string | null | undefined | false)[]): string | null {
   const shown: string[] = [];
   for (const part of parts) {
     if (typeof part !== "string" || part === "") continue;
@@ -48,8 +50,10 @@ function MetaLine({ parts }: { parts: (string | null | undefined | false)[] }) {
     if (said.test(shown.join(" · "))) continue;
     shown.push(part);
   }
-  if (shown.length === 0) return null;
-  const text = shown.join(" · ");
+  return shown.length === 0 ? null : shown.join(" · ");
+}
+
+function MetaLine({ text }: { text: string }) {
   return (
     <Tooltip content={text} size="wide">
       <p className="line-clamp-2 text-[10px] leading-snug text-[var(--text-dim)]">{text}</p>
@@ -382,6 +386,30 @@ export default function CatalogueCandidate({
 
   const [detailsOpen, setDetailsOpen] = useState(false);
   const closeDetails = () => setDetailsOpen(false);
+  // What a person chooses by comes first — when, how cited, whether it can be
+  // had — because the line is clamped at two lines and a long author list used
+  // to push the citations and the access out of view. A count the provider did
+  // not report is left out rather than shown as zero, and "open access" is left
+  // to the licence where the whole source is an open catalogue.
+  const meta = metaText([
+    source,
+    work.year !== null && `${work.year}`,
+    work.citation_count !== null &&
+      `${work.citation_count.toLocaleString()} citation${work.citation_count === 1 ? "" : "s"}`,
+    work.is_open_access && work.kind === null && "Open access",
+    work.subject,
+    work.authors,
+    work.venue,
+    work.publisher !== work.venue && work.publisher,
+    work.language,
+    work.file_format,
+    work.file_size,
+    work.license,
+    work.pages !== null && `${work.pages.toLocaleString()} pp`,
+  ]);
+  const description = !compact && work.summary?.trim() ? (
+    <ResultDescription key={work.summary} text={work.summary} title={title} />
+  ) : null;
   const buttons = (
     <>
       {actions === undefined && <SaveButton provider={provider} work={work} title={title} />}
@@ -423,38 +451,19 @@ export default function CatalogueCandidate({
         <RowTitle title={title} onOpen={() => setDetailsOpen(true)} />
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            {/* What a person chooses by comes first — when, how cited, whether it
-                can be had — because the line is clamped at two lines and a long
-                author list used to push the citations and the access out of view. A
-                count the provider did not report is left out rather than shown as
-                zero, and "open access" is left to the licence where the whole source
-                is an open catalogue. */}
-            <MetaLine
-              parts={[
-                source,
-                work.year !== null && `${work.year}`,
-                work.citation_count !== null &&
-                  `${work.citation_count.toLocaleString()} citation${work.citation_count === 1 ? "" : "s"}`,
-                work.is_open_access && work.kind === null && "Open access",
-                work.subject,
-                work.authors,
-                work.venue,
-                work.publisher !== work.venue && work.publisher,
-                work.language,
-                work.file_format,
-                work.file_size,
-                work.license,
-                work.pages !== null && `${work.pages.toLocaleString()} pp`,
-              ]}
-            />
+            {meta !== null ? (
+              <MetaLine text={meta} />
+            ) : (
+              // With no facts to show, the description takes their place
+              // beside the buttons rather than leaving them a row of their own.
+              description
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1">{buttons}</div>
         </div>
 
-        {!compact && work.summary?.trim() && (
-          <ResultDescription key={work.summary} text={work.summary} title={title} />
-        )}
+        {meta !== null && description}
         {refinable && <ResultFilters provider={provider} work={work} title={title} />}
         {stage !== undefined && (
           <AddProgress

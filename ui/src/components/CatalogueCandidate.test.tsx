@@ -170,6 +170,29 @@ describe("CatalogueCandidate", () => {
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close details" }));
   });
 
+  it("puts the description beside the buttons when there are no facts to show there", () => {
+    const bare: LiteratureSearchResult = {
+      ...HIT,
+      is_open_access: false,
+      license: null,
+      authors: null,
+      subject: null,
+      kind: null,
+      pages: null,
+      summary: "It's a great time to be full of it",
+    };
+    const { rerender } = render(<CatalogueCandidate provider="custom:blog" work={bare} />);
+    // No row of buttons alone under the title: they share one with the text.
+    const row = screen.getByText(bare.summary as string).closest(".justify-between") as HTMLElement;
+    expect(within(row).getByRole("button", { name: `Save ${HIT.title}` })).toBeTruthy();
+
+    // With facts to show, those sit beside the buttons and the text below.
+    rerender(<CatalogueCandidate provider="custom:blog" work={{ ...bare, authors: "Kelsey Piper" }} />);
+    const facts = screen.getByText("Kelsey Piper").closest(".justify-between") as HTMLElement;
+    expect(within(facts).queryByText(bare.summary as string)).toBeNull();
+    expect(within(facts).getByRole("button", { name: `Save ${HIT.title}` })).toBeTruthy();
+  });
+
   it("leaves out what the provider did not report", () => {
     render(<CatalogueCandidate provider="libretexts" work={HIT} />);
     fireEvent.click(screen.getByRole("button", { name: `Details for ${HIT.title}` }));
