@@ -22,6 +22,7 @@ export function useGlobalEvents() {
     let fileListUnlisten: (() => void) | undefined;
     let researchUnlisten: (() => void) | undefined;
     let integrationsUnlisten: (() => void) | undefined;
+    let rootsRelocatedUnlisten: (() => void) | undefined;
     let metadataUnlisten: (() => void) | undefined;
     let clusterLabelUnlisten: (() => void) | undefined;
     let topicLabelUnlisten: (() => void) | undefined;
@@ -133,6 +134,18 @@ export function useGlobalEvents() {
         .catch((error) => addToast(`Could not refresh settings: ${error}`, { type: "error" }));
     }).then((u) => { if (mounted) integrationsUnlisten = u; else u(); });
 
+    api.onRootsRelocated(() => {
+      if (!mounted) return;
+      // A root was renamed or moved and the backend followed it: the roots,
+      // and every document path under them, are read again at their new place.
+      void Promise.all([
+        useSettingsStore.getState().refreshSettings(),
+        useBookmarksStore.getState().load(),
+        useResearchStore.getState().load(),
+        useSettingsStore.getState().refreshFileList(),
+      ]).catch((error) => addToast(`Could not refresh the library: ${error}`, { type: "error" }));
+    }).then((u) => { if (mounted) rootsRelocatedUnlisten = u; else u(); });
+
     api.onFileMetadataUpdated((updates) => {
       if (!mounted) return;
       useSettingsStore.getState().applyMetadataUpdates(updates);
@@ -206,6 +219,7 @@ export function useGlobalEvents() {
       if (fileListUnlisten) fileListUnlisten();
       if (researchUnlisten) researchUnlisten();
       if (integrationsUnlisten) integrationsUnlisten();
+      if (rootsRelocatedUnlisten) rootsRelocatedUnlisten();
       if (metadataUnlisten) metadataUnlisten();
       if (clusterLabelUnlisten) clusterLabelUnlisten();
       if (topicLabelUnlisten) topicLabelUnlisten();

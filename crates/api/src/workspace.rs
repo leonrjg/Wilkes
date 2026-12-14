@@ -22,7 +22,8 @@ const REGISTRY_VERSION: u32 = 1;
 const MANIFEST_VERSION: u32 = 1;
 
 mod relocation;
-use relocation::UploadRelocation;
+pub(crate) use relocation::follow_moved_roots;
+use relocation::PathRelocation;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkspaceSummary {
@@ -312,8 +313,21 @@ pub(crate) struct WorkspaceManifest {
     pub recent_roots: Vec<PathBuf>,
     #[serde(default)]
     pub active_root: Option<PathBuf>,
+    /// What each configured root is, apart from where it is: how a root that
+    /// was renamed or moved is told from one that was deleted, and found.
+    /// Kept for a root after its path disappears, since that is when it is
+    /// needed. See [`relocation::follow_moved_roots`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub root_identities: Vec<RootIdentity>,
     #[serde(default)]
     pub semantic: Option<SemanticSettings>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RootIdentity {
+    pub path: PathBuf,
+    #[serde(flatten)]
+    pub identity: wilkes_core::directory_identity::DirectoryIdentity,
 }
 
 fn manifest_version() -> u32 {
@@ -330,6 +344,7 @@ impl WorkspaceManifest {
             favorites: Vec::new(),
             recent_roots: Vec::new(),
             active_root: None,
+            root_identities: Vec::new(),
             semantic: None,
         }
     }
@@ -364,6 +379,7 @@ impl WorkspaceManifest {
             favorites: vec![managed_sources.clone()],
             recent_roots: Vec::new(),
             active_root: Some(managed_sources),
+            root_identities: Vec::new(),
             semantic: Some(semantic),
         })
     }
@@ -372,18 +388,54 @@ impl WorkspaceManifest {
         matches!(self.kind, WorkspaceKind::ApplicationManaged { .. })
     }
 
-    fn summary(&self, embedding: SelectedEmbedder) -> WorkspaceSummary {
+    /// Every configured root once: favorites, recent roots, the active root.
+    fn configured_roots(&self) -> Vec<PathBuf> {
         let mut roots = self.favorites.clone();
-        for root in &self.recent_roots {
+        for root in self.recent_roots.iter().chain(self.active_root.iter()) {
             if !roots.contains(root) {
                 roots.push(root.clone());
             }
         }
-        if let Some(root) = &self.active_root {
-            if !roots.contains(root) {
-                roots.push(root.clone());
+        roots
+    }
+
+    /// Bring `root_identities` in step with the configured roots: record the
+    /// identity of each root that exists, keep the last one recorded for a
+    /// root that does not, and forget the roots no longer configured.
+    ///
+    /// A root whose identity cannot be read is logged and left untracked
+    /// rather than given a stale or guessed one: following it to the wrong
+    /// folder would be worse than not following it.
+    pub(crate) fn record_root_identities(&mut self) {
+        use wilkes_core::directory_identity::DirectoryIdentity;
+        let mut recorded = Vec::new();
+        for path in self.configured_roots() {
+            match DirectoryIdentity::of(&path) {
+                Ok(Some(identity)) => recorded.push(RootIdentity { path, identity }),
+                Ok(None) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if let Some(previous) = self
+                        .root_identities
+                        .iter()
+                        .find(|previous| previous.path == path)
+                    {
+                        recorded.push(previous.clone());
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        root = %path.display(),
+                        %error,
+                        "cannot record what this root is, so it will not be followed if it moves"
+                    );
+                }
             }
         }
+        self.root_identities = recorded;
+    }
+
+    fn summary(&self, embedding: SelectedEmbedder) -> WorkspaceSummary {
+        let roots = self.configured_roots();
         let managed_by = match &self.kind {
             WorkspaceKind::User => None,
             WorkspaceKind::ApplicationManaged { owner, .. } => Some(owner.clone()),
@@ -498,7 +550,7 @@ struct MigrationPlan {
     workspace_id: String,
     manifest: WorkspaceManifest,
     #[serde(default)]
-    upload_relocations: Vec<UploadRelocation>,
+    upload_relocations: Vec<PathRelocation>,
 }
 
 fn migration_plan_path(app_data_dir: &Path) -> PathBuf {
@@ -1313,6 +1365,14 @@ impl WorkspaceManager {
     /// that window does. A view that shows none leaves the default where it
     /// is.
     pub async fn focus_view(&self, view: &str) -> anyhow::Result<()> {
+        self.make_focused_view_default(view).await?;
+        // Focus is when the user comes back from the file manager, where a
+        // root may just have been renamed or moved.
+        self.view_context(view).follow_moved_roots().await;
+        Ok(())
+    }
+
+    async fn make_focused_view_default(&self, view: &str) -> anyhow::Result<()> {
         let _guard = self.switch_lock.lock().await;
         let (previous, next) = {
             let views = self.views.read();

@@ -16,6 +16,7 @@ vi.mock("../services", () => ({
     onFileListChanged: vi.fn().mockResolvedValue(vi.fn()),
     onResearchStateUpdated: vi.fn().mockResolvedValue(vi.fn()),
     onIntegrationsUpdated: vi.fn().mockResolvedValue(vi.fn()),
+    onRootsRelocated: vi.fn().mockResolvedValue(vi.fn()),
     onFileMetadataUpdated: vi.fn().mockResolvedValue(vi.fn()),
     onBookmarkClusterLabelled: vi.fn().mockResolvedValue(vi.fn()),
     onChunkTopicLabelled: vi.fn().mockResolvedValue(vi.fn()),
@@ -83,6 +84,22 @@ describe("useGlobalEvents", () => {
     const loadResearch = vi.spyOn(useResearchStore.getState(), "load").mockResolvedValue();
     const { unmount } = renderHook(() => useGlobalEvents());
     await act(async () => { handler(); });
+    expect(loadBookmarks).toHaveBeenCalled();
+    expect(loadResearch).toHaveBeenCalled();
+    expect(refreshFileList).toHaveBeenCalled();
+    unmount();
+    expect(stop).toHaveBeenCalledOnce();
+    loadResearch.mockRestore();
+  });
+
+  it("reads roots and library paths again after a root is followed to its new place", async () => {
+    let handler!: () => void;
+    const stop = vi.fn();
+    vi.mocked(api.onRootsRelocated).mockImplementation(async (h) => { handler = h; return stop; });
+    const loadResearch = vi.spyOn(useResearchStore.getState(), "load").mockResolvedValue();
+    const { unmount } = renderHook(() => useGlobalEvents());
+    await act(async () => { handler(); });
+    expect(refreshSettings).toHaveBeenCalled();
     expect(loadBookmarks).toHaveBeenCalled();
     expect(loadResearch).toHaveBeenCalled();
     expect(refreshFileList).toHaveBeenCalled();

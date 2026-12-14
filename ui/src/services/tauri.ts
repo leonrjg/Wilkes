@@ -1055,6 +1055,10 @@ export class TauriSearchApi implements SearchApi {
     return listen("integrations-updated", () => handler());
   }
 
+  async onRootsRelocated(handler: () => void): Promise<() => void> {
+    return listen("roots-relocated", () => handler());
+  }
+
   async onFileMetadataUpdated(
     handler: (updates: FileMetadataUpdate[]) => void,
   ): Promise<() => void> {

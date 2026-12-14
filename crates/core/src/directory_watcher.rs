@@ -207,6 +207,31 @@ mod tests {
         assert_eq!(batch.appeared_dirs, vec![directory]);
     }
 
+    /// What lets a renamed root be followed while Wilkes is open: the watch
+    /// reports the root itself, and the batch's root no longer exists.
+    #[test]
+    fn renaming_the_watched_root_itself_is_reported() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("paper.txt"), "hello").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut watcher = DirectoryWatcher::start(root.clone(), move |batch| {
+            let _ = tx.send(batch);
+        })
+        .unwrap();
+        // Let the creation events above drain before the rename.
+        std::thread::sleep(Duration::from_millis(800));
+        while rx.try_recv().is_ok() {}
+
+        std::fs::rename(&root, dir.path().join("renamed")).unwrap();
+        let batch = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        watcher.stop();
+
+        assert_eq!(batch.root, root);
+        assert!(!batch.root.exists());
+    }
+
     #[test]
     fn test_directory_watcher_emits_create_remove_and_rename_batches() {
         let dir = tempdir().unwrap();

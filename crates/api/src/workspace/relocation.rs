@@ -1,26 +1,108 @@
-//! One-time upload relocation during workspace adoption. The recorded mapping
-//! survives a restart after the old directory has disappeared. Reapplying it
-//! is harmless: destination paths are outside every old prefix.
+//! Moving every reference a workspace holds from one directory to another.
+//!
+//! Two callers. Workspace adoption moves the uploads directory once, and
+//! records the mapping so it survives a restart after the old directory has
+//! disappeared. [`follow_moved_roots`] applies the same mapping when the user
+//! renames or moves a configured root themselves. Reapplying a mapping is
+//! harmless: destination paths are outside every old prefix.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use wilkes_core::directory_identity::is_in_trash;
 
-use super::{atomic_write_json, WorkspaceManifest};
+use super::{atomic_write_json, update_manifest, WorkspaceManifest};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(super) struct UploadRelocation {
-    old: PathBuf,
-    new: PathBuf,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PathRelocation {
+    pub old: PathBuf,
+    pub new: PathBuf,
+}
+
+/// Find the configured roots of the workspace whose manifest is at
+/// `manifest_path` that were renamed or moved, and move every reference to
+/// them — the root lists, and the rows under them in every store in
+/// `workspace_dir` — to where they are now.
+///
+/// A root is followed only when its recorded path no longer exists and the
+/// directory it was is found, by identity, somewhere outside the Trash. A
+/// deleted root, one on a volume that is not mounted, and one thrown away are
+/// left as they are: missing.
+///
+/// The stores are rewritten before the manifest. An interruption between the
+/// two leaves the manifest naming the old path, which the next call finds
+/// missing again and follows again; the store rewrite is idempotent.
+///
+/// Also records the identity of any configured root not yet tracked, so a
+/// workspace whose roots were added before identities were kept starts being
+/// followed. The manifest is written only when something changed.
+pub(crate) fn follow_moved_roots(
+    manifest_path: &Path,
+    workspace_dir: &Path,
+) -> anyhow::Result<Vec<PathRelocation>> {
+    let manifest = super::read_manifest(manifest_path)?;
+    if manifest.is_application_managed() {
+        return Ok(Vec::new());
+    }
+    let mut relocations = Vec::new();
+    for record in &manifest.root_identities {
+        match record.path.try_exists() {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(error) => {
+                tracing::warn!(root = %record.path.display(), %error, "cannot tell whether this root still exists");
+                continue;
+            }
+        }
+        let found = match record.identity.current_path() {
+            Ok(Some(found)) => found,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(root = %record.path.display(), %error, "cannot look for where this root went");
+                continue;
+            }
+        };
+        if is_in_trash(&found) {
+            continue;
+        }
+        let found = found.canonicalize().with_context(|| {
+            format!(
+                "resolve the new path of moved root {}",
+                record.path.display()
+            )
+        })?;
+        relocations.push(PathRelocation {
+            old: record.path.clone(),
+            new: found,
+        });
+    }
+    // The most specific mapping first: `remap` applies the first that matches,
+    // and a nested root that moved on its own must not be carried along by
+    // its parent's mapping.
+    relocations.sort_by_key(|relocation| std::cmp::Reverse(relocation.old.components().count()));
+
+    let mut tracked = manifest.clone();
+    remap_manifest(&mut tracked, &relocations);
+    tracked.record_root_identities();
+    if relocations.is_empty() && tracked.root_identities == manifest.root_identities {
+        return Ok(relocations);
+    }
+    remap_stores(workspace_dir, &relocations)?;
+    update_manifest(manifest_path, |manifest| {
+        remap_manifest(manifest, &relocations);
+        manifest.record_root_identities();
+        Ok(())
+    })?;
+    Ok(relocations)
 }
 
 pub(super) fn plan(
     data_dir: &Path,
     settings_path: &Path,
     workspace_dir: &Path,
-) -> anyhow::Result<Vec<UploadRelocation>> {
+) -> anyhow::Result<Vec<PathRelocation>> {
     // Match the canonical spelling used by search and index keys even when
     // the workspace directory has not been created yet (e.g. /var vs /private/var).
     let ancestor = workspace_dir
@@ -50,13 +132,13 @@ pub(super) fn plan(
             };
             if let Some(canonical) = canonical {
                 if canonical != source {
-                    mappings.push(UploadRelocation {
+                    mappings.push(PathRelocation {
                         old: canonical,
                         new: destination.clone(),
                     });
                 }
             }
-            mappings.push(UploadRelocation {
+            mappings.push(PathRelocation {
                 old: source,
                 new: destination.clone(),
             });
@@ -65,7 +147,7 @@ pub(super) fn plan(
     Ok(mappings)
 }
 
-fn remap(path: &mut PathBuf, mappings: &[UploadRelocation]) {
+fn remap(path: &mut PathBuf, mappings: &[PathRelocation]) {
     for mapping in mappings {
         if let Ok(relative) = path.strip_prefix(&mapping.old) {
             *path = if relative.as_os_str().is_empty() {
@@ -78,20 +160,31 @@ fn remap(path: &mut PathBuf, mappings: &[UploadRelocation]) {
     }
 }
 
-pub(super) fn remap_manifest(manifest: &mut WorkspaceManifest, mappings: &[UploadRelocation]) {
+pub(super) fn remap_manifest(manifest: &mut WorkspaceManifest, mappings: &[PathRelocation]) {
     for path in manifest
         .favorites
         .iter_mut()
         .chain(manifest.recent_roots.iter_mut())
         .chain(manifest.active_root.iter_mut())
+        .chain(
+            manifest
+                .root_identities
+                .iter_mut()
+                .map(|record| &mut record.path),
+        )
     {
         remap(path, mappings);
+    }
+    // Two roots that now name one directory are one root.
+    for list in [&mut manifest.favorites, &mut manifest.recent_roots] {
+        let mut seen = std::collections::HashSet::new();
+        list.retain(|path| seen.insert(path.clone()));
     }
 }
 
 // Only structured path fields are rewritten. Prose, queries, notes and model
 // replies may mention an old filename and must retain their original text.
-fn remap_json(value: &mut serde_json::Value, mappings: &[UploadRelocation]) -> bool {
+fn remap_json(value: &mut serde_json::Value, mappings: &[PathRelocation]) -> bool {
     let mut changed = false;
     match value {
         serde_json::Value::Object(object) => {
@@ -124,7 +217,7 @@ fn remap_json(value: &mut serde_json::Value, mappings: &[UploadRelocation]) -> b
     changed
 }
 
-fn remap_database(path: &Path, mappings: &[UploadRelocation]) -> anyhow::Result<()> {
+fn remap_database(path: &Path, mappings: &[PathRelocation]) -> anyhow::Result<()> {
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(3))?;
     let tx = conn.transaction()?;
@@ -135,6 +228,11 @@ fn remap_database(path: &Path, mappings: &[UploadRelocation]) -> anyhow::Result<
         ("chunks", "file_path", false),
         ("indexed_roots", "path", false),
         ("document_refs", "path", false),
+        ("feeds", "root", false),
+        ("feed_items", "imported_path", false),
+        ("documents", "path", false),
+        ("jobs", "root", false),
+        ("job_documents", "path", false),
         ("bookmarks", "payload_json", true),
         ("search_log", "query_json", true),
     ] {
@@ -202,7 +300,7 @@ fn remap_database(path: &Path, mappings: &[UploadRelocation]) -> anyhow::Result<
 
 pub(super) fn remap_stores(
     workspace_dir: &Path,
-    mappings: &[UploadRelocation],
+    mappings: &[PathRelocation],
 ) -> anyhow::Result<()> {
     if mappings.is_empty() {
         return Ok(());
@@ -213,6 +311,8 @@ pub(super) fn remap_stores(
         "semantic_index.db.replacement-backup",
         "file_metadata.db",
         "research.db",
+        "document_text.db",
+        "index_jobs.db",
     ] {
         let path = workspace_dir.join(name);
         if path.exists() {
@@ -436,6 +536,185 @@ mod tests {
         remap_stores(&workspace, &plan(&data, &settings, &workspace).unwrap()).unwrap();
     }
 
+    /// A user workspace whose one root is `root`, its identity recorded the
+    /// way saving the root records it, and a semantic index holding one
+    /// embedded document under it.
+    #[cfg(target_os = "macos")]
+    fn workspace_with_root(dir: &Path, root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        use wilkes_core::embed::index::{chunk::Chunk, db::PreparedFile, SemanticIndex};
+        use wilkes_core::types::{ByteRange, EmbeddingEngine, SourceOrigin};
+        let workspace = dir.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let file = root.join("paper.txt");
+        std::fs::write(&file, "hello world").unwrap();
+        let mut index =
+            SemanticIndex::create(&workspace, "m", 3, EmbeddingEngine::Candle, Some(&root))
+                .unwrap();
+        index.activate_root(&root).unwrap();
+        index
+            .write_file(PreparedFile {
+                path: file.clone(),
+                full_text: "hello world".into(),
+                retained: Default::default(),
+                chunks: vec![(
+                    Chunk {
+                        file_path: file.clone(),
+                        text: "hello world".into(),
+                        byte_range: ByteRange { start: 0, end: 11 },
+                        origin: SourceOrigin::TextFile { line: 1, col: 1 },
+                    },
+                    vec![1.0, 0.0, 0.0],
+                )],
+            })
+            .unwrap();
+        drop(index);
+        let manifest_path = workspace.join("workspace.json");
+        let mut manifest = WorkspaceManifest::new("w".into(), "W".into());
+        manifest.favorites = vec![root.clone()];
+        manifest.active_root = Some(root.clone());
+        manifest.record_root_identities();
+        assert_eq!(manifest.root_identities.len(), 1);
+        atomic_write_json(&manifest_path, &manifest).unwrap();
+        (workspace, manifest_path, root)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_renamed_root_is_followed_with_its_index_and_references() {
+        use wilkes_core::embed::index::SemanticIndex;
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, manifest_path, old) =
+            workspace_with_root(dir.path(), &dir.path().join("Papers"));
+        let research = Connection::open(workspace.join("research.db")).unwrap();
+        research
+            .execute_batch(
+                "CREATE TABLE document_refs (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE);
+                 CREATE TABLE feeds (id TEXT PRIMARY KEY, root TEXT NOT NULL);",
+            )
+            .unwrap();
+        research
+            .execute(
+                "INSERT INTO document_refs VALUES ('doc', ?1)",
+                [old.join("paper.txt").to_string_lossy()],
+            )
+            .unwrap();
+        research
+            .execute(
+                "INSERT INTO feeds VALUES ('feed', ?1)",
+                [old.to_string_lossy()],
+            )
+            .unwrap();
+        drop(research);
+        let text = wilkes_core::text_index::DocumentTextIndex::open(&workspace).unwrap();
+        drop(text);
+        Connection::open(workspace.join("document_text.db"))
+            .unwrap()
+            .execute(
+                "INSERT INTO documents (path, size_bytes, modified_at_ms, source, written_at_ms)
+                 VALUES (?1, 11, 0, 'text', 0)",
+                [old.join("paper.txt").to_string_lossy()],
+            )
+            .unwrap();
+
+        let new = dir.path().join("Moved").join("Papers renamed");
+        std::fs::create_dir(new.parent().unwrap()).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+        let new = new.canonicalize().unwrap();
+
+        let relocations = follow_moved_roots(&manifest_path, &workspace).unwrap();
+        assert_eq!(
+            relocations,
+            vec![PathRelocation {
+                old: old.clone(),
+                new: new.clone()
+            }]
+        );
+        let manifest = crate::workspace::read_manifest(&manifest_path).unwrap();
+        assert_eq!(manifest.favorites, vec![new.clone()]);
+        assert_eq!(manifest.active_root, Some(new.clone()));
+        assert_eq!(manifest.root_identities[0].path, new);
+
+        // The embedded document moved with its vector; nothing re-embedded.
+        let index = SemanticIndex::open(&workspace, "m", 3).unwrap();
+        let results = index.query(&[1.0, 0.0, 0.0], 1).unwrap();
+        assert_eq!(results[0].file_path, new.join("paper.txt"));
+        assert_eq!(index.status_for_root(Some(&new)).indexed_files, 1);
+        let research = Connection::open(workspace.join("research.db")).unwrap();
+        let path: String = research
+            .query_row("SELECT path FROM document_refs WHERE id='doc'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(PathBuf::from(path), new.join("paper.txt"));
+        let feed_root: String = research
+            .query_row("SELECT root FROM feeds WHERE id='feed'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(PathBuf::from(feed_root), new);
+        let text_path: String = Connection::open(workspace.join("document_text.db"))
+            .unwrap()
+            .query_row("SELECT path FROM documents", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(PathBuf::from(text_path), new.join("paper.txt"));
+
+        // Once followed, there is nothing left to follow.
+        assert!(follow_moved_roots(&manifest_path, &workspace)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_deleted_or_trashed_root_stays_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, manifest_path, old) =
+            workspace_with_root(dir.path(), &dir.path().join("Papers"));
+        let trash = dir.path().join(".Trash");
+        std::fs::create_dir(&trash).unwrap();
+        std::fs::rename(&old, trash.join("Papers")).unwrap();
+        assert!(follow_moved_roots(&manifest_path, &workspace)
+            .unwrap()
+            .is_empty());
+        std::fs::remove_dir_all(trash.join("Papers")).unwrap();
+        assert!(follow_moved_roots(&manifest_path, &workspace)
+            .unwrap()
+            .is_empty());
+        let manifest = crate::workspace::read_manifest(&manifest_path).unwrap();
+        assert_eq!(manifest.active_root, Some(old.clone()));
+        // Its identity is kept: a missing root is when it is needed.
+        assert_eq!(manifest.root_identities[0].path, old);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_nested_root_that_moved_on_its_own_is_not_carried_by_its_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, manifest_path, parent) =
+            workspace_with_root(dir.path(), &dir.path().join("Library"));
+        let child = parent.join("Thesis");
+        std::fs::create_dir(&child).unwrap();
+        crate::workspace::update_manifest(&manifest_path, |manifest| {
+            manifest.recent_roots = vec![child.clone()];
+            manifest.record_root_identities();
+            Ok(())
+        })
+        .unwrap();
+        // The child leaves the parent, then the parent is renamed.
+        let child_new = dir.path().join("Thesis");
+        std::fs::rename(&child, &child_new).unwrap();
+        let parent_new = dir.path().join("Library 2");
+        std::fs::rename(&parent, &parent_new).unwrap();
+
+        follow_moved_roots(&manifest_path, &workspace).unwrap();
+        let manifest = crate::workspace::read_manifest(&manifest_path).unwrap();
+        assert_eq!(manifest.favorites, vec![parent_new.canonicalize().unwrap()]);
+        assert_eq!(
+            manifest.recent_roots,
+            vec![child_new.canonicalize().unwrap()]
+        );
+    }
+
     #[test]
     fn database_relocation_preserves_document_ids_and_bookmark_notes() {
         let dir = tempfile::tempdir().unwrap();
@@ -463,7 +742,7 @@ mod tests {
         .unwrap();
         conn.execute("INSERT INTO search_log VALUES ('search-id', ?1)", [serde_json::json!({"root": &old, "scope": {"path": old.join("doc.txt")}, "pattern": old.to_string_lossy()}).to_string()]).unwrap();
         drop(conn);
-        let mappings = vec![UploadRelocation {
+        let mappings = vec![PathRelocation {
             old: old.clone(),
             new: new.clone(),
         }];

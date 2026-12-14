@@ -356,6 +356,10 @@ pub struct AppContext {
     /// The feeds' refresh runner, its request gate and its timer.
     pub(super) feed_upkeep: feeds::FeedUpkeep,
     pub(super) directory_watcher: PLMutex<Option<DirectoryWatcher>>,
+    /// One pass of [`AppContext::follow_moved_roots`] at a time: focus, the
+    /// watcher and startup can each ask for one at once, and two passes that
+    /// both found the same moved root would rewrite the stores twice.
+    pub(super) root_follow_lock: tokio::sync::Mutex<()>,
     pub(super) embed_task: PLMutex<Option<EmbedTaskHandle>>,
     pub(super) embed_cancel_in_progress: AtomicBool,
     /// Notified when a stopped build has finished winding down — the tail the

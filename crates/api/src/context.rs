@@ -251,6 +251,7 @@ impl AppContext {
             reading_order: ReadingOrderState::default(),
             feed_upkeep: feeds::FeedUpkeep::default(),
             directory_watcher: PLMutex::new(None),
+            root_follow_lock: tokio::sync::Mutex::new(()),
             embed_task: PLMutex::new(None),
             embed_cancel_in_progress: AtomicBool::new(false),
             winddown: Arc::new(tokio::sync::Notify::new()),

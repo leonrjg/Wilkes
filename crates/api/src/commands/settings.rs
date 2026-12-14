@@ -237,8 +237,8 @@ pub async fn update_scoped_settings(
         }
     }
 
-    if favorites.is_some() || recent_roots.is_some() || active_root.is_some() || semantic.is_some()
-    {
+    let roots_changed = favorites.is_some() || recent_roots.is_some() || active_root.is_some();
+    if roots_changed || semantic.is_some() {
         update_manifest(workspace_path, |manifest| {
             if let Some(value) = favorites {
                 manifest.favorites = value;
@@ -248,6 +248,9 @@ pub async fn update_scoped_settings(
             }
             if let Some(value) = active_root {
                 manifest.active_root = value;
+            }
+            if roots_changed {
+                manifest.record_root_identities();
             }
             if let Some(value) = semantic {
                 manifest.semantic = Some(value);

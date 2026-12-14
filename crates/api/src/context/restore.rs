@@ -337,6 +337,9 @@ impl AppContext {
     /// store is opened: semantic search loads the embedder plus the index,
     /// everything else loads the index alone.
     pub async fn restore_state(self: Arc<Self>) {
+        // Before the roots are read: one renamed while Wilkes was closed is
+        // watched, indexed and reconciled at its new path, not found missing.
+        self.follow_moved_roots().await;
         let settings = match get_scoped_settings(&self.settings_path, &self.workspace_path).await {
             Ok(s) => s,
             Err(e) => {

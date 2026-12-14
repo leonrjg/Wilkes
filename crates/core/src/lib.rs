@@ -3,6 +3,7 @@ pub mod browser;
 pub mod catalogue;
 pub mod completion;
 pub mod consumer;
+pub mod directory_identity;
 pub mod directory_watcher;
 pub mod embed;
 pub mod extract;

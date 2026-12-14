@@ -226,3 +226,65 @@ async fn test_document_operations_allow_files_outside_data_dir() {
         DocumentMetadata::default()
     );
 }
+
+/// A root renamed in the file manager is followed: the workspace's settings
+/// name the new path, the watcher moves there, and the windows are told.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_root_renamed_on_disk_is_followed_by_the_running_context() {
+    let dir = tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let data = base.join("workspace");
+    std::fs::create_dir_all(&data).unwrap();
+    let workspace_path = data.join("workspace.json");
+    std::fs::write(
+        &workspace_path,
+        serde_json::json!({ "version": 1, "id": "w", "name": "w" }).to_string(),
+    )
+    .unwrap();
+    let old = base.join("Papers");
+    std::fs::create_dir_all(&old).unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let (ctx, _rx, _loop) = AppContext::new_scoped(
+        data.clone(),
+        base.clone(),
+        base.join("settings.json"),
+        workspace_path,
+        WorkerPaths {
+            python_override: None,
+            python_package_dir: PathBuf::from("pkg"),
+            requirements_path: PathBuf::from("reqs.txt"),
+            uv_bin: PathBuf::from("venv"),
+            worker_bin: PathBuf::from("worker"),
+            data_dir: base.clone(),
+        },
+        Arc::new(MockEmitter {
+            events: Arc::clone(&events),
+        }),
+    );
+    ctx.update_settings(serde_json::json!({ "last_directory": &old, "favorites": [&old] }))
+        .await
+        .unwrap();
+    assert!(!ctx.follow_moved_roots().await, "nothing has moved yet");
+
+    let new = base.join("Papers (2026)");
+    std::fs::rename(&old, &new).unwrap();
+    assert!(ctx.follow_moved_roots().await);
+
+    let settings = ctx.get_settings().await;
+    assert_eq!(settings.last_directory, Some(new.clone()));
+    assert_eq!(settings.favorites, vec![new.clone()]);
+    assert!(ctx.directory_watcher.lock().is_some());
+    let relocated = events
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(name, _)| name == "roots-relocated")
+        .map(|(_, payload)| payload.clone())
+        .expect("the windows are told the roots moved");
+    assert_eq!(
+        relocated["relocations"][0]["new"],
+        new.display().to_string()
+    );
+    ctx.stop_directory_watcher();
+}

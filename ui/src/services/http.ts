@@ -954,6 +954,13 @@ export class HttpSearchApi implements SearchApi {
     return () => this.releaseEventSource("integrations-updated", listener);
   }
 
+  async onRootsRelocated(handler: () => void): Promise<() => void> {
+    const es = this.acquireEventSource();
+    const listener = () => handler();
+    es.addEventListener("roots-relocated", listener);
+    return () => this.releaseEventSource("roots-relocated", listener);
+  }
+
   async onFileMetadataUpdated(
     handler: (updates: FileMetadataUpdate[]) => void,
   ): Promise<() => void> {

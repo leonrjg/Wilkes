@@ -30,6 +30,7 @@ vi.mock("./services", () => ({
     onFileListChanged: vi.fn(() => Promise.resolve(() => {})),
     onResearchStateUpdated: vi.fn(() => Promise.resolve(() => {})),
     onIntegrationsUpdated: vi.fn(() => Promise.resolve(() => {})),
+    onRootsRelocated: vi.fn(() => Promise.resolve(() => {})),
     onBookmarkClusterLabelled: vi.fn(() => Promise.resolve(() => {})),
     onChunkTopicLabelled: vi.fn(() => Promise.resolve(() => {})),
     onCatalogueDownloadProgress: vi.fn(() => Promise.resolve(() => {})),

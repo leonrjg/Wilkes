@@ -649,6 +649,9 @@ export interface SearchApi {
   /** Integration settings were changed by an agent, with no screen of ours
    *  having made the change. */
   onIntegrationsUpdated(handler: () => void): Promise<() => void>;
+  /** Library roots were renamed or moved on disk and followed there: every
+   *  path this window holds under them names where they used to be. */
+  onRootsRelocated(handler: () => void): Promise<() => void>;
   onFileMetadataUpdated(
     handler: (updates: FileMetadataUpdate[]) => void,
   ): Promise<() => void>;

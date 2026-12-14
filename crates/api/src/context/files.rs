@@ -409,9 +409,16 @@ impl AppContext {
         let ctx = Arc::clone(self);
         let runtime = tokio::runtime::Handle::current();
         match DirectoryWatcher::start(root.clone(), move |batch| {
-            ctx.emit_file_list_changed(&batch.root);
             let ctx = Arc::clone(&ctx);
             runtime.spawn(async move {
+                // The root itself is gone: renamed or moved, most likely, and
+                // then every path in this batch is an old one. Follow it
+                // before anything reads the batch as documents removed, which
+                // would drop the rows the move is about to carry over.
+                if !batch.root.exists() && ctx.follow_moved_roots().await {
+                    return;
+                }
+                ctx.emit_file_list_changed(&batch.root);
                 Arc::clone(&ctx)
                     .process_directory_change_for_semantic(batch.clone())
                     .await;
@@ -423,6 +430,89 @@ impl AppContext {
             Ok(watcher) => *self.directory_watcher.lock() = Some(watcher),
             Err(err) => error!("directory watcher start failed: {err:#}"),
         }
+    }
+    /// Follow the configured roots that were renamed or moved since they were
+    /// last seen, and bring this running context in step: the watcher moves
+    /// to the active root's new path, the text index reconciles, and the
+    /// windows are told to read the roots again. True when a root was
+    /// followed.
+    ///
+    /// What is followed and why is [`crate::workspace::follow_moved_roots`];
+    /// this is when. Called at startup, before anything reads a root that
+    /// may have moved while Wilkes was closed; when the watcher finds the
+    /// active root itself gone; and when a window regains focus, which is
+    /// when the user comes back from renaming a folder in the file manager.
+    ///
+    /// Waits while a semantic build runs: the build publishes into the live
+    /// index under the paths it started with, after any rewrite made here.
+    /// The next trigger follows the root once the build is done.
+    pub async fn follow_moved_roots(self: &Arc<Self>) -> bool {
+        if self.workspace_path == self.settings_path {
+            return false;
+        }
+        let _guard = self.root_follow_lock.lock().await;
+        if self.embed_task.lock().is_some() {
+            info!("not following moved roots while a semantic build runs");
+            return false;
+        }
+        let before = match get_scoped_settings(&self.settings_path, &self.workspace_path).await {
+            Ok(settings) => settings,
+            Err(error) => {
+                error!("follow moved roots: read settings: {error:#}");
+                return false;
+            }
+        };
+        let manifest_path = self.workspace_path.clone();
+        let data_dir = self.data_dir.clone();
+        let relocations = match tokio::task::spawn_blocking(move || {
+            crate::workspace::follow_moved_roots(&manifest_path, &data_dir)
+        })
+        .await
+        {
+            Ok(Ok(relocations)) => relocations,
+            Ok(Err(error)) => {
+                error!("follow moved roots: {error:#}");
+                return false;
+            }
+            Err(error) => {
+                error!("follow moved roots task panicked: {error}");
+                return false;
+            }
+        };
+        if relocations.is_empty() {
+            return false;
+        }
+        for relocation in &relocations {
+            info!(
+                from = %relocation.old.display(),
+                to = %relocation.new.display(),
+                "followed a library root that was renamed or moved"
+            );
+        }
+        // Rows were re-keyed under the index; a cached tree names old paths.
+        self.invalidate_topic_tree_cache();
+        let after = match get_scoped_settings(&self.settings_path, &self.workspace_path).await {
+            Ok(settings) => settings,
+            Err(error) => {
+                error!("follow moved roots: read settings after the move: {error:#}");
+                return true;
+            }
+        };
+        self.on_directory_setting_maybe_changed(&before, &after);
+        self.on_library_roots_maybe_changed(&before, &after);
+        self.events.emit(
+            "roots-relocated",
+            serde_json::json!({
+                "relocations": relocations
+                    .iter()
+                    .map(|relocation| serde_json::json!({
+                        "old": relocation.old.display().to_string(),
+                        "new": relocation.new.display().to_string(),
+                    }))
+                    .collect::<Vec<_>>(),
+            }),
+        );
+        true
     }
     /// A root that joined the library has documents the text index has never
     /// read, and one that left has rows nothing will search.
