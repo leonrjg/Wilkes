@@ -628,3 +628,142 @@ fn test_is_fatal_embedder_error_detects_worker_failures() {
         "Worker error: something a local embedder said"
     )));
 }
+
+/// Build `paths` under `root` into `data_dir`, letting the build copy from
+/// the indexes at `reuse_from`.
+fn build_reusing(
+    data_dir: &Path,
+    root: &Path,
+    paths: &[PathBuf],
+    embedder: &dyn Embedder,
+    reuse_from: Vec<PathBuf>,
+) -> SemanticIndex {
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    SemanticIndex::build(
+        data_dir,
+        root,
+        paths,
+        &ExtractorRegistry::new(),
+        embedder,
+        BuildOptions::new(
+            BuildReporter::without_journal(tx),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .reusing_from(reuse_from),
+        &txt_indexing(),
+    )
+    .unwrap()
+}
+
+/// The case a second workspace over the same folder is: everything it would
+/// embed, the first one already did, under the same model and recipe.
+#[test]
+fn a_build_copies_what_another_workspace_already_embedded() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("root");
+    fs::create_dir(&root).unwrap();
+    let paths: Vec<PathBuf> = ["a", "b"]
+        .iter()
+        .map(|name| {
+            let path = root.join(format!("{name}.txt"));
+            fs::write(&path, format!("the guidelines, part {name}")).unwrap();
+            path
+        })
+        .collect();
+    let first_dir = dir.path().join("workspaces/first");
+    let second_dir = dir.path().join("workspaces/second");
+    fs::create_dir_all(&first_dir).unwrap();
+    fs::create_dir_all(&second_dir).unwrap();
+
+    let first_embedder = CountingEmbedder::new();
+    let first = build_reusing(&first_dir, &root, &paths, &first_embedder, Vec::new());
+    assert_eq!(first_embedder.calls(), 2);
+    let first_chunks = first.status().total_chunks;
+    drop(first);
+    let first_bytes = fs::read(first_dir.join("semantic_index.db")).unwrap();
+
+    let second_embedder = CountingEmbedder::new();
+    let second = build_reusing(
+        &second_dir,
+        &root,
+        &paths,
+        &second_embedder,
+        vec![first_dir.clone(), second_dir.clone()],
+    );
+
+    assert_eq!(
+        second_embedder.calls(),
+        0,
+        "nothing should be embedded again"
+    );
+    assert_eq!(second.status().total_chunks, first_chunks);
+    for path in &paths {
+        let (text, _) = second
+            .indexed_document_for_path(path)
+            .unwrap()
+            .expect("the copied document is indexed here");
+        assert_eq!(text, fs::read_to_string(path).unwrap());
+    }
+    assert_eq!(
+        fs::read(first_dir.join("semantic_index.db")).unwrap(),
+        first_bytes,
+        "the workspace copied from is not written to"
+    );
+}
+
+/// Vectors from another model are not this build's vectors, whatever the
+/// documents: an index in another space is skipped, not read.
+#[test]
+fn a_build_does_not_copy_from_an_index_in_another_space() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("root");
+    fs::create_dir(&root).unwrap();
+    let path = root.join("a.txt");
+    fs::write(&path, "the guidelines").unwrap();
+    let paths = vec![path];
+    let other_dir = dir.path().join("workspaces/other");
+    let here_dir = dir.path().join("workspaces/here");
+    fs::create_dir_all(&other_dir).unwrap();
+    fs::create_dir_all(&here_dir).unwrap();
+
+    build_reusing(
+        &other_dir,
+        &root,
+        &paths,
+        &RecordingEmbedder(BuildLog::default()),
+        Vec::new(),
+    );
+
+    let embedder = CountingEmbedder::new();
+    build_reusing(&here_dir, &root, &paths, &embedder, vec![other_dir]);
+    assert_eq!(embedder.calls(), 1);
+}
+
+/// Another workspace's index at an older schema is its own to migrate, when
+/// it next opens it; a build here refuses it rather than migrating it.
+#[test]
+fn opening_another_index_for_reuse_never_migrates_it() {
+    let dir = tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    fs::create_dir(&data_dir).unwrap();
+    let identity = CountingEmbedder::new().embedding_space_identity();
+    SemanticIndex::create_at_path_exact(&data_dir.join("semantic_index.db"), &identity, None)
+        .unwrap()
+        .conn
+        .execute(
+            "UPDATE meta SET value = '11' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+
+    assert!(SemanticIndex::open_for_reuse(&data_dir, &identity).is_err());
+    let version: String = rusqlite::Connection::open(data_dir.join("semantic_index.db"))
+        .unwrap()
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, "11");
+}

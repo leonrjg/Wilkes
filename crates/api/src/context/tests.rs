@@ -383,6 +383,7 @@ async fn index_root_with_mock_model(ctx: &Arc<AppContext>, root: &Path) {
             chunk_size: 600,
             chunk_overlap: 128,
             supported_extensions: extensions,
+            reuse_index_dirs: Vec::new(),
         },
     )
     .await

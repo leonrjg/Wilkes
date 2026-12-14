@@ -32,6 +32,10 @@ pub struct BuildIndexOptions {
     pub chunk_size: usize,
     pub chunk_overlap: usize,
     pub supported_extensions: Vec<String>,
+    /// Other workspaces' index directories, which the build may copy
+    /// documents it would otherwise embed out of. See
+    /// [`BuildOptions::reuse_from`].
+    pub reuse_index_dirs: Vec<PathBuf>,
 }
 
 /// Every indexable file under `root`, in walk order.
@@ -85,7 +89,8 @@ pub async fn build_index_with_embedder(
     let build_options = match options.scope {
         BuildScope::WholeRoot => BuildOptions::new(options.reporter, options.cancel_flag),
         BuildScope::Subset => BuildOptions::over_subset(options.reporter, options.cancel_flag),
-    };
+    }
+    .reusing_from(options.reuse_index_dirs);
 
     tokio::task::spawn_blocking(move || {
         tracing::info!("build_index_with_embedder: spawn_blocking SemanticIndex::build start");
@@ -386,6 +391,7 @@ mod tests {
             chunk_size: 600,
             chunk_overlap: 128,
             supported_extensions,
+            reuse_index_dirs: Vec::new(),
         };
 
         let result = build_index_with_embedder(root, embedder, options).await;
@@ -428,6 +434,7 @@ mod tests {
                 chunk_size: 600,
                 chunk_overlap: 128,
                 supported_extensions: supported_extensions.clone(),
+                reuse_index_dirs: Vec::new(),
             },
         )
         .await
@@ -503,6 +510,7 @@ mod tests {
                 chunk_size: 600,
                 chunk_overlap: 128,
                 supported_extensions: supported_extensions.clone(),
+                reuse_index_dirs: Vec::new(),
             }
         };
 
@@ -601,6 +609,7 @@ mod tests {
                 chunk_size: 600,
                 chunk_overlap: 128,
                 supported_extensions: supported_extensions.clone(),
+                reuse_index_dirs: Vec::new(),
             },
         )
         .await
@@ -670,6 +679,7 @@ mod tests {
             chunk_size: 600,
             chunk_overlap: 128,
             supported_extensions: vec!["txt".to_string()],
+            reuse_index_dirs: Vec::new(),
         };
 
         let result = build_index_with_installer(root, installer, options).await;

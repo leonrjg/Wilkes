@@ -51,6 +51,11 @@ pub struct BuildOptions {
     /// killed separately, and the kill is what ends work already in flight.
     pub cancel_flag: Arc<AtomicBool>,
     pub scope: BuildScope,
+    /// The data directories of other indexes this build may copy unchanged
+    /// documents out of — every other workspace on the installation. Asked
+    /// after the build's own previous index, and only those in its embedding
+    /// space contribute; the rest are skipped with a line saying why.
+    pub reuse_from: Vec<PathBuf>,
 }
 
 impl BuildOptions {
@@ -60,6 +65,7 @@ impl BuildOptions {
             reporter,
             cancel_flag,
             scope: BuildScope::WholeRoot,
+            reuse_from: Vec::new(),
         }
     }
 
@@ -69,7 +75,14 @@ impl BuildOptions {
             reporter,
             cancel_flag,
             scope: BuildScope::Subset,
+            reuse_from: Vec::new(),
         }
+    }
+
+    /// Let the build copy documents from the indexes at `data_dirs` too.
+    pub fn reusing_from(mut self, data_dirs: Vec<PathBuf>) -> Self {
+        self.reuse_from = data_dirs;
+        self
     }
 
     pub(super) fn cancelled(&self) -> bool {
@@ -333,6 +346,32 @@ impl SemanticIndex {
         // as the atomic root-membership boundary.
         let embedding_identity = embedder.embedding_space_identity();
         let reusable = Self::open_exact(data_dir, &embedding_identity).ok();
+        // Then every other index in this space. A document another workspace
+        // already read under this model and this recipe is the same rendition
+        // with the same vectors, and reading it again is the whole cost of a
+        // build — a folder open in two workspaces used to be embedded twice.
+        let siblings: Vec<Self> = options
+            .reuse_from
+            .iter()
+            .filter(|dir| dir.as_path() != data_dir)
+            .filter_map(|dir| match Self::open_for_reuse(dir, &embedding_identity) {
+                Ok(index) => {
+                    info!(
+                        "[SemanticIndex::build] may reuse documents from {}",
+                        dir.display()
+                    );
+                    Some(index)
+                }
+                Err(error) => {
+                    info!(
+                        "[SemanticIndex::build] not reusing from {}: {error:#}",
+                        dir.display()
+                    );
+                    None
+                }
+            })
+            .collect();
+        let sources: Vec<&Self> = reusable.iter().chain(siblings.iter()).collect();
 
         let mut idx = Self::create_at_path_exact(&tmp_path, &embedding_identity, Some(root_path))?;
 
@@ -388,8 +427,8 @@ impl SemanticIndex {
                 indexing.chunk_size,
                 indexing.chunk_overlap,
             );
-            if let Some(source) = reusable.as_ref() {
-                match idx.reuse_unchanged_file_from(source, path, extractors, &extraction_recipe) {
+            if !sources.is_empty() {
+                match idx.reuse_unchanged_file_from(&sources, path, &extraction_recipe) {
                     // Reused whole: every unit this path was going to cost is
                     // spent, the recognition one included.
                     Ok(true) => {
@@ -416,6 +455,9 @@ impl SemanticIndex {
             }
             pending.push((path.clone(), extraction_recipe));
         }
+        // Nothing after the first pass reads another workspace's index.
+        drop(sources);
+        drop(siblings);
 
         // ── Pass 2: every figure in the corpus, before any embedding ────────
         let to_recognize: Vec<&PathBuf> = pending
@@ -836,113 +878,35 @@ impl SemanticIndex {
             retained,
         })
     }
-    /// Copy an unchanged file's chunks and embeddings from another compatible
-    /// index. Returns `false` when reuse is unsafe so the caller can embed it.
+    /// Copy an unchanged file's chunks and embeddings from the first of
+    /// `sources` that holds them. Returns `false` when none can be shown to,
+    /// so the caller embeds the file.
+    ///
+    /// A document is found by its bytes and the recipe it was read under, not
+    /// by its path: the hash is direct evidence that the passages are the
+    /// same, and a path is not — the same file opened by another workspace, or
+    /// moved within this one, is the same rendition wherever it sits. What a
+    /// source hands back is checked again before it is taken, by
+    /// [`Self::verified_file_for_adoption`], which a managed import adopting
+    /// from a workspace goes through too.
     pub(super) fn reuse_unchanged_file_from(
         &mut self,
-        source: &SemanticIndex,
+        sources: &[&SemanticIndex],
         path: &Path,
-        extractors: &ExtractorRegistry,
         recipe: &ExtractionRecipe,
     ) -> anyhow::Result<bool> {
-        if self.embedding_space_id()? != source.embedding_space_id()? {
-            return Ok(false);
-        }
-        let key = Self::canonical_path(path);
-        let key_str = key.to_string_lossy().into_owned();
-        let identity = Self::identity_for_path(path)?;
+        let space = self.embedding_space_id()?;
         let source_sha256 = sha256_file(path)?;
-        let source_file = source
-            .conn
-            .query_row(
-                "SELECT id, size_bytes, modified_at_ms, full_text,
-                        source_sha256, extraction_recipe_id, rendition_id,
-                        extracted_content_sha256
-                 FROM files
-                 WHERE file_path = ?1",
-                params![key_str],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, Option<String>>(5)?,
-                        row.get::<_, Option<String>>(6)?,
-                        row.get::<_, Option<String>>(7)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((
-            source_file_id,
-            size_bytes,
-            modified_at_ms,
-            full_text,
-            stored_source_sha256,
-            stored_recipe_id,
-            stored_rendition_id,
-            stored_extracted_content_sha256,
-        )) = source_file
-        else {
-            return Ok(false);
-        };
-        if size_bytes != identity.size_bytes
-            || modified_at_ms != identity.modified_at_ms
-            || stored_source_sha256.as_deref() != Some(source_sha256.as_str())
-            || stored_recipe_id.as_deref() != Some(recipe.id().as_str())
-        {
-            return Ok(false);
+        for source in sources {
+            let Some(prepared) =
+                source.verified_file_for_adoption(&source_sha256, recipe, &space, path)?
+            else {
+                continue;
+            };
+            self.write_file_with_recipe(prepared, recipe, None, None, false, false, None)?;
+            return Ok(true);
         }
-
-        let Some(stored_rendition_id) = stored_rendition_id else {
-            return Ok(false);
-        };
-        let recipe_id = recipe.id();
-        let Some(chunks) = source.verified_rendition_chunks(
-            source_file_id,
-            &source_sha256,
-            &recipe_id,
-            &stored_rendition_id,
-            path,
-        )?
-        else {
-            return Ok(false);
-        };
-
-        // Pre-v4 rows have no stored full text. Some builds made those rows look
-        // populated by coercing NULL to an empty string even though they still
-        // had chunks. Extract only the missing text while retaining the valid
-        // chunks and embeddings copied above.
-        let full_text = match full_text {
-            Some(text) if !text.is_empty() => text,
-            _ => Self::extract_content(path, extractors)?.text,
-        };
-        if stored_extracted_content_sha256.as_deref()
-            != Some(sha256_bytes(full_text.as_bytes()).as_str())
-        {
-            return Ok(false);
-        }
-
-        self.write_file_with_recipe(
-            PreparedFile {
-                path: path.to_path_buf(),
-                chunks,
-                full_text,
-                // Copied like the chunks and for the same reason: the source
-                // index read this very rendition, and re-deriving them here
-                // would mean re-extracting the file the reuse exists to avoid.
-                retained: source.retained_extraction_for_file(source_file_id)?,
-            },
-            recipe,
-            None,
-            None,
-            false,
-            false,
-            None,
-        )?;
-        Ok(true)
+        Ok(false)
     }
     /// One file's chunks and vectors as this index holds them, re-checked
     /// against what was recorded when they were written: each chunk's text
@@ -950,8 +914,9 @@ impl SemanticIndex {
     /// finite components, and the whole against the rendition id those chunks
     /// recompute to under `recipe_id`. `None` when any of it disagrees.
     ///
-    /// The one reader both kinds of whole-file reuse go through — a build
-    /// copying an unchanged file from the index it replaces, and a managed
+    /// The one reader whole-file reuse goes through, by way of
+    /// [`Self::verified_file_for_adoption`] — a build copying an unchanged file
+    /// from the index it replaces or from another workspace's, and a managed
     /// import adopting a rendition another workspace already read. The chunks
     /// come back addressed to `target_path`, which is where they are about to
     /// be written.

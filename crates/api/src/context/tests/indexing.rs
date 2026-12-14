@@ -467,6 +467,7 @@ fn test_build_index_options_and_cleanup_partial_files() {
         Arc::new(AtomicBool::new(false)),
         vec![dir.path().join("root/a.txt")],
         BuildScope::WholeRoot,
+        vec![dir.path().join("sibling")],
     );
 
     assert_eq!(options.model_dir, dir.path().join("models"));
@@ -476,6 +477,7 @@ fn test_build_index_options_and_cleanup_partial_files() {
     assert_eq!(options.supported_extensions, vec!["rs", "txt"]);
     assert_eq!(options.documents, vec![dir.path().join("root/a.txt")]);
     assert_eq!(options.scope, BuildScope::WholeRoot);
+    assert_eq!(options.reuse_index_dirs, vec![dir.path().join("sibling")]);
 
     for suffix in [".tmp", ".tmp-wal", ".tmp-shm"] {
         std::fs::write(dir.path().join(format!("semantic_index.db{suffix}")), "x").unwrap();
@@ -1465,4 +1467,37 @@ async fn test_spawn_download_model_error() {
 
     let events_guard = events.lock().unwrap();
     assert!(events_guard.iter().any(|(name, _)| name == "embed-error"));
+}
+
+/// A build may copy from every other workspace's directory, and only those:
+/// never its own, and never a stray file beside them.
+#[test]
+fn a_build_may_reuse_from_every_other_workspace_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspaces = crate::workspace::workspaces_dir(dir.path());
+    let own = workspaces.join("own");
+    let other = workspaces.join("other");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(workspaces.join("stray.json"), "{}").unwrap();
+    let paths = WorkerPaths {
+        python_override: None,
+        python_package_dir: PathBuf::from("pkg"),
+        requirements_path: PathBuf::from("reqs.txt"),
+        uv_bin: PathBuf::from("venv"),
+        worker_bin: PathBuf::from("worker"),
+        data_dir: dir.path().to_path_buf(),
+    };
+    let (ctx, _rx, _loop) = AppContext::new_scoped(
+        own.clone(),
+        dir.path().to_path_buf(),
+        dir.path().join("settings.json"),
+        own.join("workspace.json"),
+        paths,
+        Arc::new(MockEmitter {
+            events: Arc::new(Mutex::new(Vec::new())),
+        }),
+    );
+
+    assert_eq!(ctx.sibling_index_dirs(), vec![other]);
 }

@@ -711,6 +711,7 @@ impl AppContext {
         cancel_flag: Arc<AtomicBool>,
         documents: Vec<PathBuf>,
         scope: BuildScope,
+        reuse_index_dirs: Vec<PathBuf>,
     ) -> crate::commands::embed::BuildIndexOptions {
         crate::commands::embed::BuildIndexOptions {
             model_dir,
@@ -722,7 +723,40 @@ impl AppContext {
             chunk_size: plan.chunk_size,
             chunk_overlap: plan.chunk_overlap,
             supported_extensions: plan.supported_extensions.clone(),
+            reuse_index_dirs,
         }
+    }
+    /// Every other workspace's directory on this installation: the indexes a
+    /// build here may copy documents out of instead of embedding them again.
+    ///
+    /// Directories, not indexes. Which of them hold an index, in this build's
+    /// embedding space and at this schema, is the build's to find out when it
+    /// opens them, and it says which ones it skipped and why.
+    pub(super) fn sibling_index_dirs(&self) -> Vec<PathBuf> {
+        let workspaces = crate::workspace::workspaces_dir(&self.shared_data_dir);
+        let entries = match std::fs::read_dir(&workspaces) {
+            Ok(entries) => entries,
+            Err(error) => {
+                warn!(
+                    "cannot list {} for indexes to reuse: {error}",
+                    workspaces.display()
+                );
+                return Vec::new();
+            }
+        };
+        entries
+            .filter_map(|entry| match entry {
+                Ok(entry) => Some(entry.path()),
+                Err(error) => {
+                    warn!(
+                        "cannot read an entry of {} for indexes to reuse: {error}",
+                        workspaces.display()
+                    );
+                    None
+                }
+            })
+            .filter(|path| path.is_dir() && *path != self.data_dir)
+            .collect()
     }
     /// Open a job for this build, or report that it will not be resumable.
     ///
@@ -1003,6 +1037,7 @@ impl AppContext {
                 Arc::clone(&cancel_flag),
                 documents,
                 scope,
+                ctx.sibling_index_dirs(),
             );
             let build_ctx = Arc::clone(&ctx);
             let build_location = plan.location.clone();

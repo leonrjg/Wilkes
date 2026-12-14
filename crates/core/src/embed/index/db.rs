@@ -593,6 +593,16 @@ impl SemanticIndex {
         ) {
             tracing::debug!("could not ensure the chunk text index: {error}");
         }
+        // The same for whole-document reuse, which finds a document by its
+        // bytes and the recipe it was read under — once per document of every
+        // build, in this index and in every other one in its space.
+        if let Err(error) = conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_files_source_recipe
+                 ON files(source_sha256, extraction_recipe_id)
+                 WHERE source_sha256 IS NOT NULL;",
+        ) {
+            tracing::debug!("could not ensure the source recipe index: {error}");
+        }
 
         let mut schema_version: i64 = conn
             .query_row(
@@ -692,6 +702,72 @@ impl SemanticIndex {
 
     pub fn open_exact(data_dir: &Path, expected: &EmbeddingSpaceIdentity) -> anyhow::Result<Self> {
         let index = Self::open(data_dir, &expected.model_id, expected.dimension)?;
+        index.validate_embedding_space(expected)?;
+        Ok(index)
+    }
+
+    /// Open another workspace's index to copy documents out of, and do nothing
+    /// else to it.
+    ///
+    /// Not [`Self::open`], which is for the index a caller owns: it recovers an
+    /// interrupted replacement and migrates the schema, and both are writes to
+    /// a database whose own workspace may have it open at this moment. An
+    /// index at another schema version is refused rather than migrated — its
+    /// workspace will migrate it the next time it opens it. `query_only` makes
+    /// the promise enforceable: a statement that would write is an error here,
+    /// not a change to someone else's data.
+    pub fn open_for_reuse(
+        data_dir: &Path,
+        expected: &EmbeddingSpaceIdentity,
+    ) -> anyhow::Result<Self> {
+        load_sqlite_vec();
+        let path = db_path(data_dir);
+        anyhow::ensure!(
+            path.exists(),
+            "No semantic index found at {}",
+            path.display()
+        );
+        // Read-write without CREATE, so a path that vanished between the check
+        // and the open is an error instead of a new empty database. Not
+        // read-only: these are WAL databases, and a read-only connection cannot
+        // join the WAL of one whose -shm its owner has not created.
+        let conn = Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        )
+        .with_context(|| format!("Failed to open index at {}", path.display()))?;
+        configure_connection(&conn, &path)?;
+        conn.execute_batch("PRAGMA query_only = ON;")
+            .with_context(|| format!("Failed to make {} query-only", path.display()))?;
+        let schema_version: String = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .with_context(|| format!("{} records no schema version", path.display()))?;
+        anyhow::ensure!(
+            schema_version == SCHEMA_VERSION.to_string(),
+            "{} is at schema version {schema_version}, not {SCHEMA_VERSION}",
+            path.display()
+        );
+        let dimension: String = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'dimension'",
+                [],
+                |row| row.get(0),
+            )
+            .with_context(|| format!("{} records no dimension", path.display()))?;
+        let index = Self {
+            conn,
+            dimension: dimension
+                .parse()
+                .with_context(|| format!("{} records dimension {dimension:?}", path.display()))?,
+            active_root: None,
+            active_root_id: None,
+        };
         index.validate_embedding_space(expected)?;
         Ok(index)
     }

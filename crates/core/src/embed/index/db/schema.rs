@@ -81,6 +81,9 @@ impl SemanticIndex {
                 ON chunks(text_sha256) WHERE text_sha256 IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_files_rendition_id
                 ON files(rendition_id) WHERE rendition_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_files_source_recipe
+                ON files(source_sha256, extraction_recipe_id)
+                WHERE source_sha256 IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_chunks_chunk_ref
                 ON chunks(chunk_ref) WHERE chunk_ref IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_root_files_file_id ON root_files(file_id);
