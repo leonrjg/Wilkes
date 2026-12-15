@@ -299,7 +299,8 @@ pub(super) struct DownloadResponse {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(super) struct ReadWebPageParams {
-    pub(super) url: String,
+    /// Omit to read the page the agent browser shows now.
+    pub(super) url: Option<String>,
     /// Max characters (default 24000, max 120000).
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<usize>")]
@@ -774,5 +775,150 @@ impl From<wilkes_core::types::Match> for SearchMatchResponse {
             page,
             score: matched.score,
         }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BrowserElementsParams {
+    /// Text the role, name or href contains.
+    pub(super) query: Option<String>,
+    /// Max elements (default 150, max 500).
+    #[serde(default, deserialize_with = "deserialize_optional_integer")]
+    #[schemars(with = "Option<usize>")]
+    pub(super) max_elements: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum BrowserActKind {
+    Navigate,
+    Click,
+    Type,
+    Select,
+    PressKey,
+    Scroll,
+    Back,
+    Forward,
+    Reload,
+}
+
+impl BrowserActKind {
+    /// The name a call gives the action by.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Navigate => "navigate",
+            Self::Click => "click",
+            Self::Type => "type",
+            Self::Select => "select",
+            Self::PressKey => "press_key",
+            Self::Scroll => "scroll",
+            Self::Back => "back",
+            Self::Forward => "forward",
+            Self::Reload => "reload",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ScrollDirection {
+    Up,
+    Down,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BrowserActParams {
+    /// navigate: url. click: ref. type: ref, text, submit. select: ref,
+    /// option. press_key: key, ref. scroll: ref or direction.
+    pub(super) action: BrowserActKind,
+    #[serde(rename = "ref")]
+    #[schemars(rename = "ref")]
+    pub(super) element: Option<String>,
+    pub(super) url: Option<String>,
+    /// Replaces what the field holds.
+    pub(super) text: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_bool")]
+    #[schemars(with = "Option<bool>")]
+    pub(super) submit: Option<bool>,
+    /// Value or text of the option.
+    pub(super) option: Option<String>,
+    /// Enter, Escape, Tab, ArrowDown or a character.
+    pub(super) key: Option<String>,
+    /// Default down.
+    pub(super) direction: Option<ScrollDirection>,
+}
+
+impl BrowserActParams {
+    /// The action these parameters ask for. A parameter the action does not
+    /// take is refused rather than passed over, so a call is never done other
+    /// than as written.
+    pub(super) fn into_action(self) -> Result<BrowserAction, String> {
+        let kind = self.action;
+        let name = kind.name();
+        let given = [
+            ("ref", self.element.is_some()),
+            ("url", self.url.is_some()),
+            ("text", self.text.is_some()),
+            ("submit", self.submit.is_some()),
+            ("option", self.option.is_some()),
+            ("key", self.key.is_some()),
+            ("direction", self.direction.is_some()),
+        ];
+        let takes: &[&str] = match kind {
+            BrowserActKind::Navigate => &["url"],
+            BrowserActKind::Click => &["ref"],
+            BrowserActKind::Type => &["ref", "text", "submit"],
+            BrowserActKind::Select => &["ref", "option"],
+            BrowserActKind::PressKey => &["key", "ref"],
+            BrowserActKind::Scroll => &["ref", "direction"],
+            BrowserActKind::Back | BrowserActKind::Forward | BrowserActKind::Reload => &[],
+        };
+        let extra: Vec<&str> = given
+            .iter()
+            .filter(|(field, present)| *present && !takes.contains(field))
+            .map(|(field, _)| *field)
+            .collect();
+        if !extra.is_empty() {
+            return Err(format!("{name} does not take {}", extra.join(", ")));
+        }
+        if self.element.is_some() && self.direction.is_some() {
+            return Err("scroll takes ref or direction, not both".to_string());
+        }
+        let need = |value: Option<String>, field: &str| {
+            value
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| format!("{name} needs {field}"))
+        };
+        Ok(match kind {
+            BrowserActKind::Navigate => BrowserAction::Navigate {
+                url: need(self.url, "url")?,
+            },
+            BrowserActKind::Click => BrowserAction::Click {
+                element: need(self.element, "ref")?,
+            },
+            BrowserActKind::Type => BrowserAction::Type {
+                element: need(self.element, "ref")?,
+                // An empty text clears the field.
+                text: self.text.ok_or("type needs text")?,
+                submit: self.submit.unwrap_or(false),
+            },
+            BrowserActKind::Select => BrowserAction::Select {
+                element: need(self.element, "ref")?,
+                option: need(self.option, "option")?,
+            },
+            BrowserActKind::PressKey => BrowserAction::PressKey {
+                key: need(self.key, "key")?,
+                element: self.element,
+            },
+            BrowserActKind::Scroll => BrowserAction::Scroll {
+                down: self.direction != Some(ScrollDirection::Up),
+                element: self.element,
+            },
+            BrowserActKind::Back => BrowserAction::Back,
+            BrowserActKind::Forward => BrowserAction::Forward,
+            BrowserActKind::Reload => BrowserAction::Reload,
+        })
     }
 }

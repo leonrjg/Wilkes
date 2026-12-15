@@ -26,7 +26,7 @@ use wilkes_core::integrations::{acquire_result, IntegrationRegistry};
 use wilkes_core::types::{IntegrationsSettings, LiteratureAcquisition, LiteratureSearchResult};
 
 use crate::{
-    browser::{AgentBrowser, BROWSER_UNAVAILABLE},
+    browser::{AgentBrowser, BrowserAction, BROWSER_UNAVAILABLE},
     context::{ActiveDoc, ContextFile},
     host::ContextStateHandle,
     reader,
@@ -44,6 +44,8 @@ pub use self::runtime::*;
 
 const DEFAULT_TEXT_CHAR_LIMIT: usize = 24_000;
 const MAX_TEXT_CHAR_LIMIT: usize = 120_000;
+const DEFAULT_BROWSER_ELEMENTS: usize = 150;
+const MAX_BROWSER_ELEMENTS: usize = 500;
 const DEFAULT_SEARCH_MAX_RESULTS: usize = 10;
 const MAX_SEARCH_MAX_RESULTS: usize = 50;
 const DEFAULT_SEARCH_CONTEXT_LINES: u32 = 2;
@@ -86,6 +88,8 @@ pub(crate) const WILKES_MCP_TOOL_NAMES: &[&str] = &[
     "list_smart_collections",
     "read_library",
     "read_custom_integrations",
+    "browser_elements",
+    "browser_screenshot",
 ];
 
 /// Shared by every `WilkesMcp` the service builds. The server is stateless, so

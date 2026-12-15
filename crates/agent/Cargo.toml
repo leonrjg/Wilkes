@@ -23,6 +23,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 reqwest = { version = "0.12" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 sha2 = "0.10"
+base64 = "0.22"
 ignore = "0.4"
 
 [dev-dependencies]

@@ -1,5 +1,5 @@
-//! The agent's browser: the MCP tools' way to fetch and read pages as the
-//! user's own browser would, signed in where the user signed in.
+//! The agent's browser: the MCP tools' way to fetch, read and work through
+//! pages as the user's own browser would, signed in where the user signed in.
 //!
 //! It is the agent's pane in the main window (`browser_pane`, `PaneKind::Agent`):
 //! made hidden the first time an agent needs it, sharing the user's pane's
@@ -21,19 +21,29 @@
 //! What the page shows is taken as it loaded, on macOS, without asking the
 //! site again; elsewhere it is downloaded from the page's own address through
 //! the pane's session.
+//!
+//! The agent drives the page by `agent_browser.js`: it lists the elements it
+//! can act on, each under a ref, and clicks, types or chooses by ref. An
+//! action is an operation like any other, and is followed to whatever it set
+//! going -- a page it opened, once loaded, or a download, which it does not
+//! keep: what the agent fetches goes through `download`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use tauri::webview::Color;
 use tauri::{AppHandle, Manager, Url, Webview};
 use tokio::sync::oneshot;
-use wilkes_agent::browser::{AgentBrowser, BrowserPage, RenderedPage, StagedDownload};
+use wilkes_agent::browser::{
+    ActionOutcome, AgentBrowser, BrowserAction, BrowserElements, BrowserPage, RenderedPage,
+    StagedDownload,
+};
 
 #[cfg(target_os = "macos")]
 use crate::browser_pane::staging_dir;
@@ -57,6 +67,38 @@ const FORWARD_WAIT: Duration = Duration::from_secs(10);
 /// How often the pane is looked at again while a page loads or a check runs,
 /// besides whenever a page finishes loading.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
+
+/// How long a page an action opens has to start loading before the action is
+/// taken to have opened none. A page that changes without loading another --
+/// a menu, a page of results drawn by script -- is given as long to draw.
+const ACTION_GRACE: Duration = Duration::from_millis(600);
+
+/// How often the pane is asked whether it is loading, while an action is
+/// followed.
+const ACTION_POLL: Duration = Duration::from_millis(100);
+
+/// What an operation on the page says where the pane has shown none yet.
+const NO_PAGE: &str =
+    "The agent browser shows no page yet: open one with read_web_page or browser_act navigate";
+
+/// The script that lists the page's elements and acts on them: a function of
+/// an operation's name and its arguments.
+const PAGE_SCRIPT: &str = include_str!("agent_browser.js");
+
+/// What `PAGE_SCRIPT` answers with.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ScriptAnswer<T> {
+    Ok(T),
+    Error(String),
+}
+
+/// Where the page is, as `PAGE_SCRIPT`'s `where` says.
+#[derive(Deserialize)]
+struct Whereabouts {
+    url: String,
+    title: String,
+}
 
 /// The statuses a bot check answers with before the browser has passed it:
 /// Cloudflare's are 403 and 503. A page answered with one of these may yet
@@ -174,6 +216,12 @@ pub struct AgentState {
     /// put it, at the size they gave it. Otherwise it is hidden, and lays
     /// pages out at a browser window's size.
     watched: AtomicBool,
+    /// How many pages the agent's pane has finished loading, so an action can
+    /// tell a page it opened from what was there.
+    loads: AtomicU64,
+    /// Whether WebView2 has started a navigation it has not completed.
+    #[cfg(windows)]
+    navigating: AtomicBool,
 }
 
 /// The page in the agent's pane: the HTTP status its document was answered
@@ -282,7 +330,24 @@ fn reusable(asked: &Url, opened: Option<&Url>, shown: Option<&Url>, page: &PageS
 /// loaded. Where the platform only says so then: WebView2.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn response_completed(app: &AppHandle, status: Option<u16>) {
-    app.state::<AgentState>().page.lock().unwrap().status = status;
+    let state = app.state::<AgentState>();
+    state.page.lock().unwrap().status = status;
+    #[cfg(windows)]
+    state.navigating.store(false, Ordering::SeqCst);
+}
+
+/// WebView2 started a navigation in the agent's pane's main frame.
+#[cfg(windows)]
+pub(crate) fn navigation_started(app: &AppHandle) {
+    app.state::<AgentState>()
+        .navigating
+        .store(true, Ordering::SeqCst);
+}
+
+/// Whether WebView2 has a navigation of the agent's pane under way.
+#[cfg(windows)]
+pub(crate) fn navigating(app: &AppHandle) -> bool {
+    app.state::<AgentState>().navigating.load(Ordering::SeqCst)
 }
 
 /// A download starting in the agent's pane at `url`: whether it is an agent
@@ -343,6 +408,7 @@ pub(crate) fn page_finished(app: &AppHandle, url: &Url) {
         let state = app.state::<AgentState>();
         state.page.lock().unwrap().loaded = true;
         *state.shown.lock().unwrap() = Some(url.clone());
+        state.loads.fetch_add(1, Ordering::SeqCst);
     }
     wake(app);
 }
@@ -568,6 +634,110 @@ impl DesktopAgentBrowser {
         }
     }
 
+    /// The pane, where it shows a page an operation on the page can act on.
+    fn showing(&self) -> Result<Webview, String> {
+        if self.state().shown.lock().unwrap().is_none() {
+            return Err(NO_PAGE.to_string());
+        }
+        self.webview()
+    }
+
+    /// Run `op` of `PAGE_SCRIPT` with `args` in the page the pane shows.
+    async fn run<T: DeserializeOwned>(
+        &self,
+        webview: &Webview,
+        op: &str,
+        args: serde_json::Value,
+    ) -> Result<T, String> {
+        let answer = crate::browser_script::evaluate(webview, &page_call(op, &args)).await?;
+        match serde_json::from_str::<ScriptAnswer<T>>(&answer)
+            .map_err(|e| format!("The page's answer could not be read: {e}"))?
+        {
+            ScriptAnswer::Ok(value) => Ok(value),
+            ScriptAnswer::Error(message) => Err(message),
+        }
+    }
+
+    /// Follow what an action set going, once it has: a download it started,
+    /// or a page it opened -- which starts loading within `ACTION_GRACE` or
+    /// not at all -- until that page has loaded and is judged as any page an
+    /// operation opens is. `loads` is how many pages the pane had loaded
+    /// before the action. Whether the action opened a page.
+    async fn follow(
+        &self,
+        webview: &Webview,
+        claim: &ClaimGuard<'_>,
+        loads: u64,
+    ) -> Result<bool, String> {
+        let grace = Instant::now() + ACTION_GRACE;
+        let deadline = Instant::now() + PAGE_TIMEOUT;
+        loop {
+            // Asked for before looking, so a load that ends meanwhile still
+            // wakes the wait below.
+            let next = self.expect_load();
+            if claim.started() {
+                return Ok(false);
+            }
+            if self.state().loads.load(Ordering::SeqCst) != loads {
+                // A check the page answered with is given time to pass, and a
+                // refusal is the site's answer, as for a page opened.
+                self.settle(webview, None, None).await?;
+                return Ok(true);
+            }
+            let loading = crate::browser_status::is_loading(webview).await?;
+            let now = Instant::now();
+            if !loading && now >= grace {
+                return Ok(false);
+            }
+            if now >= deadline {
+                return Err(format!(
+                    "The page did not finish loading within {} seconds",
+                    PAGE_TIMEOUT.as_secs()
+                ));
+            }
+            let _ = tokio::time::timeout(ACTION_POLL, next).await;
+        }
+    }
+
+    /// Set `action` going in the pane.
+    async fn start(&self, webview: &Webview, action: &BrowserAction) -> Result<(), String> {
+        let (op, args) = match action {
+            BrowserAction::Navigate { url } => {
+                let url = web_url(url)?;
+                *self.state().page.lock().unwrap() = PageState::default();
+                *self.state().opened.lock().unwrap() = Some(url.clone());
+                return webview.navigate(url).map_err(|e| e.to_string());
+            }
+            BrowserAction::Reload => return webview.reload().map_err(|e| e.to_string()),
+            BrowserAction::Click { element } => ("click", serde_json::json!({ "ref": element })),
+            BrowserAction::Type {
+                element,
+                text,
+                submit,
+            } => (
+                "type",
+                serde_json::json!({ "ref": element, "text": text, "submit": submit }),
+            ),
+            BrowserAction::Select { element, option } => (
+                "select",
+                serde_json::json!({ "ref": element, "option": option }),
+            ),
+            BrowserAction::PressKey { key, element } => (
+                "press_key",
+                serde_json::json!({ "ref": element, "key": key }),
+            ),
+            BrowserAction::Scroll { element, down } => (
+                "scroll",
+                serde_json::json!({ "ref": element, "down": down }),
+            ),
+            BrowserAction::Back => ("back", serde_json::json!({})),
+            BrowserAction::Forward => ("forward", serde_json::json!({})),
+        };
+        self.run::<serde_json::Value>(webview, op, args)
+            .await
+            .map(drop)
+    }
+
     /// Take what the pane shows as it loaded it, by the name its response
     /// gave it -- the PDF a site let through once, without asking again.
     #[cfg(target_os = "macos")]
@@ -625,6 +795,14 @@ impl DesktopAgentBrowser {
             .map_err(|e| e.to_string())?;
         staged(fetched).await
     }
+}
+
+/// The script that runs `op` of `PAGE_SCRIPT` with `args`.
+fn page_call(op: &str, args: &serde_json::Value) -> String {
+    format!(
+        "{PAGE_SCRIPT}({}, {args})",
+        serde_json::Value::String(op.to_string())
+    )
 }
 
 /// The download the agent's pane finished for an operation, staged.
@@ -686,12 +864,18 @@ impl AgentBrowser for DesktopAgentBrowser {
         Ok(staged)
     }
 
-    async fn read(&self, url: &str) -> Result<BrowserPage, String> {
-        let url = web_url(url)?;
+    async fn read(&self, url: Option<&str>) -> Result<BrowserPage, String> {
+        let url = url.map(web_url).transpose()?;
         let _turn = self.state().turn.lock().await;
         let _busy = Busy::new(&self.app);
-        let webview = self.webview()?;
-        self.open(&webview, &url, None).await?;
+        let webview = match url {
+            Some(url) => {
+                let webview = self.webview()?;
+                self.open(&webview, &url, None).await?;
+                webview
+            }
+            None => self.showing()?,
+        };
         let report = crate::browser_script::evaluate(&webview, READ_SCRIPT).await?;
         let page: PageReport = serde_json::from_str(&report)
             .map_err(|e| format!("The page's report could not be read: {e}"))?;
@@ -730,6 +914,62 @@ impl AgentBrowser for DesktopAgentBrowser {
             url: page.url,
             html: page.html,
         })
+    }
+
+    async fn elements(&self, query: Option<&str>, limit: usize) -> Result<BrowserElements, String> {
+        let _turn = self.state().turn.lock().await;
+        let webview = self.showing()?;
+        self.run(
+            &webview,
+            "elements",
+            serde_json::json!({ "query": query, "limit": limit }),
+        )
+        .await
+    }
+
+    async fn act(&self, action: BrowserAction) -> Result<ActionOutcome, String> {
+        let _turn = self.state().turn.lock().await;
+        let _busy = Busy::new(&self.app);
+        let webview = match action {
+            BrowserAction::Navigate { .. } => self.webview()?,
+            _ => self.showing()?,
+        };
+        let (answer, mut fetched) = oneshot::channel();
+        let claim = ClaimGuard::new(self.state(), answer);
+        let loads = self.state().loads.load(Ordering::SeqCst);
+        self.start(&webview, &action).await?;
+        let navigated = self.follow(&webview, &claim, loads).await?;
+        let download = self
+            .state()
+            .claim
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|claim| claim.url.clone());
+        // A download the action started is not kept: one still running is
+        // discarded as it ends, one already over is discarded now.
+        drop(claim);
+        if let Ok(done) = fetched.try_recv() {
+            clear_staging(&done.path);
+        }
+        if navigated && !matches!(action, BrowserAction::Navigate { .. }) {
+            // The page shown came from the action, not from the address last
+            // opened: a download of that address must not be taken from it.
+            *self.state().opened.lock().unwrap() = None;
+        }
+        let page: Whereabouts = self.run(&webview, "where", serde_json::json!({})).await?;
+        Ok(ActionOutcome {
+            url: page.url,
+            title: page.title,
+            navigated,
+            download,
+        })
+    }
+
+    async fn screenshot(&self) -> Result<Vec<u8>, String> {
+        let _turn = self.state().turn.lock().await;
+        let webview = self.showing()?;
+        crate::browser_snapshot::capture(&webview).await
     }
 }
 

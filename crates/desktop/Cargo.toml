@@ -62,6 +62,8 @@ tempfile = "3"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
 reqwest = { version = "0.12", features = ["stream"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# Scaling the agent browser's pictures of a page to a browser window's width.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
@@ -77,6 +79,8 @@ block2 = "0.6"
 # The link under the pointer in the browser pane, which Tauri has no way to.
 webview2-com = "0.38"
 windows-core = "0.61"
+# The memory stream WebView2 writes a picture of the agent's page into.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The browser pane's find and the link under the pointer, which Tauri has no

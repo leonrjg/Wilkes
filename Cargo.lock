@@ -9725,6 +9725,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "futures-util",
  "ignore",
  "mockito",
@@ -9872,6 +9873,7 @@ dependencies = [
  "futures-util",
  "gethostname",
  "gtk",
+ "image",
  "javascriptcore-rs",
  "libc",
  "mdns-sd",
@@ -9900,6 +9902,7 @@ dependencies = [
  "wilkes-api",
  "wilkes-core",
  "wilkes-server",
+ "windows 0.61.3",
  "windows-core 0.61.2",
 ]
 

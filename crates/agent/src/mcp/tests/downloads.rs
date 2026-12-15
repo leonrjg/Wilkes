@@ -248,7 +248,7 @@ async fn browser_tools_say_so_where_there_is_no_browser() {
     );
     let reply = mcp
         .read_web_page(Parameters(ReadWebPageParams {
-            url: "https://dl.example/".to_string(),
+            url: Some("https://dl.example/".to_string()),
             max_chars: None,
         }))
         .await;
@@ -275,7 +275,7 @@ async fn a_page_read_in_the_browser_is_cut_by_characters() {
     let mcp = mcp_with_browser(root.path(), staging.path());
     let reply = mcp
         .read_web_page(Parameters(ReadWebPageParams {
-            url: "https://dl.example/article".to_string(),
+            url: Some("https://dl.example/article".to_string()),
             max_chars: Some(4),
         }))
         .await;

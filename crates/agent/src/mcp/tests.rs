@@ -9,6 +9,7 @@ use wilkes_core::types::{
     SearchStats, SourceOrigin,
 };
 
+mod browser;
 mod documents;
 mod downloads;
 mod library;
@@ -244,9 +245,10 @@ impl WorkspaceCatalog for FakeWorkspaces {
 }
 
 /// A browser that serves one file and one page, as the desktop app's
-/// would for a site that let it in.
+/// would for a site that let it in, and notes every action asked of it.
 struct FakeBrowser {
     staging: PathBuf,
+    actions: Mutex<Vec<crate::browser::BrowserAction>>,
 }
 
 #[async_trait::async_trait]
@@ -266,9 +268,9 @@ impl AgentBrowser for FakeBrowser {
         ))
     }
 
-    async fn read(&self, url: &str) -> Result<crate::browser::BrowserPage, String> {
+    async fn read(&self, url: Option<&str>) -> Result<crate::browser::BrowserPage, String> {
         Ok(crate::browser::BrowserPage {
-            url: url.to_string(),
+            url: url.unwrap_or("https://dl.example/shown").to_string(),
             title: "Full text".to_string(),
             text: "é".repeat(10),
         })
@@ -284,6 +286,49 @@ impl AgentBrowser for FakeBrowser {
             html: "<p>Full text</p>".to_string(),
         })
     }
+
+    async fn elements(
+        &self,
+        query: Option<&str>,
+        limit: usize,
+    ) -> Result<crate::browser::BrowserElements, String> {
+        let all: Vec<_> = (1..=3)
+            .map(|n| crate::browser::BrowserElement {
+                reference: format!("e{n}"),
+                role: "link".to_string(),
+                name: format!("Link {n}"),
+                value: None,
+                href: Some(format!("https://dl.example/{n}")),
+                checked: None,
+                disabled: false,
+                in_view: true,
+            })
+            .filter(|element| query.is_none_or(|query| element.name.contains(query)))
+            .collect();
+        Ok(crate::browser::BrowserElements {
+            url: "https://dl.example/shown".to_string(),
+            title: "Links".to_string(),
+            total: all.len(),
+            elements: all.into_iter().take(limit).collect(),
+        })
+    }
+
+    async fn act(
+        &self,
+        action: crate::browser::BrowserAction,
+    ) -> Result<crate::browser::ActionOutcome, String> {
+        self.actions.lock().unwrap().push(action);
+        Ok(crate::browser::ActionOutcome {
+            url: "https://dl.example/next".to_string(),
+            title: "Next".to_string(),
+            navigated: true,
+            download: None,
+        })
+    }
+
+    async fn screenshot(&self) -> Result<Vec<u8>, String> {
+        Ok(b"\x89PNG".to_vec())
+    }
 }
 
 fn mcp_with_browser(root: &Path, staging: &Path) -> WilkesMcp {
@@ -294,6 +339,7 @@ fn mcp_with_browser(root: &Path, staging: &Path) -> WilkesMcp {
     )
     .with_browser(Some(Arc::new(FakeBrowser {
         staging: staging.to_path_buf(),
+        actions: Mutex::default(),
     })))
 }
 

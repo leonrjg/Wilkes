@@ -2858,8 +2858,8 @@ impl AgentBrowser for ShowingBrowser {
         Err(format!("not downloaded in a test: {url}"))
     }
 
-    async fn read(&self, url: &str) -> Result<crate::browser::BrowserPage, String> {
-        Err(format!("not read in a test: {url}"))
+    async fn read(&self, url: Option<&str>) -> Result<crate::browser::BrowserPage, String> {
+        Err(format!("not read in a test: {url:?}"))
     }
 
     async fn render(
@@ -2875,6 +2875,25 @@ impl AgentBrowser for ShowingBrowser {
                 html: html.clone(),
             })
             .ok_or_else(|| format!("the browser has no page at {url}"))
+    }
+
+    async fn elements(
+        &self,
+        _query: Option<&str>,
+        _limit: usize,
+    ) -> Result<crate::browser::BrowserElements, String> {
+        Err("no elements listed in a test".to_string())
+    }
+
+    async fn act(
+        &self,
+        action: crate::browser::BrowserAction,
+    ) -> Result<crate::browser::ActionOutcome, String> {
+        Err(format!("not done in a test: {action:?}"))
+    }
+
+    async fn screenshot(&self) -> Result<Vec<u8>, String> {
+        Err("no picture taken in a test".to_string())
     }
 }
 
