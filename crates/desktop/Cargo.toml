@@ -77,10 +77,10 @@ block2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 # The link under the pointer in the browser pane, which Tauri has no way to.
-webview2-com = "0.38"
-windows-core = "0.61"
+webview2-com = "0.39"
+windows-core = "0.62"
 # The memory stream WebView2 writes a picture of the agent's page into.
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The browser pane's find and the link under the pointer, which Tauri has no
