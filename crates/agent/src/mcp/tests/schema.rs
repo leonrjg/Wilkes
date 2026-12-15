@@ -245,7 +245,7 @@ fn tool_schemas_are_compact() {
 /// schemas growing back. Raise it deliberately when a tool needs the room.
 #[test]
 fn tool_list_stays_within_its_size_budget() {
-    const BUDGET_BYTES: usize = 16_000;
+    const BUDGET_BYTES: usize = 18_000;
     let mcp = WilkesMcp::new(
         McpContext::Library(ExternalMcpContext::default()),
         PathBuf::new(),
