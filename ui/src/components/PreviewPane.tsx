@@ -169,8 +169,8 @@ export default function PreviewPane({ standalone = false }: PreviewPaneProps) {
     const start = leftElement.getBoundingClientRect().left;
     const span = leftElement.getBoundingClientRect().width + rightElement.getBoundingClientRect().width;
     handle.setPointerCapture(pointerId);
-    // A docked browser pane would take the pointer as the drag crossed it.
-    useBrowserStore.getState().setHeld(true);
+    // A docked browser pane would take the pointer from the drag as it crossed it.
+    const releaseHold = useBrowserStore.getState().acquireHold();
     document.body.style.cursor = "col-resize";
     const move = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== pointerId || span <= 0) return;
@@ -182,7 +182,7 @@ export default function PreviewPane({ standalone = false }: PreviewPaneProps) {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", finish);
       handle.removeEventListener("pointercancel", finish);
-      useBrowserStore.getState().setHeld(false);
+      releaseHold();
       document.body.style.cursor = "";
     };
     handle.addEventListener("pointermove", move);

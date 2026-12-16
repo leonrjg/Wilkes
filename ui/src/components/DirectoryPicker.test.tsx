@@ -553,4 +553,24 @@ describe("DirectoryPicker index coverage", () => {
     ).toContain("all 40");
   });
 
+  it("holds docked browser panes while the new-folder dialog is open and dismisses on Escape or backdrop click", async () => {
+    const { useBrowserStore } = await import("../stores/useBrowserStore");
+    useBrowserStore.setState({ holdCount: 0, held: false });
+    renderWithToasts();
+
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(useBrowserStore.getState().held).toBe(true);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(useBrowserStore.getState().held).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    const dialog = screen.getByRole("dialog");
+    expect(useBrowserStore.getState().held).toBe(true);
+    fireEvent.mouseDown(dialog.parentElement!);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(useBrowserStore.getState().held).toBe(false);
+  });
 });

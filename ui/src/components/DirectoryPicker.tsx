@@ -10,6 +10,7 @@ import { useFileDragStore } from "../stores/useFileDragStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useSemanticStore } from "../stores/useSemanticStore";
 import { useTidyStore } from "../stores/useTidyStore";
+import { useBrowserHold } from "../stores/useBrowserStore";
 import { useActiveWorkspaceReadOnly } from "../stores/useWorkspaceStore";
 import { Tooltip } from "@leonrjg/wilkes-reader";
 import { DirectoryTree, isStrictAncestor, parentPath } from "./DirectoryTree";
@@ -236,6 +237,20 @@ export default function DirectoryPicker({
     path: string;
     name: string;
   } | null>(null);
+
+  useBrowserHold(createTarget !== null || renameTarget !== null);
+
+  useEffect(() => {
+    if (!createTarget && !renameTarget) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      if (createTarget) setCreateTarget(null);
+      if (renameTarget) setRenameTarget(null);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [createTarget, renameTarget]);
 
   const displayDirs = useMemo(
     () => configuredLibraryRoots({ directory, favorites, recentDirs }),
@@ -675,7 +690,12 @@ export default function DirectoryPicker({
       )}
 
       {createTarget && (
-        <div className="fixed inset-0 z-[160] flex items-center justify-center bg-black/35 px-4">
+        <div
+          className="fixed inset-0 z-[160] flex items-center justify-center bg-black/35 px-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setCreateTarget(null);
+          }}
+        >
           <form
             role="dialog"
             aria-modal="true"
@@ -730,7 +750,12 @@ export default function DirectoryPicker({
       )}
 
       {renameTarget && (
-        <div className="fixed inset-0 z-[160] flex items-center justify-center bg-black/35 px-4">
+        <div
+          className="fixed inset-0 z-[160] flex items-center justify-center bg-black/35 px-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setRenameTarget(null);
+          }}
+        >
           <form
             role="dialog"
             aria-modal="true"

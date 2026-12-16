@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FileText } from "react-feather";
 import { loadFullCover, loadThumbnail, watchVisibility } from "../lib/covers";
+import { useBrowserHold } from "../stores/useBrowserStore";
 import { fileName } from "./DocumentEntryRow";
 
 type CoverLoader = (path: string, signal: AbortSignal) => Promise<string>;
@@ -122,6 +123,7 @@ interface ImageViewerProps {
 /** One picture, as large as the window allows, over everything else. Closed
  *  by a click anywhere or by Escape. */
 export function ImageViewer({ src, failed, label, onClose, referrerPolicy }: ImageViewerProps) {
+  useBrowserHold(true);
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();

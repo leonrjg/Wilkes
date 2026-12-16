@@ -42,6 +42,7 @@ describe("BrowserPane", () => {
       url: null,
       title: null,
       loading: false,
+      holdCount: 0,
       held: false,
       darkenLightPages: true,
       finding: false,
@@ -140,19 +141,46 @@ describe("BrowserPane", () => {
     expect(api.browserPaneShow).toHaveBeenCalledWith("user", "https://arxiv.org", expect.anything(), expect.anything());
   });
 
-  it("steps aside while the page holds the pointer, once the webview exists", async () => {
+  it("steps aside while the page holds the pointer or a modal is open, once the webview exists", async () => {
     useBrowserStore.setState({ request: { url: "https://example.org/" } });
     await act(async () => {
       render(<BrowserPane />);
     });
+    let release!: () => void;
     await act(async () => {
-      useBrowserStore.getState().setHeld(true);
+      release = useBrowserStore.getState().acquireHold();
     });
     expect(api.browserPaneSetVisible).toHaveBeenLastCalledWith("user", false);
     await act(async () => {
-      useBrowserStore.getState().setHeld(false);
+      release();
     });
     expect(api.browserPaneSetVisible).toHaveBeenLastCalledWith("user", true);
+  });
+
+  it("keeps the integration maker's browser visible while docked panes are held", async () => {
+    const { useMakerBrowserStore } = await import("../stores/useBrowserStore");
+    useMakerBrowserStore.setState({ paneOpen: true, request: { url: "https://example.org/" } });
+    await act(async () => {
+      render(<BrowserPane kind="maker" />);
+    });
+    let release!: () => void;
+    await act(async () => {
+      release = useBrowserStore.getState().acquireHold();
+    });
+    expect(api.browserPaneSetVisible).not.toHaveBeenCalledWith("maker", false);
+    await act(async () => {
+      release();
+    });
+  });
+
+  it("immediately hides a docked webview that finishes initializing while already held", async () => {
+    const release = useBrowserStore.getState().acquireHold();
+    useBrowserStore.setState({ request: { url: "https://example.org/" } });
+    await act(async () => {
+      render(<BrowserPane />);
+    });
+    expect(api.browserPaneSetVisible).toHaveBeenCalledWith("user", false);
+    release();
   });
 
   it("shows the agent's webview where the agent left it, and only hides it on close", async () => {

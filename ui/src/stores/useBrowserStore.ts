@@ -26,9 +26,11 @@ interface BrowserStore {
   url: string | null;
   title: string | null;
   loading: boolean;
-  /** A drag in the page is in progress, and the native panes must step aside
-   *  for it to keep the pointer. The window's, so held in the user's store and
-   *  read from there by every pane. */
+  /** A drag or modal in the page is active, and the docked native panes must
+   *  step aside for it to keep the pointer and stay visible above the webview.
+   *  The window's, so held in the user's store and read from there by every
+   *  docked pane. Reference-counted so overlapping holds do not release early. */
+  holdCount: number;
   held: boolean;
   /** In dark mode, darken pages that come out light, as the reader darkens its
    *  own. On by default; the pane's own switch, for a page the lightness check
@@ -49,7 +51,9 @@ interface BrowserStore {
   togglePane: () => void;
   closePane: () => void;
   applyPageEvent: (event: BrowserPageEvent) => void;
-  setHeld: (held: boolean) => void;
+  /** Acquire a hold that hides docked native browser panes until the returned
+   *  release callback is called (idempotent). */
+  acquireHold: () => () => void;
   toggleDarkening: () => void;
   clearDownloads: () => void;
   closeFind: () => void;
@@ -67,6 +71,7 @@ const createBrowserStore = () => create<BrowserStore>((set, get) => ({
   url: null,
   title: null,
   loading: false,
+  holdCount: 0,
   held: false,
   darkenLightPages: true,
   downloads: [],
@@ -129,7 +134,21 @@ const createBrowserStore = () => create<BrowserStore>((set, get) => ({
         break;
     }
   },
-  setHeld: (held) => set({ held }),
+  acquireHold: () => {
+    set((state) => {
+      const holdCount = state.holdCount + 1;
+      return { holdCount, held: true };
+    });
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      set((state) => {
+        const holdCount = Math.max(0, state.holdCount - 1);
+        return { holdCount, held: holdCount > 0 };
+      });
+    };
+  },
   toggleDarkening: () => set((state) => ({ darkenLightPages: !state.darkenLightPages })),
   clearDownloads: () => set({ downloads: [] }),
   closeFind: () => set({ finding: false }),
@@ -154,6 +173,15 @@ export function browserStoreFor(kind: BrowserPaneKind) {
   if (kind === "agent") return useAgentBrowserStore;
   if (kind === "maker") return useMakerBrowserStore;
   return useBrowserStore;
+}
+
+/** Hide docked native browser panes while `active` is true (e.g. while a modal
+ *  dialog covers the window). Safe for nested or concurrent modals. */
+export function useBrowserHold(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    return useBrowserStore.getState().acquireHold();
+  }, [active]);
 }
 
 /** Keep `kind`'s store following its pane's page for as long as the window

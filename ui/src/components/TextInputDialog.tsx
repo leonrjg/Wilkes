@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useBrowserHold } from "../stores/useBrowserStore";
 
 interface TextInputDialogProps {
   open: boolean;
@@ -25,6 +26,7 @@ export function TextInputDialog({
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(initialValue);
+  useBrowserHold(open);
 
   useLayoutEffect(() => {
     if (!open) return;

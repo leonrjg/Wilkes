@@ -62,7 +62,7 @@ describe("SearchBar", () => {
     render(<SearchBar sourceSlot={<MockSourceSlot />} />);
     const input = screen.getByPlaceholderText("Search…");
     expect(input).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Search current directory" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "All roots" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByText(/^All$/i)).not.toBeInTheDocument();
     expect(screen.getByTestId("source-slot")).toBeInTheDocument();
   });
@@ -139,7 +139,7 @@ describe("SearchBar", () => {
     expect(inputSizer?.firstElementChild).toHaveClass("pr-1");
     expect(searchField).toHaveClass("min-w-0", "flex-1");
     expect(inputSizer?.nextElementSibling).toBe(clearButton);
-    expect(screen.getByRole("button", { name: "Search current directory" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All roots" })).toBeInTheDocument();
   });
 
   it("toggles regex option", () => {
@@ -286,12 +286,12 @@ describe("SearchBar", () => {
     fireEvent.change(screen.getByPlaceholderText("Search…"), { target: { value: "here" } });
     act(() => vi.advanceTimersByTime(300));
     searchMock.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "Search current directory" }));
+    fireEvent.click(screen.getByRole("button", { name: "All roots" }));
 
     expect(searchMock).toHaveBeenCalledWith(
       expect.objectContaining({ scope: { type: "corpus" }, root: "/test/dir" }),
     );
-    expect(screen.getByRole("button", { name: "Search all directories" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "This folder" })).toHaveAttribute("aria-pressed", "false");
   });
 
   it("queues a semantic search and triggers indexing when no index is ready", () => {
@@ -306,7 +306,7 @@ describe("SearchBar", () => {
     useSettingsStore.setState({ preferSemantic: true } as any);
 
     render(<SearchBar sourceSlot={<MockSourceSlot />} />);
-    fireEvent.click(screen.getByRole("button", { name: "Search current directory" }));
+    fireEvent.click(screen.getByRole("button", { name: "All roots" }));
     fireEvent.change(screen.getByPlaceholderText("Search…"), { target: { value: "semantic query" } });
     act(() => {
       vi.advanceTimersByTime(300);
@@ -399,5 +399,37 @@ describe("SearchBar", () => {
     expect(searchMock).not.toHaveBeenCalled();
     expect(ensureCurrentRootIndexed).not.toHaveBeenCalled();
     expect(deferSemanticSearch).not.toHaveBeenCalled();
+  });
+
+  it("renders the searching spinner inside the search field container without shifting it", () => {
+    useSearchStore.setState({ searching: true });
+    render(<SearchBar sourceSlot={<MockSourceSlot />} />);
+
+    const input = screen.getByPlaceholderText("Search…");
+    const searchField = input.parentElement!.parentElement!;
+    const status = screen.getByRole("status", { name: "Searching" });
+
+    expect(searchField.contains(status)).toBe(true);
+  });
+
+  it("supports Escape to clear, Enter to search immediately, and ArrowDown to move into results", () => {
+    const searchMock = vi.fn();
+    const clearResults = vi.fn();
+    const onMoveToResults = vi.fn();
+    useSearchStore.setState({ search: searchMock, clearResults });
+
+    render(<SearchBar sourceSlot={<MockSourceSlot />} onMoveToResults={onMoveToResults} />);
+    const input = screen.getByPlaceholderText("Search…");
+
+    fireEvent.change(input, { target: { value: "immediate" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(searchMock).toHaveBeenCalledWith(expect.objectContaining({ pattern: "immediate" }));
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(onMoveToResults).toHaveBeenCalledOnce();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input).toHaveValue("");
+    expect(clearResults).toHaveBeenCalledOnce();
   });
 });

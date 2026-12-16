@@ -18,6 +18,7 @@ import {
   useCatalogueStore,
 } from "../stores/useCatalogueStore";
 import { Tooltip } from "@leonrjg/wilkes-reader";
+import { useBrowserHold } from "../stores/useBrowserStore";
 import { ImageViewer } from "./DocumentCover";
 
 function formatBytes(bytes: number): string {
@@ -123,6 +124,7 @@ function WorkDetails({
   const titleId = useId();
   const closeButton = useRef<HTMLButtonElement>(null);
   const [imageFailed, setImageFailed] = useState(false);
+  useBrowserHold(true);
   const source = useCatalogueStore(
     (s) => s.providerOptions.find((option) => option.provider === provider)?.name ?? provider,
   );

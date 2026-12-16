@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect, type ReactNode } from "react"
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { BookOpen, Bookmark, Cloud, Cpu, Share2, Globe, MessageSquare, Settings as SettingsIcon, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Loader, Plus } from "react-feather";
 import SearchBar from "./components/SearchBar";
-import ResultList from "./components/ResultList";
+import ResultList, { type ResultListHandle } from "./components/ResultList";
 import PreviewPane from "./components/PreviewPane";
 import BookmarksPane from "./components/BookmarksPane";
 import ChatPane from "./components/ChatPane";
@@ -60,6 +60,24 @@ interface DockedPane {
   children: ReactNode;
 }
 
+const IS_MAC =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+const MOD_LABEL = IS_MAC ? "⌘" : "Ctrl+";
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'));
+}
+
+function hasVisibleModal(): boolean {
+  return Array.from(document.querySelectorAll('[role="dialog"]')).some(
+    (element) => !element.closest(".hidden"),
+  );
+}
+
 export default function App() {
   useGlobalEvents();
   useMissingDocumentsOffer();
@@ -72,6 +90,8 @@ export default function App() {
   // The folder tree answers where a drag from outside the application is
   // pointing, so a dropped file lands in the folder it was dropped on.
   const fileTreeRef = useRef<FileTreeHandle>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const resultListRef = useRef<ResultListHandle>(null);
   const loadBookmarks = useBookmarksStore((s) => s.load);
   const loadSavedWorks = useSavedWorksStore((s) => s.load);
   const openBookmarksPane = useBookmarksStore((s) => s.openPane);
@@ -172,6 +192,7 @@ export default function App() {
     direction: 1 | -1;
     minWidth: number;
     maxWidth: number;
+    releaseHold: () => void;
   } | null>(null);
 
   useEffect(() => {
@@ -435,11 +456,12 @@ export default function App() {
   }, []);
 
   const handleMouseUp = useCallback(() => {
+    const releaseHold = resizeRef.current?.releaseHold;
     resizeRef.current = null;
     document.removeEventListener("mousemove", handleMouseMove);
     document.removeEventListener("mouseup", handleMouseUp);
     document.body.style.cursor = "";
-    useBrowserStore.getState().setHeld(false);
+    releaseHold?.();
   }, [handleMouseMove]);
 
   const startResize = useCallback(
@@ -458,6 +480,8 @@ export default function App() {
     }) =>
     (e: React.MouseEvent) => {
       e.preventDefault();
+      // The browser pane would take the pointer from the drag as it crossed it.
+      const releaseHold = useBrowserStore.getState().acquireHold();
       resizeRef.current = {
         startX: e.clientX,
         startWidth: width,
@@ -465,12 +489,11 @@ export default function App() {
         direction,
         minWidth,
         maxWidth,
+        releaseHold,
       };
       document.addEventListener("mousemove", handleMouseMove);
       document.addEventListener("mouseup", handleMouseUp);
       document.body.style.cursor = "col-resize";
-      // The browser pane would take the pointer from the drag as it crossed it.
-      useBrowserStore.getState().setHeld(true);
     },
     [handleMouseMove, handleMouseUp],
   );
@@ -479,6 +502,8 @@ export default function App() {
     return () => {
       document.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseup", handleMouseUp);
+      resizeRef.current?.releaseHold();
+      resizeRef.current = null;
     };
   }, [handleMouseMove, handleMouseUp]);
 
@@ -524,6 +549,108 @@ export default function App() {
   const chatPanesShown = chatPanesVisible && chatPanes.length > 0;
   const cataloguePanesShown = cataloguePanesVisible && cataloguePanes.length > 0;
 
+  const focusSearch = useCallback(() => {
+    if (headerCollapsed) {
+      setHeaderCollapsed(false);
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      });
+    } else {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    }
+  }, [headerCollapsed]);
+
+  const focusResults = useCallback(() => {
+    if (sidebarCollapsed) {
+      setSidebarCollapsed(false);
+      requestAnimationFrame(() => resultListRef.current?.focusList());
+    } else {
+      resultListRef.current?.focusList();
+    }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const mod = event.metaKey || event.ctrlKey;
+      const modalOpen = settingsOpen || hasVisibleModal();
+
+      if (mod && !event.shiftKey && !event.altKey && event.key === ",") {
+        if (!modalOpen || settingsOpen) {
+          event.preventDefault();
+          setSettingsOpen((open) => !open);
+        }
+        return;
+      }
+
+      if (modalOpen) return;
+
+      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        focusSearch();
+        return;
+      }
+
+      if (!mod && !event.altKey && event.key === "/" && !isEditableTarget(event.target)) {
+        event.preventDefault();
+        focusSearch();
+        return;
+      }
+
+      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b" && !isEditableTarget(event.target)) {
+        event.preventDefault();
+        setSidebarCollapsed((collapsed) => !collapsed);
+        return;
+      }
+
+      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "w") {
+        const viewerState = useViewerStore.getState();
+        const tab = activeViewerTab(viewerState);
+        if (tab) {
+          event.preventDefault();
+          viewerState.closeTab(tab.id);
+        }
+        return;
+      }
+
+      if (mod && !event.shiftKey && !event.altKey && event.key >= "1" && event.key <= "9") {
+        const viewerState = useViewerStore.getState();
+        const paneTabs = viewerState.focusedPaneId
+          ? viewerState.tabs.filter((tab) => tab.paneId === viewerState.focusedPaneId)
+          : [];
+        if (paneTabs.length > 0) {
+          const digit = Number(event.key);
+          const target = digit === 9 ? paneTabs[paneTabs.length - 1] : paneTabs[digit - 1];
+          if (target) {
+            event.preventDefault();
+            viewerState.activateTab(target.id);
+          }
+        }
+        return;
+      }
+
+      if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "Tab") {
+        const viewerState = useViewerStore.getState();
+        const paneTabs = viewerState.focusedPaneId
+          ? viewerState.tabs.filter((tab) => tab.paneId === viewerState.focusedPaneId)
+          : [];
+        if (paneTabs.length > 1) {
+          const current = activeViewerTab(viewerState);
+          const index = current ? paneTabs.findIndex((tab) => tab.id === current.id) : 0;
+          const delta = event.shiftKey ? -1 : 1;
+          const next = paneTabs[(index + delta + paneTabs.length) % paneTabs.length];
+          event.preventDefault();
+          viewerState.activateTab(next.id);
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [focusSearch, settingsOpen]);
+
   const handleChatButtonClick = () => {
     if (chatPanesShown) {
       hideChatPanes();
@@ -534,6 +661,7 @@ export default function App() {
 
   const settingsSlot = (
     <>
+      <div aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border-main)]" />
       {isTauri && (
         <div className="inline-flex rounded border border-[var(--border-main)] overflow-hidden">
           <Tooltip content="Ask the documents">
@@ -607,7 +735,12 @@ export default function App() {
             }
           }}
           aria-label="Bookmarks"
-          className="w-[32px] h-[32px] flex items-center justify-center rounded bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-all border border-[var(--border-main)] hover:border-[var(--border-strong)]"
+          aria-pressed={bookmarksPaneOpen}
+          className={`w-[32px] h-[32px] flex items-center justify-center rounded bg-[var(--bg-active)] transition-all border border-[var(--border-main)] ${
+            bookmarksPaneOpen
+              ? "text-[var(--accent-blue)] shadow-inner"
+              : "text-[var(--text-muted)] hover:text-[var(--text-main)] hover:border-[var(--border-strong)]"
+          }`}
         >
           <Bookmark size={14} fill={bookmarksPaneOpen ? "currentColor" : "none"} />
         </button>
@@ -752,7 +885,8 @@ export default function App() {
           )}
         </div>
       )}
-      <Tooltip content="Settings">
+      <div aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border-main)]" />
+      <Tooltip content={`Settings (${MOD_LABEL},)`}>
         <button
           onClick={() => setSettingsOpen(true)}
           aria-label="Settings"
@@ -904,6 +1038,7 @@ export default function App() {
     const startY = event.clientY;
     let active = false;
     let shown: number | null = null;
+    let releaseHold: (() => void) | null = null;
 
     const aim = (x: number) => {
       const landing = paneLanding(side, key, x);
@@ -921,7 +1056,8 @@ export default function App() {
       setPaneDrag(null);
       if (active) {
         document.body.style.cursor = "";
-        useBrowserStore.getState().setHeld(false);
+        releaseHold?.();
+        releaseHold = null;
       }
     };
     const cancelPointer = (e: PointerEvent) => {
@@ -945,7 +1081,7 @@ export default function App() {
         active = true;
         document.body.style.cursor = "grabbing";
         // The browser pane would take the pointer from the drag as it crossed it.
-        useBrowserStore.getState().setHeld(true);
+        releaseHold = useBrowserStore.getState().acquireHold();
       }
       aim(e.clientX);
     };
@@ -1059,7 +1195,12 @@ export default function App() {
         />
       )}
       <div id="search-header" className={headerCollapsed ? "hidden" : "shrink-0"}>
-        <SearchBar sourceSlot={sourceSlot} settingsSlot={settingsSlot} />
+        <SearchBar
+          sourceSlot={sourceSlot}
+          settingsSlot={settingsSlot}
+          inputRef={searchInputRef}
+          onMoveToResults={focusResults}
+        />
       </div>
       <div className="relative h-0 shrink-0">
         <button
@@ -1093,6 +1234,7 @@ export default function App() {
           style={{ width: `${sidebarWidth}px`, minWidth: "200px" }}
         >
           <ResultList
+            listRef={resultListRef}
             fileTreeRef={fileTreeRef}
             filterText={fileFilterText}
             onFilterTextChange={setFileFilterText}
@@ -1115,16 +1257,18 @@ export default function App() {
         )}
 
         <div className="relative w-0 shrink-0">
-          <button
-            type="button"
-            aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-            aria-expanded={!sidebarCollapsed}
-            aria-controls="file-sidebar"
-            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-            className="absolute left-0 top-1/2 z-30 flex h-12 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-[var(--border-strong)] bg-[var(--bg-sidebar)] text-[var(--text-muted)] shadow-sm transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-main)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-blue)]"
-          >
-            {sidebarCollapsed ? <ChevronRight size={12} /> : <ChevronLeft size={12} />}
-          </button>
+          <Tooltip content={sidebarCollapsed ? `Show sidebar (${MOD_LABEL}B)` : `Hide sidebar (${MOD_LABEL}B)`}>
+            <button
+              type="button"
+              aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="file-sidebar"
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              className="absolute left-0 top-1/2 z-30 flex h-12 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-[var(--border-strong)] bg-[var(--bg-sidebar)] text-[var(--text-muted)] shadow-sm transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-main)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-blue)]"
+            >
+              {sidebarCollapsed ? <ChevronRight size={12} /> : <ChevronLeft size={12} />}
+            </button>
+          </Tooltip>
         </div>
 
         {dockSide("Left")}

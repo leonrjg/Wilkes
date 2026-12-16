@@ -12,7 +12,7 @@ import { api } from "../services";
 import type { CustomIntegrationConfig, ManifestSummary, ProbeReport } from "../lib/types";
 import { confirmDialog } from "../lib/utils/dialog";
 import type { MakerPickState, MakerPreview, MakerPreviewField, MakerRole } from "../services/api";
-import { useBrowserPageEvents, useMakerBrowserStore } from "../stores/useBrowserStore";
+import { useBrowserHold, useBrowserPageEvents, useMakerBrowserStore } from "../stores/useBrowserStore";
 import {
   MAKER_FIELDS,
   makerEditing,
@@ -103,6 +103,7 @@ export default function IntegrationMaker({
   onSave,
   saveLabel = "Save",
 }: IntegrationMakerProps) {
+  useBrowserHold(true);
   useBrowserPageEvents("maker");
   const url = useMakerBrowserStore((s) => s.url);
   const loading = useMakerBrowserStore((s) => s.loading);

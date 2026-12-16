@@ -505,6 +505,7 @@ function FileTree({
       >
         <button
           type="button"
+          data-list-row="true"
           aria-label={`${open ? "Collapse" : "Expand"} folder ${folder.name}`}
           title={folder.path}
           onClick={() => toggle(folder.path)}

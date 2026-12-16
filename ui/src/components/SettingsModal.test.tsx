@@ -865,4 +865,29 @@ describe("SettingsModal", () => {
       }),
     );
   });
+
+  it("closes on Escape and backdrop click, and holds docked browser panes while open", async () => {
+    const { useBrowserStore } = await import("../stores/useBrowserStore");
+    useBrowserStore.setState({ holdCount: 0, held: false });
+    const onClose = vi.fn();
+
+    let rerender!: ReturnType<typeof render>["rerender"];
+    await act(async () => {
+      ({ rerender } = render(<SettingsModal {...defaultProps} isOpen={true} onClose={onClose} />));
+    });
+
+    expect(useBrowserStore.getState().held).toBe(true);
+
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    fireEvent.mouseDown(dialog.parentElement!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      rerender(<SettingsModal {...defaultProps} isOpen={false} onClose={onClose} />);
+    });
+    expect(useBrowserStore.getState().held).toBe(false);
+  });
 });

@@ -6,6 +6,7 @@ import { useTidyStore } from "../stores/useTidyStore";
 import { useSearchStore } from "../stores/useSearchStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useViewerStore } from "../stores/useViewerStore";
+import { useBrowserHold } from "../stores/useBrowserStore";
 import { fileName } from "./DocumentEntryRow";
 import { useToasts } from "./Toast";
 
@@ -78,6 +79,7 @@ function groupBySuggestion(
 export default function TidyUpDialog() {
   const folder = useTidyStore((state) => state.folder);
   const close = useTidyStore((state) => state.close);
+  useBrowserHold(folder !== null);
   const { addToast } = useToasts();
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [choices, setChoices] = useState<Record<string, Choice>>({});

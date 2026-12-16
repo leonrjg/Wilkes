@@ -1,7 +1,7 @@
 // The docked browser. The page only lays out a placeholder (the stage); the
 // desktop shell keeps a native webview over its rectangle. That webview sits
-// above everything the page draws -- a menu or a dialog that overlaps the pane
-// is hidden under it -- which is accepted rather than worked around.
+// above everything the page draws, so drags and open modals hold docked panes
+// aside (`useBrowserHold` / `acquireHold`) while they are active.
 //
 // The same pane shows the agent's browser (`kind="agent"`): the webview MCP
 // tools fetch and read pages in, which exists whether or not this pane is open.
@@ -85,8 +85,10 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
   const url = useStore((s) => s.url);
   const title = useStore((s) => s.title);
   const loading = useStore((s) => s.loading);
-  // A drag in the window: every pane steps aside for it.
-  const held = useBrowserStore((s) => s.held);
+  // A drag or modal in the window: docked panes step aside for it. The
+  // integration maker's own browser sits inside its modal and stays visible.
+  const windowHeld = useBrowserStore((s) => s.held);
+  const held = kind !== "maker" && windowHeld;
   const closePane = useStore((s) => s.closePane);
   const darkenLightPages = useStore((s) => s.darkenLightPages);
   const toggleDarkening = useStore((s) => s.toggleDarkening);
@@ -139,6 +141,9 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
       .browserPaneShow?.(kind, null, boundsOf(element), backgroundOf(pane))
       .then(() => {
         created.current = true;
+        if (useBrowserStore.getState().held) {
+          api.browserPaneSetVisible?.(kind, false).catch((e) => console.error("browser pane: could not step aside", e));
+        }
       })
       .catch((e) => console.error("browser pane: could not show the agent's browser", e));
   }, [hasAgentPage, kind]);
@@ -152,6 +157,9 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
     show()
       .then(() => {
         created.current = true;
+        if (kind !== "maker" && useBrowserStore.getState().held) {
+          api.browserPaneSetVisible?.(kind, false).catch((e) => console.error("browser pane: could not step aside", e));
+        }
       })
       .catch((e) => console.error("browser pane: could not open", request.url, e));
   }, [request, kind]);

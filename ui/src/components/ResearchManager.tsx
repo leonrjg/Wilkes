@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { Edit2, Tag as TagIcon, Trash2, X } from "react-feather";
 import { api } from "../services";
 import { useResearchStore } from "../stores/useResearchStore";
+import { useBrowserHold } from "../stores/useBrowserStore";
 import { TextInputDialog } from "./TextInputDialog";
 
 export function ResearchManager({ open, onClose }: { open: boolean; onClose: () => void }) {
+  useBrowserHold(open);
   const [tab, setTab] = useState<"tags" | "collections">("collections");
   const store = useResearchStore();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -22,6 +24,17 @@ export function ResearchManager({ open, onClose }: { open: boolean; onClose: () 
     if (!open) return;
     store.load().catch((e) => setError(String(e)));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!open || renamingTag) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, renamingTag, onClose]);
 
   if (!open) return null;
 
@@ -67,7 +80,12 @@ export function ResearchManager({ open, onClose }: { open: boolean; onClose: () 
 
   return (
     <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/50" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <section className="flex h-[min(720px,86vh)] w-[min(920px,92vw)] flex-col rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] shadow-2xl">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="Document organization"
+        className="flex h-[min(720px,86vh)] w-[min(920px,92vw)] flex-col rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] shadow-2xl"
+      >
         <header className="flex items-center gap-2 border-b border-[var(--border-main)] px-4 py-3">
           <h2 className="flex-1 text-sm font-semibold text-[var(--text-main)]">Document organization</h2>
           <button onClick={onClose} aria-label="Close"><X size={18} /></button>

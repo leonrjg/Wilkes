@@ -9,6 +9,7 @@ describe("useBrowserStore", () => {
       url: null,
       title: null,
       loading: false,
+      holdCount: 0,
       held: false,
     });
   });
@@ -151,6 +152,27 @@ describe("whether the agent's browser is in use", () => {
     // Done browsing, but what it left there is still for the user to see.
     expect(useAgentBrowserStore.getState().busy).toBe(false);
     expect(agentBrowserInUse(useAgentBrowserStore.getState())).toBe(true);
+  });
+});
+
+describe("useBrowserStore hold reference counting", () => {
+  beforeEach(() => {
+    useBrowserStore.setState({ holdCount: 0, held: false });
+  });
+
+  it("stays held until every acquired hold is released and ignores duplicate releases", () => {
+    const releaseA = useBrowserStore.getState().acquireHold();
+    expect(useBrowserStore.getState()).toMatchObject({ holdCount: 1, held: true });
+
+    const releaseB = useBrowserStore.getState().acquireHold();
+    expect(useBrowserStore.getState()).toMatchObject({ holdCount: 2, held: true });
+
+    releaseA();
+    releaseA(); // idempotent
+    expect(useBrowserStore.getState()).toMatchObject({ holdCount: 1, held: true });
+
+    releaseB();
+    expect(useBrowserStore.getState()).toMatchObject({ holdCount: 0, held: false });
   });
 });
 

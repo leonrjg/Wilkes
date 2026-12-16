@@ -30,6 +30,7 @@ import { isTauri } from "../services";
 import type { AgentBackend, MetadataSourcePreference } from "../lib/types";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useChatStore } from "../stores/useChatStore";
+import { useBrowserHold } from "../stores/useBrowserStore";
 
 const CHAT_BACKENDS: { value: AgentBackend; label: string }[] = [
   { value: "ClaudeCode", label: "Claude Code" },
@@ -301,6 +302,24 @@ export default function SettingsModal({
   const [activeTab, setActiveTab] = useState<SettingsTab>("interface");
   const [tabFilter, setTabFilter] = useState("");
   const panelsRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useBrowserHold(isOpen);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const otherDialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(
+        (element) => element !== dialogRef.current && !element.closest(".hidden"),
+      );
+      if (otherDialogs.length > 0) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
+
   const visibleTabGroups = SETTINGS_TAB_GROUPS.map((group) => ({
     ...group,
     tabs: group.tabs.filter((tab) => isTauri || !tab.desktopOnly),
@@ -786,14 +805,26 @@ export default function SettingsModal({
   );
 
   return (
-    <div className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4${isOpen ? "" : " hidden"}`}>
-      <div className="bg-[var(--bg-app)] border border-[var(--border-main)] rounded-xl shadow-2xl w-full max-w-3xl h-[800px] max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-200">
+    <div
+      className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4${isOpen ? "" : " hidden"}`}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        className="bg-[var(--bg-app)] border border-[var(--border-main)] rounded-xl shadow-2xl w-full max-w-3xl h-[800px] max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-200"
+      >
         <div className="flex items-center justify-between px-4 py-2.5 border-b border-[var(--border-main)]">
           <h2 className="text-base font-semibold text-[var(--text-main)] flex items-center gap-2">
             <span className="text-[var(--text-dim)] text-lg"><Tool /></span> Settings
           </h2>
           <button
             onClick={onClose}
+            aria-label="Close settings"
             className="text-[var(--text-dim)] hover:text-[var(--text-main)] transition-colors p-1"
           >
             ✕

@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { matchSorter, rankings } from "match-sorter";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -416,6 +416,10 @@ function isSelected(row: Row, selectedMatch: MatchRef | null): boolean {
   );
 }
 
+export interface ResultListHandle {
+  focusList: () => void;
+}
+
 interface Props {
   onMatchClick: (ref: MatchRef) => void;
   onFileClick: (path: string) => void;
@@ -431,6 +435,7 @@ interface Props {
    *  in from outside the application — can be tracked and dropped by the same
    *  hit test as a drag within the tree. Absent where no tree is drawn. */
   fileTreeRef?: React.Ref<FileTreeHandle>;
+  listRef?: React.Ref<ResultListHandle>;
 }
 
 export default function ResultList({
@@ -443,6 +448,7 @@ export default function ResultList({
   documentDetails,
   documentAccessory,
   fileTreeRef,
+  listRef,
 }: Props) {
   const results = useSearchStore((s) => s.results);
   const stats = useSearchStore((s) => s.stats);
@@ -490,9 +496,11 @@ export default function ResultList({
   const readOnly = useActiveWorkspaceReadOnly();
 
   const parentRef = useRef<HTMLDivElement>(null);
+  const fileListContainerRef = useRef<HTMLDivElement>(null);
   const sortMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [expandedFiles, setExpandedFiles] = useState<Set<number>>(new Set());
+  const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
   const [showOmittedFiles, setShowOmittedFiles] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
@@ -512,7 +520,8 @@ export default function ResultList({
 
   useEffect(() => {
     if (results.length === 0) setExpandedFiles(new Set());
-  }, [results.length]);
+    setFocusedRowIndex(null);
+  }, [results]);
 
   useEffect(() => {
     if (searching) {
@@ -658,6 +667,91 @@ export default function ResultList({
     });
   };
 
+  const activateResultRow = (row: Row) => {
+    if (row.kind === "file" || row.kind === "field_match") {
+      onFileClick(row.path);
+    } else if (row.kind === "expand") {
+      expandFile(row.fileIndex);
+    } else {
+      onMatchClick({
+        path: row.path,
+        origin: row.match.origin,
+        text_range: row.match.text_range ?? undefined,
+      });
+    }
+  };
+
+  const focusFirstFileListRow = () => {
+    const first = fileListContainerRef.current?.querySelector<HTMLButtonElement>('button[data-list-row="true"]');
+    first?.focus();
+  };
+
+  useImperativeHandle(listRef, () => ({
+    focusList: () => {
+      if (hasQuery) {
+        parentRef.current?.focus();
+        if (rows.length > 0) {
+          setFocusedRowIndex(0);
+          rowVirtualizer.scrollToIndex?.(0, { align: "auto" });
+        }
+      } else {
+        focusFirstFileListRow();
+      }
+    },
+  }));
+
+  const handleFileListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const container = fileListContainerRef.current;
+    if (!container) return;
+    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('button[data-list-row="true"]'));
+    if (buttons.length === 0) return;
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (current < 0 && event.target !== container) return;
+    event.preventDefault();
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? buttons.length - 1
+          : event.key === "ArrowDown"
+            ? current < 0 ? 0 : Math.min(buttons.length - 1, current + 1)
+            : current <= 0 ? 0 : current - 1;
+    buttons[next]?.focus();
+  };
+
+  const handleSearchResultsKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (rows.length === 0) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      const next = focusedRowIndex === null ? 0 : Math.min(rows.length - 1, focusedRowIndex + 1);
+      setFocusedRowIndex(next);
+      rowVirtualizer.scrollToIndex?.(next, { align: "auto" });
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      const next = focusedRowIndex === null ? rows.length - 1 : Math.max(0, focusedRowIndex - 1);
+      setFocusedRowIndex(next);
+      rowVirtualizer.scrollToIndex?.(next, { align: "auto" });
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setFocusedRowIndex(0);
+      rowVirtualizer.scrollToIndex?.(0, { align: "auto" });
+    } else if (event.key === "End") {
+      event.preventDefault();
+      const last = rows.length - 1;
+      setFocusedRowIndex(last);
+      rowVirtualizer.scrollToIndex?.(last, { align: "auto" });
+    } else if (event.key === "Enter") {
+      const targetIndex = focusedRowIndex ?? 0;
+      const row = rows[targetIndex];
+      if (!row) return;
+      event.preventDefault();
+      activateResultRow(row);
+    } else if (event.key === "Escape") {
+      setFocusedRowIndex(null);
+    }
+  };
+
   const contentMatchCount = results.reduce((n, fm) => n + fm.matches.length, 0);
   const totalCount = results.reduce(
     (n, fm) => n + fm.matches.length + (fm.field_matches?.length ?? 0),
@@ -758,6 +852,16 @@ export default function ResultList({
             placeholder="Filter files..."
             value={filterText}
             onChange={(e) => onFilterTextChange(e.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                focusFirstFileListRow();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                if (filterText) onFilterTextChange("");
+                else event.currentTarget.blur();
+              }
+            }}
             className="flex-1 min-w-0 bg-transparent border-none outline-none text-[11px] text-[var(--text-main)] placeholder-[var(--text-dim)]"
           />
           {filterText && (
@@ -838,7 +942,11 @@ export default function ResultList({
             onExit={exitSelectionMode}
           />
         )}
-        <div className="flex-1 overflow-y-auto">
+        <div
+          ref={fileListContainerRef}
+          onKeyDown={handleFileListKeyDown}
+          className="flex-1 overflow-y-auto"
+        >
           {fileTreeEnabled && !documents && directory ? (
             <FileTree
               ref={fileTreeRef}
@@ -1088,7 +1196,13 @@ export default function ResultList({
       )}
 
       <div className="flex-1 overflow-hidden relative">
-        <div ref={parentRef} className="h-full overflow-y-auto">
+        <div
+          ref={parentRef}
+          tabIndex={0}
+          aria-label="Search results"
+          onKeyDown={handleSearchResultsKeyDown}
+          className="h-full overflow-y-auto outline-none"
+        >
         {rows.length === 0 && !searching && (
           <div className="text-[var(--text-dim)] text-sm p-4 text-center">
             {stats ? "No results" : "Type to search"}
@@ -1122,11 +1236,14 @@ export default function ResultList({
           >
             {rowVirtualizer.getVirtualItems().map((virtualRow) => {
               const row = rows[virtualRow.index];
+              const keyboardFocused = focusedRowIndex === virtualRow.index;
               return (
                 <div
                   key={virtualRow.key}
                   data-index={virtualRow.index}
+                  data-keyboard-focused={keyboardFocused ? "true" : undefined}
                   ref={rowVirtualizer.measureElement}
+                  className={keyboardFocused ? "ring-1 ring-inset ring-[var(--accent-blue)]" : undefined}
                 >
                   {row.kind === "file" ? (
                     <FileHeader

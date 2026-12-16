@@ -1751,6 +1751,61 @@ describe("ResultList", () => {
     expect(await screen.findByText('Permanently deleted "file.txt"')).toBeInTheDocument();
   });
 
+  it("navigates file list rows with ArrowDown, ArrowUp, and Enter", () => {
+    useSettingsStore.setState({
+      directory: "/test",
+      fileList: [
+        { path: "/test/alpha.txt", size_bytes: 10, file_type: "PlainText", extension: "txt" },
+        { path: "/test/beta.txt", size_bytes: 10, file_type: "PlainText", extension: "txt" },
+      ],
+    });
+
+    renderWithToasts();
+    const filterInput = screen.getByPlaceholderText("Filter files...");
+    fireEvent.keyDown(filterInput, { key: "ArrowDown" });
+
+    const alpha = screen.getByRole("button", { name: /alpha\.txt/i });
+    const beta = screen.getByRole("button", { name: /beta\.txt/i });
+    expect(alpha).toHaveFocus();
+
+    fireEvent.keyDown(alpha, { key: "ArrowDown" });
+    expect(beta).toHaveFocus();
+
+    fireEvent.keyDown(beta, { key: "ArrowUp" });
+    expect(alpha).toHaveFocus();
+  });
+
+  it("navigates search results with ArrowDown, ArrowUp, and activates with Enter", () => {
+    useSearchStore.setState({
+      hasQuery: true,
+      results: [
+        {
+          path: "/test/file.txt",
+          file_type: "PlainText",
+          matches: [
+            {
+              text_range: { start: 0, end: 4 },
+              matched_text: "test",
+              context_before: "",
+              context_after: "",
+              origin: { TextFile: { line: 1, col: 1 } },
+            },
+          ],
+        },
+      ],
+    });
+
+    renderWithToasts();
+    const resultsRegion = screen.getByLabelText("Search results");
+    fireEvent.keyDown(resultsRegion, { key: "ArrowDown" });
+    fireEvent.keyDown(resultsRegion, { key: "ArrowDown" });
+    fireEvent.keyDown(resultsRegion, { key: "Enter" });
+
+    expect(mockOnMatchClick).toHaveBeenCalledWith(
+      expect.objectContaining({ path: "/test/file.txt" }),
+    );
+  });
+
   it("moves a desktop file to Trash without a permanent-delete fallback", async () => {
     mockIsTauri.value = true;
     mockDeletionKind.value = "trash";

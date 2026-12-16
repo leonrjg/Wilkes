@@ -925,4 +925,115 @@ describe("App", () => {
       expect(openFile).not.toHaveBeenCalled();
     });
   });
+
+  describe("global keyboard shortcuts", () => {
+    it("focuses and uncollapses search on Cmd/Ctrl+K and /", async () => {
+      await act(async () => {
+        render(
+          <ToastProvider>
+            <App />
+          </ToastProvider>,
+        );
+      });
+
+      const input = screen.getByPlaceholderText("Search…");
+      fireEvent.click(screen.getByRole("button", { name: "Hide search bar" }));
+      expect(document.getElementById("search-header")).toHaveClass("hidden");
+
+      const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+        cb(0);
+        return 0;
+      });
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      expect(document.getElementById("search-header")).not.toHaveClass("hidden");
+      expect(input).toHaveFocus();
+
+      (input as HTMLElement).blur();
+      fireEvent.keyDown(document.body, { key: "/" });
+      expect(input).toHaveFocus();
+      raf.mockRestore();
+    });
+
+    it("toggles the sidebar on Cmd/Ctrl+B and settings on Cmd/Ctrl+,", async () => {
+      await act(async () => {
+        render(
+          <ToastProvider>
+            <App />
+          </ToastProvider>,
+        );
+      });
+
+      (document.activeElement as HTMLElement | null)?.blur();
+      expect(document.getElementById("file-sidebar")).not.toHaveClass("hidden");
+      fireEvent.keyDown(document.body, { key: "b", ctrlKey: true });
+      expect(document.getElementById("file-sidebar")).toHaveClass("hidden");
+      fireEvent.keyDown(document.body, { key: "b", ctrlKey: true });
+      expect(document.getElementById("file-sidebar")).not.toHaveClass("hidden");
+
+      expect(screen.queryByTestId("settings-modal")).not.toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: ",", metaKey: true });
+      expect(screen.getByTestId("settings-modal")).toBeInTheDocument();
+
+      // Workspace shortcuts do not fire while settings is open.
+      fireEvent.keyDown(document.body, { key: "b", ctrlKey: true });
+      expect(document.getElementById("file-sidebar")).not.toHaveClass("hidden");
+
+      fireEvent.keyDown(document.body, { key: ",", metaKey: true });
+      expect(screen.queryByTestId("settings-modal")).not.toBeInTheDocument();
+    });
+
+    it("switches tabs on Cmd/Ctrl+1..9 and Ctrl+Tab, and closes the active tab on Cmd/Ctrl+W", async () => {
+      const activateTab = vi.fn();
+      const closeTab = vi.fn();
+
+      await act(async () => {
+        render(
+          <ToastProvider>
+            <App />
+          </ToastProvider>,
+        );
+      });
+
+      act(() => {
+        useViewerStore.setState({
+          panes: [{ id: "pane-1", activeTabId: "tab-1" }],
+          focusedPaneId: "pane-1",
+          tabs: [
+            { id: "tab-1", paneId: "pane-1", path: "/test/a.txt", history: [], historyIndex: 0 },
+            { id: "tab-2", paneId: "pane-1", path: "/test/b.txt", history: [], historyIndex: 0 },
+            { id: "tab-3", paneId: "pane-1", path: "/test/c.txt", history: [], historyIndex: 0 },
+          ] as any,
+          activateTab,
+          closeTab,
+        });
+      });
+
+      fireEvent.keyDown(document.body, { key: "2", metaKey: true });
+      expect(activateTab).toHaveBeenLastCalledWith("tab-2");
+
+      fireEvent.keyDown(document.body, { key: "9", metaKey: true });
+      expect(activateTab).toHaveBeenLastCalledWith("tab-3");
+
+      fireEvent.keyDown(document.body, { key: "Tab", ctrlKey: true });
+      expect(activateTab).toHaveBeenLastCalledWith("tab-2");
+
+      fireEvent.keyDown(document.body, { key: "w", metaKey: true });
+      expect(closeTab).toHaveBeenCalledWith("tab-1");
+    });
+
+    it("reflects open state on the Bookmarks toggle button with aria-pressed", async () => {
+      await act(async () => {
+        render(
+          <ToastProvider>
+            <App />
+          </ToastProvider>,
+        );
+      });
+
+      const bookmarksButton = screen.getByRole("button", { name: "Bookmarks" });
+      expect(bookmarksButton).toHaveAttribute("aria-pressed", "false");
+      fireEvent.click(bookmarksButton);
+      expect(bookmarksButton).toHaveAttribute("aria-pressed", "true");
+    });
+  });
 });

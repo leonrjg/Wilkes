@@ -102,6 +102,7 @@ export function DocumentEntryRow({
   const row = (
     <button
       type="button"
+      data-list-row="true"
       onClick={onClick}
       onContextMenu={onContextMenu}
       {...drag}

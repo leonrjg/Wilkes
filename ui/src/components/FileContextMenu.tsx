@@ -9,6 +9,7 @@ import { useChatStore } from "../stores/useChatStore";
 import { useSearchStore } from "../stores/useSearchStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useViewerStore } from "../stores/useViewerStore";
+import { useBrowserHold } from "../stores/useBrowserStore";
 import { ContextMenu, useContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { DirectoryTree } from "./DirectoryTree";
 import { fileName } from "./DocumentEntryRow";
@@ -89,6 +90,20 @@ export function useFileContextMenu({ entryForPath }: UseFileContextMenuOptions =
     root: string;
     roots: string[];
   } | null>(null);
+
+  useBrowserHold(renameTarget !== null || moveTarget !== null);
+
+  useEffect(() => {
+    if (!renameTarget && !moveTarget) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      if (renameTarget) setRenameTarget(null);
+      if (moveTarget) setMoveTarget(null);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [renameTarget, moveTarget]);
 
   useEffect(() => {
     if (!renameTarget) return;
@@ -252,7 +267,12 @@ export function useFileContextMenu({ entryForPath }: UseFileContextMenuOptions =
   };
 
   const renameDialog = renameTarget && (
-    <div className="fixed inset-0 z-[160] flex items-center justify-center bg-black/35 px-4">
+    <div
+      className="fixed inset-0 z-[160] flex items-center justify-center bg-black/35 px-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) setRenameTarget(null);
+      }}
+    >
       <form
         role="dialog"
         aria-modal="true"
@@ -317,7 +337,12 @@ export function useFileContextMenu({ entryForPath }: UseFileContextMenuOptions =
   );
 
   const moveDialog = moveTarget && (
-    <div className="fixed inset-0 z-[160] flex items-center justify-center bg-black/35 px-4">
+    <div
+      className="fixed inset-0 z-[160] flex items-center justify-center bg-black/35 px-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) setMoveTarget(null);
+      }}
+    >
       <form
         role="dialog"
         aria-modal="true"

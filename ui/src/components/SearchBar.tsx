@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from "react";
-import { Search, Database, Check, Clock, Globe, Trash2, X } from "react-feather";
+import { Database, Check, Clock, Folder, Layers, Loader, Trash2, X } from "react-feather";
 import { useSearchStore } from "../stores/useSearchStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useSemanticStore } from "../stores/useSemanticStore";
@@ -11,6 +11,8 @@ import { useResearchStore } from "../stores/useResearchStore";
 interface Props {
   sourceSlot: React.ReactNode;
   settingsSlot?: React.ReactNode;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+  onMoveToResults?: () => void;
 }
 
 /** History rows name the mode a search actually ran in, in the words the
@@ -22,7 +24,7 @@ const SEARCH_MODE_LABELS: Record<SearchMode, string> = {
   Hybrid: "Combined",
 };
 
-export default function SearchBar({ sourceSlot, settingsSlot }: Props) {
+export default function SearchBar({ sourceSlot, settingsSlot, inputRef: externalInputRef, onMoveToResults }: Props) {
   const search = useSearchStore((s) => s.search);
   const deferSemanticSearch = useSearchStore((s) => s.deferSemanticSearch);
   const searching = useSearchStore((s) => s.searching);
@@ -60,7 +62,8 @@ export default function SearchBar({ sourceSlot, settingsSlot }: Props) {
   const deleteHistory = useResearchStore((s) => s.deleteHistory);
   const clearHistory = useResearchStore((s) => s.clearHistory);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const internalInputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = externalInputRef ?? internalInputRef;
   const prevSemanticReady = useRef(semanticReady);
   const prevFilterKey = useRef(`${selectedCollectionId ?? ""}|${selectedTagId ?? ""}`);
   const replayQueryRef = useRef<SearchQuery | null>(null);
@@ -269,11 +272,11 @@ export default function SearchBar({ sourceSlot, settingsSlot }: Props) {
   return (
     <div className="flex flex-col gap-1 p-2 border-b border-[var(--border-main)] bg-[var(--bg-app)]">
       {/* Top row: toggles + pattern */}
-      <div className="flex min-w-0 items-center gap-2">
-        <Toggle tooltip="Regular expression" active={isRegex} onToggle={handleToggleRegex}>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <Toggle tooltip="Regular expression" ariaLabel="Regular expression" active={isRegex} onToggle={handleToggleRegex}>
           <span className="font-mono text-[10px] w-4">.*</span>
         </Toggle>
-        <Toggle tooltip="Case sensitive" active={caseSensitive} onToggle={handleToggleCaseSensitive}>
+        <Toggle tooltip="Case sensitive" ariaLabel="Case sensitive" active={caseSensitive} onToggle={handleToggleCaseSensitive}>
           <span className="text-[11px] font-bold tracking-tight">Aa</span>
         </Toggle>
         <Toggle
@@ -307,13 +310,6 @@ export default function SearchBar({ sourceSlot, settingsSlot }: Props) {
           </div>
         </Toggle>
 
-        {searching && (
-          <span className="text-xs text-[var(--accent-blue)] animate-pulse flex items-center gap-1.5">
-            <Search size={12} className="animate-spin" />
-            <span>searching…</span>
-          </span>
-        )}
-
         <div className="flex min-w-0 flex-1 items-center rounded border border-[var(--border-main)] bg-[var(--bg-input)] transition-colors focus-within:ring-1 focus-within:ring-[var(--accent-blue)]">
           <div className="relative min-w-0 max-w-full flex-shrink overflow-hidden">
             <span
@@ -327,6 +323,27 @@ export default function SearchBar({ sourceSlot, settingsSlot }: Props) {
               type="text"
               value={pattern}
               onChange={(e) => setPattern(e.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  if (historyOpen) {
+                    setHistoryOpen(false);
+                  } else if (pattern) {
+                    handleResetSearch();
+                  } else {
+                    inputRef.current?.blur();
+                  }
+                } else if (event.key === "ArrowDown" && onMoveToResults) {
+                  event.preventDefault();
+                  onMoveToResults();
+                } else if (event.key === "Enter" && pattern.trim()) {
+                  if (debounceRef.current) {
+                    clearTimeout(debounceRef.current);
+                    debounceRef.current = null;
+                  }
+                  triggerSearch(pattern, undefined, "user");
+                }
+              }}
               placeholder="Search…"
               className="absolute inset-0 min-w-0 w-full bg-transparent py-1.5 pl-3 text-sm text-[var(--text-main)] outline-none placeholder:text-[var(--text-dim)]"
               spellCheck={false}
@@ -354,17 +371,36 @@ export default function SearchBar({ sourceSlot, settingsSlot }: Props) {
             }}
             onDoubleClick={() => inputRef.current?.select()}
           />
-          <Tooltip content={searchAll ? "Search current directory" : "Search all directories"}>
+          {searching && (
+            <span
+              role="status"
+              aria-label="Searching"
+              className="mr-1.5 inline-flex flex-shrink-0 items-center gap-1 text-[11px] text-[var(--accent-blue)] animate-pulse"
+            >
+              <Loader size={12} className="animate-spin" aria-hidden="true" />
+              <span className="hidden sm:inline">Searching…</span>
+            </span>
+          )}
+          <Tooltip
+            content={
+              searchAll
+                ? "Searching all roots — click to search only this folder"
+                : "Searching this folder — click to search all roots"
+            }
+          >
             <button
               type="button"
               onClick={handleToggleAll}
-              aria-label={searchAll ? "Search current directory" : "Search all directories"}
+              aria-label={searchAll ? "All roots" : "This folder"}
               aria-pressed={searchAll}
-              className={`mr-1 inline-flex flex-shrink-0 rounded p-1 transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] ${
-                searchAll ? "bg-[var(--accent-blue-muted)] text-[var(--accent-blue)]" : "text-[var(--text-dim)]"
+              className={`mr-1 inline-flex h-6 flex-shrink-0 items-center gap-1 rounded px-1.5 text-[11px] font-medium transition-colors ${
+                searchAll
+                  ? "bg-[var(--accent-blue-muted)] text-[var(--accent-blue)] hover:opacity-90"
+                  : "bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--text-main)]"
               }`}
             >
-              <Globe size={14} />
+              {searchAll ? <Layers size={11} aria-hidden="true" /> : <Folder size={11} aria-hidden="true" />}
+              <span>{searchAll ? "All roots" : "This folder"}</span>
             </button>
           </Tooltip>
         </div>
