@@ -270,7 +270,7 @@ describe("SettingsModal", () => {
     }
   });
 
-  it("groups Chat and Models under Generation", async () => {
+  it("groups Chat and LLM models under Generation", async () => {
     await act(async () => {
       render(<SettingsModal {...defaultProps} />);
     });
@@ -279,13 +279,13 @@ describe("SettingsModal", () => {
     expect(generationSection).not.toBeNull();
     expect(within(generationSection!).getByRole("button", { name: "Chat" })).toBeInTheDocument();
     expect(
-      within(generationSection!).getByRole("button", { name: "Generation Models" }),
+      within(generationSection!).getByRole("button", { name: "LLM models" }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Generation Models" }));
+    fireEvent.click(screen.getByRole("button", { name: "LLM models" }));
     expect(screen.getByTestId("generation-panel")).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Semantic Search Models" }));
+    fireEvent.click(screen.getByRole("button", { name: "Embedding models" }));
     expect(screen.getByTestId("semantic-panel")).toBeVisible();
   });
 
@@ -352,17 +352,64 @@ describe("SettingsModal", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("greater than zero");
   });
 
-  it("restores the saved max file size when the field is left empty", async () => {
+  it.each(["", "-1", "2.5"])("explains why max file size %s is not saved", async (value) => {
     await act(async () => {
       render(<SettingsModal {...defaultProps} />);
     });
 
     const input = screen.getByLabelText("Max file size (MB)");
-    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.change(input, { target: { value } });
     fireEvent.blur(input);
 
-    expect(input).toHaveValue(1);
     expect(mockApi.updateSettings).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("whole number of megabytes, or 0 for no limit");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+
+    // Typing again clears the complaint, and a valid size is saved.
+    mockApi.updateSettings.mockImplementation(async (patch: any) => ({ ...mockSettings, ...patch }));
+    fireEvent.change(input, { target: { value: "3" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.blur(input);
+    await waitFor(() => {
+      expect(mockApi.updateSettings).toHaveBeenCalledWith({ max_file_size: 3 * 1024 * 1024 });
+    });
+  });
+
+  it("says when the max file size could not be saved", async () => {
+    mockApi.updateSettings.mockRejectedValueOnce(new Error("disk full"));
+    await act(async () => {
+      render(<SettingsModal {...defaultProps} />);
+    });
+    const input = screen.getByLabelText("Max file size (MB)");
+    fireEvent.change(input, { target: { value: "9" } });
+    fireEvent.blur(input);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save max file size");
+    expect(input).toHaveValue(9);
+  });
+
+  it("filters the sidebar by tab names and the settings on each page", async () => {
+    await act(async () => {
+      render(<SettingsModal {...defaultProps} />);
+    });
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+
+    fireEvent.change(search, { target: { value: "models" } });
+    expect(screen.getByRole("button", { name: "Embedding models" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "LLM models" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Logs" })).not.toBeInTheDocument();
+
+    // A control's label finds its page, and the page is opened.
+    fireEvent.change(search, { target: { value: "gitignore" } });
+    expect(screen.getByRole("button", { name: "Files and extensions" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Interface" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Respect .gitignore files").closest("[data-settings-panel]")).toHaveClass("block");
+
+    fireEvent.change(search, { target: { value: "zzzz nothing" } });
+    expect(screen.getByText(/No settings match/)).toBeInTheDocument();
+
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(search).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Interface" })).toBeInTheDocument();
   });
 
   it("configures the file list as a collapsible folder tree", async () => {
@@ -660,7 +707,7 @@ describe("SettingsModal", () => {
     await act(async () => {
       render(<SettingsModal {...defaultProps} />);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Semantic Search Models" }));
+    fireEvent.click(screen.getByRole("button", { name: "Embedding models" }));
     expect(screen.getByText("On this computer")).toBeInTheDocument();
     // No address, nothing to turn on.
     expect(screen.getByLabelText("Embed on another Wilkes")).toBeDisabled();
@@ -736,6 +783,7 @@ describe("SettingsModal", () => {
       fireEvent.click(applyBtn);
     });
     expect(mockApi.updateSettings).toHaveBeenCalled();
+    expect(screen.getByText("Settings saved")).toBeInTheDocument();
   });
 
   it("gates HyDE on generation readiness and persists PRF as a complete retrieval object", async () => {

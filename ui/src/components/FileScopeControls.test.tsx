@@ -63,4 +63,34 @@ describe("FileScopeControls", () => {
     expect(useResearchStore.getState().selectedCollectionId).toBe("saved");
     expect(useResearchStore.getState().draftCollectionExpression).toBeNull();
   });
+
+  it("adds field conditions from chips, selecting the value to type over", () => {
+    render(<FileScopeControls matchCount={0} />);
+    fireEvent.click(screen.getByRole("button", { name: "Create collection" }));
+    const box = screen.getByRole("textbox", { name: "Collection expression" }) as HTMLTextAreaElement;
+
+    fireEvent.click(screen.getByRole("button", { name: "Add citation_count condition" }));
+    expect(box).toHaveValue("citation_count > 10");
+    expect(box).toHaveFocus();
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("10");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add title condition" }));
+    expect(box).toHaveValue('citation_count > 10 && title.contains("word")');
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("word");
+
+    // An expression waiting on an operator is not given a second one.
+    fireEvent.change(box, { target: { value: "citation_count > 10 ||" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add file_type condition" }));
+    expect(box).toHaveValue('citation_count > 10 || file_type == "pdf"');
+  });
+
+  it("shows the expression syntax on request", () => {
+    render(<FileScopeControls matchCount={0} />);
+    fireEvent.click(screen.getByRole("button", { name: "Create collection" }));
+    const toggle = screen.getByRole("button", { name: "Syntax help" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Hide syntax" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/Tags are matched by id/)).toBeInTheDocument();
+  });
 });

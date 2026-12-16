@@ -1615,6 +1615,55 @@ describe("PreviewPane", () => {
     expect(screen.queryByText("related.txt")).not.toBeInTheDocument();
   });
 
+  it("offers the side panels from one menu for a narrow pane", async () => {
+    (api.relatedDocuments as any).mockResolvedValueOnce([
+      { path: "/narrow-docs/related.txt", file_type: "PlainText", size_bytes: 7, extension: "txt", score: 0.88 },
+    ]);
+    // Paths of its own: related documents are cached per document.
+    useSettingsStore.setState({ directory: "/narrow-docs" });
+    useSemanticStore.setState({
+      readyForCurrentRoot: true,
+      indexStatus: {
+        indexed_files: 2,
+        total_chunks: 4,
+        built_at: 456,
+        build_duration_ms: 10,
+        engine: "Candle",
+        model_id: "model",
+        dimension: 2,
+        root_path: "/narrow-docs",
+        db_size_bytes: 100,
+      },
+    } as any);
+    setViewerState({
+      selectedMatch: { path: "/narrow-docs/source.txt", origin: { TextFile: { line: 1, col: 1 } } } as any,
+      previewData: {
+        Text: { content: "source", language: "text", highlight_line: 1, highlight_range: { start: 0, end: 6 } },
+      },
+    });
+
+    render(<PreviewPane />);
+    const trigger = screen.getByRole("button", { name: "Document panels" });
+    // Which of the two shows is the header's width, not the window's.
+    expect(trigger.closest('[class~="@xl:hidden"]')).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Show related documents" }).closest('[class~="@xl:flex"]')).toHaveClass("hidden");
+    expect(trigger.closest('[class~="@container"]')).not.toBeNull();
+
+    fireEvent.click(trigger);
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getByRole("menuitemradio", { name: "Topics" })).toBeEnabled();
+    // No DOI, no citation graph to offer.
+    expect(within(menu).queryByRole("menuitemradio", { name: "Citation graph" })).not.toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Related documents" }));
+    await waitFor(() => expect(screen.getByText("related.txt")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Document panels" }));
+    const reopened = screen.getByRole("menu");
+    expect(within(reopened).getByRole("menuitemradio", { name: "Related documents" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(reopened).getByRole("menuitemradio", { name: "Related documents" }));
+    expect(screen.queryByText("related.txt")).not.toBeInTheDocument();
+  });
+
   it("opens a within-document topic cloud and surfaces its chunks as search results", async () => {
     vi.mocked(api.chunkTopics).mockResolvedValueOnce({
       topics: [

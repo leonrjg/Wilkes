@@ -10,7 +10,8 @@ import {
 } from "react";
 import { isPagedPath, isPdfPath, servesPagesOnDemand } from "../lib/documentFormats";
 import { readerLinks, readerOutline } from "../lib/surrogate";
-import { ArrowLeft, ArrowRight, ExternalLink, Check, Copy, Link2, Code, Eye, FileText, Cloud, Share2, Edit3, Save, RotateCcw } from "react-feather";
+import { ArrowLeft, ArrowRight, ExternalLink, Check, Copy, Link2, Code, Eye, FileText, Cloud, Share2, Edit3, Save, RotateCcw, Sidebar } from "react-feather";
+import { ContextMenu, useContextMenu, type ContextMenuItem } from "./ContextMenu";
 import DocumentEditor from "./DocumentEditor";
 // Everything this pane takes from the readers comes through their public
 // surface -- the same entry point Underdog will import. Reaching past it into
@@ -317,6 +318,10 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
     [colorScheme, pdfAutoZoomTargetPx, resolveLocalAsset, resolvePdfFont],
   );
   const [sidePanel, setSidePanel] = useState<ViewerSidePanel>(null);
+  const toggleSidePanel = (panel: Exclude<ViewerSidePanel, null>) =>
+    setSidePanel((current) => (current === panel ? null : panel));
+  // A pane too narrow for the panel buttons offers them from one menu.
+  const { menu: panelMenu, openMenuAt: openPanelMenuAt, closeMenu: closePanelMenu } = useContextMenu<null>();
   const [textView, setTextView] = useState<"source" | "rendered">("rendered");
   // A PDF is edited where it is read; a text document is edited as its source,
   // through the view toggle.
@@ -718,7 +723,7 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
     <div className="flex flex-col h-full min-h-0 overflow-hidden">
       <ViewerTabs standalone={standalone} paneId={paneId} />
       {/* Header */}
-      <div className="px-3 py-2 border-b border-[var(--border-main)] flex items-center gap-3 flex-shrink-0 bg-[var(--bg-header)]">
+      <div className="@container px-3 py-2 border-b border-[var(--border-main)] flex items-center gap-3 flex-shrink-0 bg-[var(--bg-header)]">
         <div className="flex items-center gap-1">
           <Tooltip content="Go back">
             <button
@@ -815,14 +820,52 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
           </div>
         </div>
 
-        {!standalone && generationReady && (
+        {!standalone && (
+          <div className="@xl:hidden">
+            <Tooltip content="Document panels">
+              <button
+                type="button"
+                aria-label="Document panels"
+                aria-haspopup="menu"
+                aria-expanded={panelMenu !== null}
+                onClick={(event) => {
+                  const bounds = event.currentTarget.getBoundingClientRect();
+                  const items: ContextMenuItem[] = [];
+                  if (generationReady) {
+                    items.push({ id: "summary", label: "Summary", checked: sidePanel === "summary", run: () => toggleSidePanel("summary") });
+                  }
+                  items.push({ id: "related", label: "Related documents", checked: sidePanel === "related", run: () => toggleSidePanel("related") });
+                  if (currentDoi) {
+                    items.push({ id: "citations", label: "Citation graph", checked: sidePanel === "citations", run: () => toggleSidePanel("citations") });
+                  }
+                  items.push({
+                    id: "topics",
+                    label: semanticReady ? "Topics" : "Topics (build the semantic index first)",
+                    checked: sidePanel === "topics",
+                    disabled: !semanticReady,
+                    run: () => toggleSidePanel("topics"),
+                  });
+                  openPanelMenuAt({ position: { x: bounds.right, y: bounds.bottom + 4 }, target: null, items, align: "end" });
+                }}
+                className={`inline-flex rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] ${
+                  sidePanel ? "bg-[var(--bg-active)] text-[var(--text-main)]" : ""
+                }`}
+              >
+                <Sidebar size={16} />
+              </button>
+            </Tooltip>
+            <ContextMenu menu={panelMenu} onClose={closePanelMenu} />
+          </div>
+        )}
+
+        {!standalone && (
+        <div className="hidden @xl:flex items-center gap-3">
+        {generationReady && (
           <Tooltip content={sidePanel === "summary" ? "Hide summary" : "Summarize document"}>
             <button
-              onClick={() =>
-                setSidePanel((current) => (current === "summary" ? null : "summary"))
-              }
+              onClick={() => toggleSidePanel("summary")}
               aria-label={sidePanel === "summary" ? "Hide summary" : "Summarize document"}
-              className={`hidden p-1 rounded text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] md:inline-flex ${
+              className={`inline-flex p-1 rounded text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] ${
                 sidePanel === "summary"
                   ? "bg-[var(--bg-active)] text-[var(--text-main)]"
                   : ""
@@ -833,29 +876,25 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
           </Tooltip>
         )}
 
-        {!standalone && <Tooltip content={sidePanel === "related" ? "Hide related documents" : "Show related documents"}>
+        <Tooltip content={sidePanel === "related" ? "Hide related documents" : "Show related documents"}>
           <button
-            onClick={() =>
-              setSidePanel((current) => (current === "related" ? null : "related"))
-            }
+            onClick={() => toggleSidePanel("related")}
             aria-label={sidePanel === "related" ? "Hide related documents" : "Show related documents"}
-            className={`hidden p-1 rounded text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] md:inline-flex ${
+            className={`inline-flex p-1 rounded text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] ${
               sidePanel === "related" ? "bg-[var(--bg-active)] text-[var(--text-main)]" : ""
             }`}
           >
             <Link2 size={16} />
           </button>
-        </Tooltip>}
+        </Tooltip>
 
-        {!standalone && currentDoi && (
+        {currentDoi && (
           <Tooltip content={sidePanel === "citations" ? "Hide citation graph" : "Show citation graph"}>
             <button
               type="button"
-              onClick={() =>
-                setSidePanel((current) => (current === "citations" ? null : "citations"))
-              }
+              onClick={() => toggleSidePanel("citations")}
               aria-label={sidePanel === "citations" ? "Hide citation graph" : "Show citation graph"}
-              className={`hidden rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] md:inline-flex ${
+              className={`inline-flex rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] ${
                 sidePanel === "citations" ? "bg-[var(--bg-active)] text-[var(--text-main)]" : ""
               }`}
             >
@@ -864,7 +903,7 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
           </Tooltip>
         )}
 
-        {!standalone && <Tooltip
+        <Tooltip
           content={
             semanticReady
               ? sidePanel === "topics"
@@ -876,17 +915,13 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
           <button
             type="button"
             disabled={!semanticReady}
-            onClick={() =>
-              setSidePanel((current) =>
-                current === "topics" ? null : "topics",
-              )
-            }
+            onClick={() => toggleSidePanel("topics")}
             aria-label={
               sidePanel === "topics"
                 ? "Hide document topics"
                 : "Show document topics"
             }
-            className={`hidden rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] disabled:opacity-40 md:inline-flex ${
+            className={`inline-flex rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] disabled:opacity-40 ${
               sidePanel === "topics"
                 ? "bg-[var(--bg-active)] text-[var(--text-main)]"
                 : ""
@@ -894,7 +929,9 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
           >
             <Cloud size={16} />
           </button>
-        </Tooltip>}
+        </Tooltip>
+        </div>
+        )}
 
         {(isRenderableFile || canEdit) && (
           <Tooltip content={viewToggleLabel}>

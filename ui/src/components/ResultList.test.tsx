@@ -640,6 +640,37 @@ describe("ResultList", () => {
     expect(mockUpdateSettings).toHaveBeenCalledWith({ file_sort_key: "reading_order" });
   });
 
+  it("marks the current sort and moves through the menu with arrow keys", async () => {
+    renderWithToasts();
+    const trigger = screen.getByRole("button", { name: "Sort and column visibility" });
+    fireEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Sort and column visibility" });
+
+    const name = within(menu).getByRole("menuitemradio", { name: "Name" });
+    expect(name).toHaveAttribute("aria-checked", "true");
+    expect(within(menu).getByRole("menuitemradio", { name: "Title" })).toHaveAttribute("aria-checked", "false");
+    await waitFor(() => expect(name).toHaveFocus());
+
+    fireEvent.keyDown(name, { key: "ArrowDown" });
+    const title = within(menu).getByRole("menuitemradio", { name: "Title" });
+    expect(title).toHaveFocus();
+    // Across to the row's "Show" box, and down that column.
+    fireEvent.keyDown(title, { key: "ArrowLeft" });
+    expect(within(menu).getByRole("checkbox", { name: "Show Title column" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(within(menu).getByRole("checkbox", { name: "Show Author column" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(within(menu).getByRole("menuitemradio", { name: "Author" })).toHaveFocus();
+    // Up from the first choice wraps to the last.
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(within(menu).getByRole("menuitemradio", { name: "Reading order" })).toHaveFocus();
+
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
   it("toggles a metadata column's visibility via checkbox without changing the sort", () => {
     useSettingsStore.setState({
       fileList: [

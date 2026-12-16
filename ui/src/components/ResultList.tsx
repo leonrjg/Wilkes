@@ -1342,7 +1342,10 @@ function SortVisibilityMenu({
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      const hadFocus = menuRef.current?.contains(document.activeElement) ?? false;
+      onClose();
+      if (hadFocus) anchorRef.current?.focus({ preventScroll: true });
     };
 
     document.addEventListener("pointerdown", handlePointerDown);
@@ -1372,6 +1375,50 @@ function SortVisibilityMenu({
     setPosition({ x, y });
   }, [open, anchorRef]);
 
+  // Once placed, the keyboard is on the current sort.
+  const placed = position !== null;
+  useEffect(() => {
+    if (!open || !placed) return;
+    menuRef.current
+      ?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')
+      ?.focus({ preventScroll: true });
+  }, [open, placed]);
+
+  /** Arrow keys move along a column of the menu (the "Show" boxes or the
+   *  "Sort by" choices) and across between the two in a row. */
+  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const menu = menuRef.current;
+    const current = document.activeElement as HTMLElement | null;
+    if (!menu || !current || !menu.contains(current)) return;
+    const row = current.closest<HTMLElement>("[data-sort-row]");
+    const inShowColumn = current.matches('input[type="checkbox"]');
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const target = event.key === "ArrowLeft"
+        ? row?.querySelector<HTMLElement>('input[type="checkbox"]:not(:disabled)')
+        : row?.querySelector<HTMLElement>('[role="menuitemradio"]');
+      if (target) {
+        event.preventDefault();
+        target.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const column = Array.from(
+      menu.querySelectorAll<HTMLElement>(
+        inShowColumn ? 'input[type="checkbox"]:not(:disabled)' : '[role="menuitemradio"]',
+      ),
+    );
+    if (column.length === 0) return;
+    event.preventDefault();
+    const index = column.indexOf(current);
+    const next =
+      event.key === "Home" ? 0
+        : event.key === "End" ? column.length - 1
+          : event.key === "ArrowDown" ? (index + 1) % column.length
+            : (index <= 0 ? column.length : index) - 1;
+    column[next].focus({ preventScroll: true });
+  };
+
   if (!open) return null;
 
   return createPortal(
@@ -1379,36 +1426,64 @@ function SortVisibilityMenu({
       ref={menuRef}
       role="menu"
       aria-label="Sort and column visibility"
-      className="fixed z-[150] w-48 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] p-1 shadow-2xl"
+      onKeyDown={handleMenuKeyDown}
+      className="fixed z-[150] w-52 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] p-1 shadow-2xl"
       style={{
         left: `${position?.x ?? 0}px`,
         top: `${position?.y ?? 0}px`,
         visibility: position ? "visible" : "hidden",
       }}
     >
+      <div
+        aria-hidden="true"
+        className="flex items-center gap-1 px-2 pb-1 pt-0.5 text-[9px] font-semibold uppercase tracking-wider text-[var(--text-dim)]"
+      >
+        <span className="w-8 text-center">Show</span>
+        <span className="flex-1" />
+        <span>Sort by</span>
+      </div>
       {SORT_KEYS.map((key) => {
-        const isFilename = COLUMNLESS_SORT_KEYS.includes(key);
-        const checked = isFilename || displayFields.includes(key as FileDisplayField);
+        const columnless = COLUMNLESS_SORT_KEYS.includes(key);
+        const shown = columnless || displayFields.includes(key as FileDisplayField);
+        const active = sortKey === key;
         return (
           <div
             key={key}
-            role="menuitemradio"
-            aria-checked={sortKey === key}
-            onClick={() => onSortKeyChange(key)}
-            className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-[var(--bg-hover)] ${
-              sortKey === key ? "text-[var(--accent-blue)]" : "text-[var(--text-main)]"
-            }`}
+            data-sort-row
+            className="flex items-center gap-1 rounded-md px-2 hover:bg-[var(--bg-hover)]"
           >
-            <input
-              type="checkbox"
-              aria-label={`Show ${SORT_KEY_LABELS[key]} column`}
-              checked={checked}
-              disabled={isFilename}
-              onClick={(event) => event.stopPropagation()}
-              onChange={() => onToggleDisplayField(key as FileDisplayField)}
-              className="h-3 w-3 flex-shrink-0 rounded border-[var(--border-strong)] disabled:opacity-50"
-            />
-            <span className="flex-1 truncate">{SORT_KEY_LABELS[key]}</span>
+            <span className="flex w-8 flex-shrink-0 justify-center">
+              <input
+                type="checkbox"
+                aria-label={`Show ${SORT_KEY_LABELS[key]} column`}
+                title={columnless ? "Not a column: always the row itself" : undefined}
+                checked={shown}
+                disabled={columnless}
+                tabIndex={-1}
+                onChange={() => onToggleDisplayField(key as FileDisplayField)}
+                className="h-3 w-3 rounded border-[var(--border-strong)] disabled:opacity-40"
+              />
+            </span>
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={active}
+              tabIndex={active ? 0 : -1}
+              onClick={() => onSortKeyChange(key)}
+              className={`flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-1.5 text-left text-xs outline-none focus-visible:bg-[var(--bg-active)] ${
+                active ? "font-medium text-[var(--accent-blue)]" : "text-[var(--text-main)]"
+              }`}
+            >
+              <span className="flex-1 truncate">{SORT_KEY_LABELS[key]}</span>
+              <span
+                aria-hidden="true"
+                className={`flex h-3 w-3 flex-shrink-0 items-center justify-center rounded-full border ${
+                  active ? "border-[var(--accent-blue)]" : "border-[var(--border-strong)]"
+                }`}
+              >
+                {active && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-blue)]" />}
+              </span>
+            </button>
           </div>
         );
       })}

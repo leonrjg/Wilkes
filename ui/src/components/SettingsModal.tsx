@@ -59,6 +59,102 @@ function metadataSources(
     : [...sources, { value: stored, label: stored }];
 }
 
+type SettingsTab =
+  | "interface"
+  | "search"
+  | "library"
+  | "extensions"
+  | "integrations"
+  | "semantic-models"
+  | "semantic-chunking"
+  | "generation-chat"
+  | "generation-models"
+  | "servers"
+  | "extraction-ocr"
+  | "data"
+  | "workers"
+  | "http-requests"
+  | "logs"
+  | "technical";
+
+interface SettingsTabDef {
+  id: SettingsTab;
+  label: string;
+  accessibleLabel?: string;
+  /** Words a search should find this tab by beyond its label and the
+   *  headings and control labels on its page, which are searched as shown. */
+  keywords?: string;
+  desktopOnly?: boolean;
+}
+
+/** The sidebar, top to bottom: ungrouped tabs, then one titled group each. */
+const SETTINGS_TAB_GROUPS: { title: string | null; tabs: SettingsTabDef[] }[] = [
+  {
+    title: null,
+    tabs: [
+      { id: "interface", label: "Interface", keywords: "appearance theme dark light" },
+      { id: "search", label: "Search", keywords: "retrieval query" },
+      { id: "library", label: "Library", keywords: "metadata download" },
+      { id: "extensions", label: "Files", accessibleLabel: "Files and extensions", keywords: "extensions scanning" },
+      { id: "integrations", label: "Integrations", keywords: "providers zotero" },
+      { id: "servers", label: "Servers", accessibleLabel: "MCP and HTTP API servers", keywords: "mcp http api lan sharing remote", desktopOnly: true },
+    ],
+  },
+  {
+    title: "Semantic",
+    tabs: [
+      { id: "semantic-models", label: "Embedding models", keywords: "semantic search embeddings vectors" },
+      { id: "semantic-chunking", label: "Chunking", keywords: "chunks" },
+    ],
+  },
+  {
+    title: "Generation",
+    tabs: [
+      { id: "generation-chat", label: "Chat", keywords: "agent assistant instructions", desktopOnly: true },
+      { id: "generation-models", label: "LLM models", keywords: "generation language model summary" },
+    ],
+  },
+  {
+    title: "Extraction",
+    tabs: [
+      { id: "extraction-ocr", label: "OCR", accessibleLabel: "Optical character recognition", keywords: "images scanned text recognition" },
+    ],
+  },
+  {
+    title: "Advanced",
+    tabs: [
+      { id: "data", label: "Data", keywords: "storage index database" },
+      { id: "workers", label: "Workers", keywords: "indexing activity" },
+      { id: "logs", label: "Logs" },
+      { id: "http-requests", label: "HTTP Requests", keywords: "network" },
+      { id: "technical", label: "Raw config", accessibleLabel: "Raw settings JSON", keywords: "json editor" },
+    ],
+  },
+];
+
+/** Tabs whose label, group, keywords or page headings and control labels
+ *  hold every word of `query`, in sidebar order. A page is read from the
+ *  modal's own markup, so a setting added to a page is found with no change
+ *  here; its rendered values (log lines, the JSON editor) are not searched. */
+function settingsTabsMatching(query: string, panels: HTMLElement | null): Set<SettingsTab> {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = new Set<SettingsTab>();
+  for (const group of SETTINGS_TAB_GROUPS) {
+    for (const tab of group.tabs) {
+      const page = panels?.querySelector(`[data-settings-panel="${tab.id}"]`);
+      const pageText = page
+        ? Array.from(page.querySelectorAll("h3, h4, label, legend"), (node) => node.textContent ?? "").join(" ")
+        : "";
+      const haystack = [tab.label, tab.accessibleLabel, group.title, tab.keywords, pageText]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (words.every((word) => haystack.includes(word))) matches.add(tab.id);
+    }
+  }
+  return matches;
+}
+
 interface SettingsModalProps {
   api: SearchApi;
   isOpen: boolean;
@@ -73,6 +169,8 @@ function TechnicalSettings({ api, onUpdate }: { api: SearchApi; onUpdate: (s: Se
   const viewRef = useRef<EditorView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isDark = useSettingsStore((state) => state.colorScheme) === "dark";
 
   useEffect(() => {
@@ -134,17 +232,29 @@ function TechnicalSettings({ api, onUpdate }: { api: SearchApi; onUpdate: (s: Se
     };
   }, [api, isDark]);
 
+  useEffect(() => () => {
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+  }, []);
+
   const handleSave = async () => {
     if (!viewRef.current) return;
     const content = viewRef.current.state.doc.toString();
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+    setSaveState("saving");
     try {
       const parsed = JSON.parse(content);
       const updated = await api.updateSettings(parsed);
       onUpdate(updated);
       setError(null);
-      // Brief visual feedback could go here
+      setSaveState("saved");
+      savedTimer.current = setTimeout(() => {
+        savedTimer.current = null;
+        setSaveState("idle");
+      }, 2500);
     } catch (e: any) {
+      console.error("Saving the raw settings failed:", e);
       setError(e.toString());
+      setSaveState("idle");
     }
   };
 
@@ -152,9 +262,12 @@ function TechnicalSettings({ api, onUpdate }: { api: SearchApi; onUpdate: (s: Se
     <div className="flex flex-col h-full gap-3">
       <div className="flex items-center justify-between">
         <h3 className="text-[10px] font-medium text-[var(--text-dim)] uppercase tracking-wider">Direct JSON Editor</h3>
+        <span role="status" className="ml-auto mr-2 text-[10px] text-[var(--text-dim)]">
+          {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Settings saved" : ""}
+        </span>
         <button
           onClick={handleSave}
-          disabled={loading}
+          disabled={loading || saveState === "saving"}
           className="px-3 py-1 bg-[var(--accent-blue)] hover:bg-[var(--accent-blue-hover)] text-white text-[10px] font-bold uppercase tracking-wider rounded transition-colors disabled:opacity-50"
         >
           Apply Changes
@@ -169,7 +282,7 @@ function TechnicalSettings({ api, onUpdate }: { api: SearchApi; onUpdate: (s: Se
         <div ref={containerRef} className="absolute inset-0" />
       </div>
       {error && (
-        <div className="p-2 bg-red-900/20 border border-red-900/50 rounded text-[10px] text-red-400 font-mono break-all whitespace-pre-wrap">
+        <div role="alert" className="p-2 bg-red-900/20 border border-red-900/50 rounded text-[10px] text-red-400 font-mono break-all whitespace-pre-wrap">
           {error}
         </div>
       )}
@@ -185,25 +298,31 @@ export default function SettingsModal({
   refreshSemanticReady,
   onSettingsUpdate,
 }: SettingsModalProps) {
-  type SettingsTab =
-    | "interface"
-    | "search"
-    | "library"
-    | "extensions"
-    | "integrations"
-    | "semantic-models"
-    | "semantic-chunking"
-    | "generation-chat"
-    | "generation-models"
-    | "servers"
-    | "extraction-ocr"
-    | "data"
-    | "workers"
-    | "http-requests"
-    | "logs"
-    | "technical";
-
   const [activeTab, setActiveTab] = useState<SettingsTab>("interface");
+  const [tabFilter, setTabFilter] = useState("");
+  const panelsRef = useRef<HTMLDivElement>(null);
+  const visibleTabGroups = SETTINGS_TAB_GROUPS.map((group) => ({
+    ...group,
+    tabs: group.tabs.filter((tab) => isTauri || !tab.desktopOnly),
+  }));
+  const matchingTabs = tabFilter.trim() ? settingsTabsMatching(tabFilter, panelsRef.current) : null;
+  const shownTabGroups = visibleTabGroups
+    .map((group) => ({
+      ...group,
+      tabs: matchingTabs ? group.tabs.filter((tab) => matchingTabs.has(tab.id)) : group.tabs,
+    }))
+    .filter((group) => group.tabs.length > 0);
+  const firstShownTab = shownTabGroups[0]?.tabs[0]?.id ?? null;
+  const changeTabFilter = (value: string) => {
+    setTabFilter(value);
+    if (!value.trim()) return;
+    // The page in view follows the filter, so a search for a setting shows
+    // it without a further click.
+    const matches = settingsTabsMatching(value, panelsRef.current);
+    if (matches.has(activeTab)) return;
+    const first = visibleTabGroups.flatMap((group) => group.tabs).find((tab) => matches.has(tab.id));
+    if (first) setActiveTab(first.id);
+  };
   const chatBackendsLoaded = useChatStore((s) => s.backendsLoaded);
   const hasAvailableChatBackend = useChatStore((s) => s.hasAvailableBackend);
   const openChatPaneAndSend = useChatStore((s) => s.openPaneAndSend);
@@ -223,6 +342,8 @@ export default function SettingsModal({
   const downloadSizeRevision = useRef(0);
   const [maxFileSizeMbDraft, setMaxFileSizeMbDraft] = useState("");
   const [maxFileSizeMbDirty, setMaxFileSizeMbDirty] = useState(false);
+  const [fileSizeError, setFileSizeError] = useState<string | null>(null);
+  const fileSizeRevision = useRef(0);
   const [customInstructionsDraft, setCustomInstructionsDraft] = useState("");
   const [externalMcpStatus, setExternalMcpStatus] = useState<ExternalMcpStatus | null>(null);
   const [externalMcpRequireToken, setExternalMcpRequireToken] = useState(false);
@@ -265,6 +386,7 @@ export default function SettingsModal({
         setDownloadSizeError(null);
         setMaxFileSizeMbDraft(String(Math.round(nextSettings.max_file_size / (1024 * 1024))));
         setMaxFileSizeMbDirty(false);
+        setFileSizeError(null);
         setCustomInstructionsDraft(nextSettings.chat_custom_instructions ?? "");
         setExternalMcpRequireToken(nextSettings.external_mcp?.require_token ?? false);
         setExternalMcpBindAddress(nextSettings.external_mcp?.bind_address ?? "127.0.0.1");
@@ -441,7 +563,7 @@ export default function SettingsModal({
 
   const persistMaxFileSize = async () => {
     if (!settings || !maxFileSizeMbDirty) return;
-
+    const revision = fileSizeRevision.current;
     const megabytes = Number(maxFileSizeMbDraft);
     const bytes = megabytes * 1024 * 1024;
     if (
@@ -450,24 +572,22 @@ export default function SettingsModal({
       megabytes < 0 ||
       !Number.isSafeInteger(bytes)
     ) {
-      setMaxFileSizeMbDraft(String(Math.round(settings.max_file_size / (1024 * 1024))));
-      setMaxFileSizeMbDirty(false);
+      setFileSizeError("Enter a whole number of megabytes, or 0 for no limit.");
       return;
     }
-
-    if (bytes === settings.max_file_size) {
-      setMaxFileSizeMbDraft(String(megabytes));
-      setMaxFileSizeMbDirty(false);
-      return;
-    }
-
     try {
-      await handleUpdateSettings({ max_file_size: bytes });
-      setMaxFileSizeMbDraft(String(megabytes));
-      setMaxFileSizeMbDirty(false);
+      if (bytes !== settings.max_file_size) {
+        await handleUpdateSettings({ max_file_size: bytes });
+      }
+      if (revision === fileSizeRevision.current) {
+        setMaxFileSizeMbDraft(String(megabytes));
+        setMaxFileSizeMbDirty(false);
+        setFileSizeError(null);
+      }
     } catch {
-      setMaxFileSizeMbDraft(String(Math.round(settings.max_file_size / (1024 * 1024))));
-      setMaxFileSizeMbDirty(false);
+      if (revision === fileSizeRevision.current) {
+        setFileSizeError("Could not save max file size. Try again.");
+      }
     }
   };
 
@@ -682,74 +802,51 @@ export default function SettingsModal({
 
         <div className="flex flex-1 overflow-hidden">
           {/* Sidebar */}
-          <div className="w-40 shrink-0 border-r border-[var(--border-main)] bg-[var(--bg-sidebar)] p-2 flex flex-col gap-3 overflow-y-auto">
-            <div className="flex flex-col gap-0.5 shrink-0">
-              <TabButton id="interface" label="Interface" />
-              <TabButton id="search" label="Search" />
-              <TabButton id="library" label="Library" />
-              <TabButton id="extensions" label="Files" accessibleLabel="Files and extensions" />
-              <TabButton id="integrations" label="Integrations" />
-              {isTauri && (
-                <TabButton
-                  id="servers"
-                  label="Servers"
-                  accessibleLabel="MCP and HTTP API servers"
-                />
-              )}
-            </div>
-
-            <div className="flex flex-col gap-0.5 shrink-0">
-              <span className="px-3 py-1 text-[10px] font-bold text-[var(--text-dim)] uppercase tracking-wider">Semantic</span>
-              <TabButton
-                id="semantic-models"
-                label="Models"
-                accessibleLabel="Semantic Search Models"
-                indent
-              />
-              <TabButton id="semantic-chunking" label="Chunking" indent />
-            </div>
-
-            <div className="flex flex-col gap-0.5 shrink-0">
-              <span className="px-3 py-1 text-[10px] font-bold text-[var(--text-dim)] uppercase tracking-wider">Generation</span>
-              {isTauri && <TabButton id="generation-chat" label="Chat" indent />}
-              <TabButton
-                id="generation-models"
-                label="Models"
-                accessibleLabel="Generation Models"
-                indent
-              />
-            </div>
-
-            <div className="flex flex-col gap-0.5 shrink-0">
-              <span className="px-3 py-1 text-[10px] font-bold text-[var(--text-dim)] uppercase tracking-wider">Extraction</span>
-              <TabButton
-                id="extraction-ocr"
-                label="OCR"
-                accessibleLabel="Optical character recognition"
-                indent
-              />
-            </div>
-
-            <div className="flex flex-col gap-0.5 shrink-0">
-              <span className="px-3 py-1 text-[10px] font-bold text-[var(--text-dim)] uppercase tracking-wider">Advanced</span>
-              <TabButton id="data" label="Data" indent />
-              <TabButton id="workers" label="Workers" indent />
-              <TabButton id="logs" label="Logs" indent />
-              <TabButton id="http-requests" label="HTTP Requests" indent />
-              <TabButton
-                id="technical"
-                label="Raw config"
-                accessibleLabel="Raw settings JSON"
-                indent
-              />
-            </div>
+          <div className="w-44 shrink-0 border-r border-[var(--border-main)] bg-[var(--bg-sidebar)] p-2 flex flex-col gap-3 overflow-y-auto">
+            <input
+              type="search"
+              aria-label="Search settings"
+              placeholder="Search settings"
+              value={tabFilter}
+              onChange={(event) => changeTabFilter(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && firstShownTab) {
+                  event.preventDefault();
+                  setActiveTab(firstShownTab);
+                } else if (event.key === "Escape" && tabFilter) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setTabFilter("");
+                }
+              }}
+              className="shrink-0 w-full bg-[var(--bg-input)] border border-[var(--border-main)] rounded-md px-2 py-1 text-xs text-[var(--text-main)] placeholder:text-[var(--text-dim)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors"
+            />
+            {shownTabGroups.map((group) => (
+              <div key={group.title ?? ""} className="flex flex-col gap-0.5 shrink-0">
+                {group.title && (
+                  <span className="px-3 py-1 text-[10px] font-bold text-[var(--text-dim)] uppercase tracking-wider">{group.title}</span>
+                )}
+                {group.tabs.map((tab) => (
+                  <TabButton
+                    key={tab.id}
+                    id={tab.id}
+                    label={tab.label}
+                    accessibleLabel={tab.accessibleLabel}
+                    indent={group.title !== null}
+                  />
+                ))}
+              </div>
+            ))}
+            {shownTabGroups.length === 0 && (
+              <p role="status" className="px-3 text-xs text-[var(--text-dim)]">No settings match “{tabFilter.trim()}”.</p>
+            )}
           </div>
 
           {/* Flowing tabs grow with their content so the scroll container's
               bottom padding follows the last control. Logs and the editor
               fill the viewport and manage their own internal scrolling. */}
-          <div className="flex-1 overflow-y-auto p-4 pb-12 bg-[var(--bg-app)] relative">
-            <div className={activeTab === "interface" ? "block min-h-full" : "hidden"}>
+          <div ref={panelsRef} className="flex-1 overflow-y-auto p-4 pb-12 bg-[var(--bg-app)] relative">
+            <div data-settings-panel="interface" className={activeTab === "interface" ? "block min-h-full" : "hidden"}>
               {settings && (
                 <div className="space-y-4">
                   <section>
@@ -945,7 +1042,7 @@ export default function SettingsModal({
               )}
             </div>
 
-            <div className={activeTab === "search" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="search" className={activeTab === "search" ? "block min-h-full" : "hidden"}>
               {settings && (
                 <div className="space-y-4">
                   <section>
@@ -1025,7 +1122,7 @@ export default function SettingsModal({
                             <p className="text-[10px] text-[var(--text-dim)] italic pl-6">
                               {generationReady
                                 ? "Searches with the embedding of an LLM-generated answer, adding generation latency to each search."
-                                : "Requires a generation model — enable and download one under Generation → Models."}
+                                : "Requires a generation model — enable and download one under Generation → LLM models."}
                             </p>
                             {hyde.enabled && generationReady && (
                               <div className="pl-6 space-y-2">
@@ -1136,7 +1233,7 @@ export default function SettingsModal({
               )}
             </div>
 
-            <div className={activeTab === "library" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="library" className={activeTab === "library" ? "block min-h-full" : "hidden"}>
               {settings && (
                 <div className="space-y-4">
                   <section>
@@ -1206,7 +1303,7 @@ export default function SettingsModal({
               )}
             </div>
 
-            <div className={activeTab === "extensions" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="extensions" className={activeTab === "extensions" ? "block min-h-full" : "hidden"}>
               {settings && (
                 <div className="space-y-4">
                   <section className="px-1">
@@ -1224,7 +1321,7 @@ export default function SettingsModal({
                       <div className="space-y-1">
                         <div className="flex justify-between items-baseline">
                           <label htmlFor="max-file-size-mb" className="text-xs text-[var(--text-muted)]">Max file size (MB)</label>
-                          <p className="text-[10px] text-[var(--text-dim)] italic">Skip larger files</p>
+                          <p className="text-[10px] text-[var(--text-dim)] italic">Skip larger files · 0 for no limit</p>
                         </div>
                         <input
                           id="max-file-size-mb"
@@ -1233,15 +1330,20 @@ export default function SettingsModal({
                           step={1}
                           value={maxFileSizeMbDraft}
                           onChange={(e) => {
+                            fileSizeRevision.current += 1;
                             setMaxFileSizeMbDraft(e.target.value);
                             setMaxFileSizeMbDirty(true);
+                            setFileSizeError(null);
                           }}
                           onBlur={() => void persistMaxFileSize()}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") e.currentTarget.blur();
                           }}
+                          aria-invalid={!!fileSizeError}
+                          aria-describedby={fileSizeError ? "max-file-size-error" : undefined}
                           className="w-full bg-[var(--bg-input)] border border-[var(--border-main)] rounded px-2.5 py-1.5 text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors"
                         />
+                        {fileSizeError && <p id="max-file-size-error" role="alert" className="text-xs text-red-400">{fileSizeError}</p>}
                       </div>
                     </div>
                   </section>
@@ -1250,7 +1352,7 @@ export default function SettingsModal({
               )}
             </div>
 
-            <div className={activeTab === "generation-chat" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="generation-chat" className={activeTab === "generation-chat" ? "block min-h-full" : "hidden"}>
               {settings && isTauri && (
                 <div className="space-y-4">
                   <section>
@@ -1299,7 +1401,7 @@ export default function SettingsModal({
             </div>
 
 
-            <div className={activeTab === "integrations" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="integrations" className={activeTab === "integrations" ? "block min-h-full" : "hidden"}>
               {settings && (
                 <IntegrationsPanel
                   api={api}
@@ -1310,7 +1412,7 @@ export default function SettingsModal({
               )}
             </div>
 
-            <div className={activeTab === "semantic-models" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="semantic-models" className={activeTab === "semantic-models" ? "block min-h-full" : "hidden"}>
               {isTauri && api.configureRemoteEmbedding && (
                 <section className="mb-4 pb-4 border-b border-[var(--border-main)]">
                   <div className="flex items-center justify-between mb-2">
@@ -1417,7 +1519,7 @@ export default function SettingsModal({
               />
             </div>
 
-            <div className={activeTab === "generation-models" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="generation-models" className={activeTab === "generation-models" ? "block min-h-full" : "hidden"}>
               {settings && (
                 <GenerationPanel
                   api={api}
@@ -1429,7 +1531,7 @@ export default function SettingsModal({
 
             {/* Both listeners serve Wilkes to other programs; neither is a
                 property of the chat agent they used to be filed under. */}
-            <div className={activeTab === "servers" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="servers" className={activeTab === "servers" ? "block min-h-full" : "hidden"}>
               {settings && isTauri && (
                 <div className="space-y-4">
                   <section>
@@ -1825,7 +1927,7 @@ export default function SettingsModal({
               )}
             </div>
 
-            <div className={activeTab === "extraction-ocr" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="extraction-ocr" className={activeTab === "extraction-ocr" ? "block min-h-full" : "hidden"}>
               {settings && (
                 <ImageAnalysisPanel
                   api={api}
@@ -1835,17 +1937,17 @@ export default function SettingsModal({
               )}
             </div>
 
-            <div className={activeTab === "semantic-chunking" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="semantic-chunking" className={activeTab === "semantic-chunking" ? "block min-h-full" : "hidden"}>
               {settings && (
                 <ChunkingPanel api={api} settings={settings} onUpdate={setSettings} />
               )}
             </div>
 
-            <div className={activeTab === "data" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="data" className={activeTab === "data" ? "block min-h-full" : "hidden"}>
               <DataPanel api={api} isActive={activeTab === "data"} />
             </div>
 
-            <div className={activeTab === "workers" ? "block min-h-full" : "hidden"}>
+            <div data-settings-panel="workers" className={activeTab === "workers" ? "block min-h-full" : "hidden"}>
               {settings && (
                 <IndexActivityPanel
                   api={api}
@@ -1856,15 +1958,15 @@ export default function SettingsModal({
               )}
             </div>
 
-            <div className={activeTab === "http-requests" ? "block h-full" : "hidden"}>
+            <div data-settings-panel="http-requests" className={activeTab === "http-requests" ? "block h-full" : "hidden"}>
               <HttpRequestsPanel api={api} isActive={activeTab === "http-requests"} />
             </div>
 
-            <div className={activeTab === "logs" ? "block h-full" : "hidden"}>
+            <div data-settings-panel="logs" className={activeTab === "logs" ? "block h-full" : "hidden"}>
               <LogsPanel api={api} />
             </div>
 
-            <div className={activeTab === "technical" ? "block h-full" : "hidden"}>
+            <div data-settings-panel="technical" className={activeTab === "technical" ? "block h-full" : "hidden"}>
               <TechnicalSettings api={api} onUpdate={setSettings} />
             </div>
           </div>
