@@ -893,4 +893,23 @@ describe("SettingsModal", () => {
     });
     expect(useBrowserStore.getState().held).toBe(false);
   });
+
+  it("opens directly to initialTab when provided", async () => {
+    let rerender!: ReturnType<typeof render>["rerender"];
+    await act(async () => {
+      ({ rerender } = render(
+        <SettingsModal {...defaultProps} isOpen={false} initialTab={undefined} />,
+      ));
+    });
+
+    await act(async () => {
+      rerender(
+        <SettingsModal {...defaultProps} isOpen={true} initialTab="semantic-models" />,
+      );
+    });
+
+    const semanticPanel = document.querySelector('[data-settings-panel="semantic-models"]');
+    expect(semanticPanel).toHaveClass("block");
+    expect(document.querySelector('[data-settings-panel="interface"]')).toHaveClass("hidden");
+  });
 });

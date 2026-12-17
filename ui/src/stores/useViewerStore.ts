@@ -24,6 +24,7 @@ const workspaceStorageName = (name: string) =>
   activeViewerWorkspaceId === "default" ? name : `${name}.${activeViewerWorkspaceId}`;
 const VIEWER_SESSION_VERSION = 1;
 const MAX_PERSISTED_HISTORY_PER_TAB = 100;
+const MAX_RECENT_DOCUMENTS = 8;
 
 export interface ViewerTab {
   id: string;
@@ -65,6 +66,8 @@ interface PersistedViewerState {
   /** Each pane's tab, left to right. Absent from sessions saved before panes. */
   paneActivePaths?: (string | null)[];
   focusedPane?: number;
+  /** Most recently opened documents in this workspace, newest first. */
+  recentDocuments?: string[];
 }
 
 interface ViewerStore {
@@ -74,6 +77,8 @@ interface ViewerStore {
   panes: ViewerPane[];
   /** The pane whose tab is the document being worked with. */
   focusedPaneId: string | null;
+  /** Most recently opened documents in this workspace, newest first. */
+  recentDocuments: string[];
   sessionHydrated: boolean;
 
   restoreSession: () => Promise<void>;
@@ -468,6 +473,24 @@ function restorePersistedState(value: unknown): PaneLayout {
   return settlePanes(tabs, focusedPanes, activeTab?.paneId ?? focusedPaneId, focusedPanes);
 }
 
+function recordRecentDocument(recent: string[], path: string): string[] {
+  if (!path) return recent;
+  return [path, ...recent.filter((candidate) => candidate !== path)].slice(0, MAX_RECENT_DOCUMENTS);
+}
+
+function restoreRecentDocuments(value: unknown): string[] {
+  if (!isRecord(value) || !Array.isArray(value.recentDocuments)) return [];
+  const seen = new Set<string>();
+  const recent: string[] = [];
+  for (const candidate of value.recentDocuments) {
+    if (typeof candidate !== "string" || !candidate || seen.has(candidate)) continue;
+    seen.add(candidate);
+    recent.push(candidate);
+    if (recent.length >= MAX_RECENT_DOCUMENTS) break;
+  }
+  return recent;
+}
+
 function remapPath(path: string, oldPath: string, newPath: string): string {
   if (path === oldPath) return newPath;
   if (path.startsWith(`${oldPath}/`) || path.startsWith(`${oldPath}\\`)) {
@@ -526,6 +549,7 @@ export const useViewerStore = create<ViewerStore>()(
     (set, get) => ({
       mode: "workspace",
       ...EMPTY_LAYOUT,
+      recentDocuments: [],
       sessionHydrated: false,
 
       restoreSession: async () => {
@@ -549,6 +573,7 @@ export const useViewerStore = create<ViewerStore>()(
         set({
           mode: "standalone",
           ...EMPTY_LAYOUT,
+          recentDocuments: [],
           sessionHydrated: true,
         });
       },
@@ -566,6 +591,7 @@ export const useViewerStore = create<ViewerStore>()(
         activeViewerWorkspaceId = workspaceId;
         useViewerStore.setState({
           ...restorePersistedState(persisted),
+          recentDocuments: restoreRecentDocuments(persisted),
           mode: "workspace",
           sessionHydrated: true,
         });
@@ -630,7 +656,12 @@ export const useViewerStore = create<ViewerStore>()(
           const panes = state.panes.some((pane) => pane.id === paneId)
             ? withPaneActive(state.panes, paneId, id)
             : [...state.panes, { id: paneId, activeTabId: id }];
-          return settlePanes([...state.tabs, tab], panes, paneId, state.panes);
+          return {
+            ...settlePanes([...state.tabs, tab], panes, paneId, state.panes),
+            recentDocuments: state.mode === "workspace"
+              ? recordRecentDocument(state.recentDocuments, match.path)
+              : state.recentDocuments,
+          };
         });
         ensureTabLoaded(id);
       },
@@ -644,7 +675,12 @@ export const useViewerStore = create<ViewerStore>()(
       activateTab: (id) => {
         const tab = get().tabs.find((candidate) => candidate.id === id);
         if (!tab) return;
-        set((state) => settlePanes(state.tabs, withPaneActive(state.panes, tab.paneId, id), tab.paneId, state.panes));
+        set((state) => ({
+          ...settlePanes(state.tabs, withPaneActive(state.panes, tab.paneId, id), tab.paneId, state.panes),
+          recentDocuments: state.mode === "workspace"
+            ? recordRecentDocument(state.recentDocuments, tab.path)
+            : state.recentDocuments,
+        }));
         ensureTabLoaded(id);
       },
 
@@ -686,6 +722,11 @@ export const useViewerStore = create<ViewerStore>()(
       closePath: (path) => {
         const tab = get().tabs.find((candidate) => candidate.path === path);
         if (tab) get().closeTab(tab.id);
+        if (get().recentDocuments.includes(path)) {
+          set((state) => ({
+            recentDocuments: state.recentDocuments.filter((candidate) => candidate !== path),
+          }));
+        }
       },
 
       remapPathPrefix: (oldPath, newPath) => {
@@ -694,6 +735,9 @@ export const useViewerStore = create<ViewerStore>()(
           path: get().tabs.find((tab) => tab.id === pane.activeTabId)?.path,
         }));
         set((state) => ({
+          recentDocuments: Array.from(
+            new Set(state.recentDocuments.map((path) => remapPath(path, oldPath, newPath))),
+          ),
           tabs: state.tabs.map((tab) => {
             const path = remapPath(tab.path, oldPath, newPath);
             if (path === tab.path) return tab;
@@ -813,11 +857,13 @@ export const useViewerStore = create<ViewerStore>()(
           (pane) => state.tabs.find((tab) => tab.id === pane.activeTabId)?.path ?? null,
         ),
         focusedPane: Math.max(0, state.panes.findIndex((pane) => pane.id === state.focusedPaneId)),
+        recentDocuments: state.recentDocuments,
       }),
-      migrate: () => ({ tabs: [], activePath: null }),
+      migrate: () => ({ tabs: [], activePath: null, recentDocuments: [] }),
       merge: (persistedState, currentState) => ({
         ...currentState,
         ...restorePersistedState(persistedState),
+        recentDocuments: restoreRecentDocuments(persistedState),
       }),
     },
   ),

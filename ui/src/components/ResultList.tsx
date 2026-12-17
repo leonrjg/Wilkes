@@ -436,6 +436,7 @@ interface Props {
    *  hit test as a drag within the tree. Absent where no tree is drawn. */
   fileTreeRef?: React.Ref<FileTreeHandle>;
   listRef?: React.Ref<ResultListHandle>;
+  onOpenFolder?: () => void;
 }
 
 export default function ResultList({
@@ -449,6 +450,7 @@ export default function ResultList({
   documentAccessory,
   fileTreeRef,
   listRef,
+  onOpenFolder,
 }: Props) {
   const results = useSearchStore((s) => s.results);
   const stats = useSearchStore((s) => s.stats);
@@ -493,6 +495,8 @@ export default function ResultList({
   const selectedCollectionId = useResearchStore((s) => s.selectedCollectionId);
   const selectedTagId = useResearchStore((s) => s.selectedTagId);
   const draftCollectionExpression = useResearchStore((s) => s.draftCollectionExpression);
+  const setSelectedCollection = useResearchStore((s) => s.setSelectedCollection);
+  const setSelectedTag = useResearchStore((s) => s.setSelectedTag);
   const readOnly = useActiveWorkspaceReadOnly();
 
   const parentRef = useRef<HTMLDivElement>(null);
@@ -805,6 +809,16 @@ export default function ResultList({
     completedSummaryKey != null &&
     openSummaryKey === completedSummaryKey;
 
+  const hasActiveScopeFilter = Boolean(
+    selectedCollectionId || selectedTagId || draftCollectionExpression,
+  );
+  const showFileTree =
+    fileTreeEnabled &&
+    !documents &&
+    Boolean(directory) &&
+    (filteredVisibleFiles.length > 0 || (!filterText.trim() && directoryList.length > 0));
+  const canOpenFolder = Boolean(onOpenFolder) && !readOnly;
+
   if (!hasQuery) {
     return (
       <div className="flex flex-col h-full overflow-hidden relative bg-[var(--bg-app)]">
@@ -947,7 +961,7 @@ export default function ResultList({
           onKeyDown={handleFileListKeyDown}
           className="flex-1 overflow-y-auto"
         >
-          {fileTreeEnabled && !documents && directory ? (
+          {showFileTree ? (
             <FileTree
               ref={fileTreeRef}
               root={directory}
@@ -1015,6 +1029,91 @@ export default function ResultList({
             <div className="px-3 py-8 text-center text-xs text-[var(--text-dim)] italic">
               No files match "{filterText}"
             </div>
+          )}
+          {filteredVisibleFiles.length === 0 && sortedFileList.length === 0 && !indexing && !showFileTree && (
+            documents ? (
+              <div className="px-3 py-8 text-center text-xs text-[var(--text-dim)]">
+                No documents
+              </div>
+            ) : !directory ? (
+              <div className="flex flex-col items-center px-4 py-10 text-center">
+                <Folder size={20} className="mb-2 text-[var(--text-dim)]" aria-hidden="true" />
+                <p className="text-xs font-medium text-[var(--text-main)]">No folder open</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                  {readOnly
+                    ? "This workspace has no folder open."
+                    : canOpenFolder || isTauri
+                      ? "Choose a folder or drag one into this window to browse your documents."
+                      : "Upload files or a folder above to browse your documents."}
+                </p>
+                {canOpenFolder && (
+                  <button
+                    type="button"
+                    onClick={onOpenFolder}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded bg-[var(--accent-blue)] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-blue-hover)]"
+                  >
+                    <Folder size={12} aria-hidden="true" />
+                    <span>Open folder</span>
+                  </button>
+                )}
+              </div>
+            ) : hasActiveScopeFilter ? (
+              <div className="flex flex-col items-center px-4 py-8 text-center">
+                <p className="text-xs font-medium text-[var(--text-main)]">
+                  No files match the active filter
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  Adjust or clear the collection or tag filter above.
+                </p>
+                {(selectedCollectionId || selectedTagId) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCollection(null);
+                      setSelectedTag(null);
+                    }}
+                    className="mt-3 rounded border border-[var(--border-main)] bg-[var(--bg-active)] px-2.5 py-1 text-[11px] text-[var(--text-main)] transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            ) : displayedOmittedFileList.length > 0 ? (
+              <div className="px-4 py-6 text-center">
+                <p className="text-xs font-medium text-[var(--text-main)]">
+                  {filteredOmittedFiles.length > 0
+                    ? "No supported documents in this folder"
+                    : `No files match "${filterText}"`}
+                </p>
+                {filteredOmittedFiles.length > 0 && (
+                  <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                    Inspect the omitted files below or adjust file settings.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center px-4 py-10 text-center">
+                <Folder size={20} className="mb-2 text-[var(--text-dim)]" aria-hidden="true" />
+                <p className="text-xs font-medium text-[var(--text-main)]">This folder is empty</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                  {readOnly
+                    ? "No supported documents were found in this folder."
+                    : canOpenFolder || isTauri
+                      ? "Drag and drop files here to import them, or open another folder."
+                      : "Upload documents above to add them to this workspace."}
+                </p>
+                {canOpenFolder && (
+                  <button
+                    type="button"
+                    onClick={onOpenFolder}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded border border-[var(--border-main)] bg-[var(--bg-active)] px-2.5 py-1 text-[11px] text-[var(--text-main)] transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    <Folder size={12} aria-hidden="true" />
+                    <span>Open another folder</span>
+                  </button>
+                )}
+              </div>
+            )
           )}
           {filteredOmittedFiles.length > 0 && (
             <div className="mt-2 px-3 text-[11px] text-[var(--text-dim)]">

@@ -126,7 +126,14 @@ vi.mock("@leonrjg/wilkes-reader", async (importOriginal) => ({
   CodeViewer: () => <div data-testid="code-viewer">CodeViewer</div>,
   PdfViewer: () => <div data-testid="pdf-viewer">PdfViewer</div>,
 }));
-vi.mock("./components/SettingsModal", () => ({ default: ({ isOpen }: any) => isOpen ? <div data-testid="settings-modal">Settings Modal</div> : null }));
+vi.mock("./components/SettingsModal", () => ({
+  default: ({ isOpen, initialTab }: any) =>
+    isOpen ? (
+      <div data-testid="settings-modal" data-initial-tab={initialTab ?? ""}>
+        Settings Modal
+      </div>
+    ) : null,
+}));
 vi.mock("./components/ChatPane", () => ({
   default: ({ pane }: any) => <div data-testid="chat-pane">{pane.id}</div>,
 }));
@@ -1034,6 +1041,43 @@ describe("App", () => {
       expect(bookmarksButton).toHaveAttribute("aria-pressed", "false");
       fireEvent.click(bookmarksButton);
       expect(bookmarksButton).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("opens settings on the semantic-models tab from the empty preview onboarding link", async () => {
+      await act(async () => {
+        render(
+          <ToastProvider>
+            <App />
+          </ToastProvider>,
+        );
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Set up semantic search" }));
+
+      const modal = screen.getByTestId("settings-modal");
+      expect(modal).toBeInTheDocument();
+      expect(modal).toHaveAttribute("data-initial-tab", "semantic-models");
+    });
+
+    it("opens the native folder picker from the empty-state Open folder button when no root is set", async () => {
+      const setDirectory = vi.fn();
+      useSettingsStore.setState({ directory: "", setDirectory });
+      vi.mocked(source.pickDirectory).mockResolvedValueOnce("/picked/library");
+
+      await act(async () => {
+        render(
+          <ToastProvider>
+            <App />
+          </ToastProvider>,
+        );
+      });
+
+      const openFolderButtons = screen.getAllByRole("button", { name: "Open folder" });
+      expect(openFolderButtons.length).toBeGreaterThanOrEqual(2);
+      fireEvent.click(openFolderButtons[0]);
+
+      await waitFor(() => expect(source.pickDirectory).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(setDirectory).toHaveBeenCalledWith("/picked/library"));
     });
   });
 });

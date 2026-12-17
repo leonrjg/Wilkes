@@ -60,7 +60,7 @@ function metadataSources(
     : [...sources, { value: stored, label: stored }];
 }
 
-type SettingsTab =
+export type SettingsTab =
   | "interface"
   | "search"
   | "library"
@@ -163,6 +163,7 @@ interface SettingsModalProps {
   directory: string;
   refreshSemanticReady: () => Promise<boolean>;
   onSettingsUpdate?: (patch: Partial<Settings>) => void;
+  initialTab?: SettingsTab;
 }
 
 function TechnicalSettings({ api, onUpdate }: { api: SearchApi; onUpdate: (s: Settings) => void }) {
@@ -298,12 +299,20 @@ export default function SettingsModal({
   directory,
   refreshSemanticReady,
   onSettingsUpdate,
+  initialTab,
 }: SettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("interface");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? "interface");
   const [tabFilter, setTabFilter] = useState("");
   const panelsRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useBrowserHold(isOpen);
+
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setActiveTab(initialTab);
+      setTabFilter("");
+    }
+  }, [isOpen, initialTab]);
 
   useEffect(() => {
     if (!isOpen) return;

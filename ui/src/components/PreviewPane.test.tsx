@@ -102,7 +102,7 @@ function setViewerState(state: {
   viewerMetadataStatus?: any;
 }) {
   if (!state.selectedMatch) {
-    useViewerStore.setState({ tabs: [], panes: [], focusedPaneId: null });
+    useViewerStore.setState({ tabs: [], panes: [], focusedPaneId: null, recentDocuments: [] });
     return;
   }
   const match = state.selectedMatch;
@@ -151,6 +151,8 @@ describe("PreviewPane", () => {
     useSettingsStore.setState({ directory: "/docs", fileList: [] });
     useSemanticStore.setState({
       readyForCurrentRoot: false,
+      readyGlobally: false,
+      status: "idle",
       indexStatus: null,
     } as any);
     useGenerationStore.setState({ ready: false });
@@ -176,13 +178,103 @@ describe("PreviewPane", () => {
     });
   });
 
-  it("renders empty state when no match is selected", () => {
-    render(<PreviewPane />);
+  it("renders guided onboarding empty state when no document is open", () => {
+    const onOpenFolder = vi.fn();
+    const onOpenSemanticSettings = vi.fn();
+    useSettingsStore.setState({ directory: "", fileList: [] });
+
+    render(
+      <PreviewPane
+        onOpenFolder={onOpenFolder}
+        onOpenSemanticSettings={onOpenSemanticSettings}
+      />,
+    );
+
     const logo = screen.getByAltText("Wilkes");
     expect(logo).toBeInTheDocument();
-    expect(logo).toHaveClass("w-[clamp(10rem,20vw,18rem)]", "max-w-[80vw]", "h-auto");
     expect(logo).toHaveClass("opacity-25");
-    expect(logo).not.toHaveClass("transition-all", "hover:opacity-25");
+    expect(screen.getByText("Open a folder to get started")).toBeInTheDocument();
+    expect(screen.getByText(/drag and drop a folder/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open folder" }));
+    expect(onOpenFolder).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Set up semantic search" }));
+    expect(onOpenSemanticSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the Open folder action once a root is set and hides semantic setup once ready", () => {
+    const onOpenFolder = vi.fn();
+    const onOpenSemanticSettings = vi.fn();
+    useSettingsStore.setState({ directory: "/docs", fileList: [] });
+    useSemanticStore.setState({ readyForCurrentRoot: true, readyGlobally: true } as any);
+
+    render(
+      <PreviewPane
+        onOpenFolder={onOpenFolder}
+        onOpenSemanticSettings={onOpenSemanticSettings}
+      />,
+    );
+
+    expect(screen.getByText("No document open")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open folder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set up semantic search" })).not.toBeInTheDocument();
+    expect(screen.getByText(/drag and drop files or folders/i)).toBeInTheDocument();
+  });
+
+  it("lists recent documents in the empty state and opens one when clicked", () => {
+    useSettingsStore.setState({
+      directory: "/docs",
+      fileList: [
+        {
+          path: "/docs/paper.pdf",
+          size_bytes: 100,
+          file_type: "Pdf",
+          extension: "pdf",
+          title: "Attention Is All You Need",
+        },
+      ],
+    });
+    useViewerStore.setState({
+      tabs: [],
+      panes: [],
+      focusedPaneId: null,
+      recentDocuments: ["/docs/paper.pdf", "/notes/draft.md"],
+    });
+
+    render(<PreviewPane />);
+
+    const section = screen.getByRole("region", { name: "Recent documents" });
+    expect(within(section).getByText("paper.pdf")).toBeInTheDocument();
+    expect(within(section).getByText("Attention Is All You Need")).toBeInTheDocument();
+    expect(within(section).getByText("draft.md")).toBeInTheDocument();
+    expect(within(section).getByText("/notes")).toBeInTheDocument();
+
+    fireEvent.click(within(section).getByRole("button", { name: /draft\.md/i }));
+    expect(activeViewerTab(useViewerStore.getState())?.path).toBe("/notes/draft.md");
+  });
+
+  it("keeps standalone empty state minimal without workspace onboarding actions", () => {
+    useSettingsStore.setState({ directory: "", fileList: [] });
+    useViewerStore.setState({
+      tabs: [],
+      panes: [],
+      focusedPaneId: null,
+      recentDocuments: ["/docs/paper.pdf"],
+    });
+
+    render(
+      <PreviewPane
+        standalone
+        onOpenFolder={vi.fn()}
+        onOpenSemanticSettings={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByAltText("Wilkes")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open folder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set up semantic search" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Recent documents" })).not.toBeInTheDocument();
   });
 
   it("renders CodeViewer for text data", () => {

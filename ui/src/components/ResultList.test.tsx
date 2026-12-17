@@ -120,6 +120,7 @@ describe("ResultList", () => {
   const renderWithToasts = (
     filterText = "",
     onFilterTextChange: (text: string) => void = vi.fn(),
+    extraProps: Partial<React.ComponentProps<typeof ResultList>> = {},
   ) =>
     render(
       <ToastProvider>
@@ -128,6 +129,7 @@ describe("ResultList", () => {
           onFilterTextChange={onFilterTextChange}
           onMatchClick={mockOnMatchClick}
           onFileClick={mockOnFileClick}
+          {...extraProps}
         />
       </ToastProvider>,
     );
@@ -155,6 +157,7 @@ describe("ResultList", () => {
       resultContext: null,
     });
     useSettingsStore.setState({
+      directory: "",
       fileList: [],
       omittedFileList: [],
       directoryList: [],
@@ -181,9 +184,84 @@ describe("ResultList", () => {
     useReadingOrderStore.getState().resetForWorkspace();
   });
 
-  it("renders empty state when no query", () => {
-    renderWithToasts();
+  it("renders empty state when no root is chosen", () => {
+    const onOpenFolder = vi.fn();
+    renderWithToasts("", vi.fn(), { onOpenFolder });
     expect(screen.getByPlaceholderText("Filter files...")).toBeInTheDocument();
+    expect(screen.getByText("No folder open")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open folder" }));
+    expect(onOpenFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders an empty-folder state when the chosen folder has no files", () => {
+    const onOpenFolder = vi.fn();
+    useSettingsStore.setState({
+      directory: "/empty",
+      fileList: [],
+      omittedFileList: [],
+      directoryList: [],
+    });
+
+    renderWithToasts("", vi.fn(), { onOpenFolder });
+
+    expect(screen.getByText("This folder is empty")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open another folder" }));
+    expect(onOpenFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders an empty-folder state in tree mode when the folder has neither files nor subfolders", () => {
+    useSettingsStore.setState({
+      directory: "/empty",
+      fileTreeEnabled: true,
+      fileList: [],
+      omittedFileList: [],
+      directoryList: [],
+    });
+
+    renderWithToasts();
+
+    expect(screen.getByText("This folder is empty")).toBeInTheDocument();
+    expect(screen.queryByRole("tree")).not.toBeInTheDocument();
+  });
+
+  it("explains when a folder contains only omitted files", () => {
+    useSettingsStore.setState({
+      directory: "/only-omitted",
+      fileList: [],
+      omittedFileList: [
+        {
+          path: "/only-omitted/archive.bin",
+          size_bytes: 128,
+          file_type: "PlainText",
+          extension: "bin",
+          reason: "UnsupportedExtension",
+        },
+      ],
+    });
+
+    renderWithToasts();
+
+    expect(screen.getByText("No supported documents in this folder")).toBeInTheDocument();
+    expect(screen.getByText("1 file omitted from this list")).toBeInTheDocument();
+  });
+
+  it("explains when an active collection or tag filter yields zero files and offers clearing it", () => {
+    const setSelectedCollection = vi.fn();
+    const setSelectedTag = vi.fn();
+    useSettingsStore.setState({ directory: "/docs", fileList: [] });
+    useResearchStore.setState({
+      selectedCollectionId: "col-1",
+      selectedTagId: "tag-1",
+      setSelectedCollection,
+      setSelectedTag,
+    } as any);
+
+    renderWithToasts();
+
+    expect(screen.getByText("No files match the active filter")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(setSelectedCollection).toHaveBeenCalledWith(null);
+    expect(setSelectedTag).toHaveBeenCalledWith(null);
   });
 
   it("renders collapsible folders and moves files by drag-and-drop when enabled", async () => {
@@ -281,6 +359,7 @@ describe("ResultList", () => {
 
     beforeEach(() => {
       mockCoversVisible.value = true;
+      mockListFiles.mockResolvedValue({ files: [...coverFiles.fileList], omitted: [] });
       return () => {
         mockCoversVisible.value = false;
       };

@@ -10,7 +10,7 @@ import {
 } from "react";
 import { isPagedPath, isPdfPath, servesPagesOnDemand } from "../lib/documentFormats";
 import { readerLinks, readerOutline } from "../lib/surrogate";
-import { ArrowLeft, ArrowRight, ExternalLink, Check, Copy, Link2, Code, Eye, FileText, Cloud, Share2, Edit3, Save, RotateCcw, Sidebar } from "react-feather";
+import { ArrowLeft, ArrowRight, ExternalLink, Check, Copy, Database, Folder, Link2, Code, Eye, FileText, Cloud, Share2, Edit3, Save, RotateCcw, Sidebar } from "react-feather";
 import { ContextMenu, useContextMenu, type ContextMenuItem } from "./ContextMenu";
 import DocumentEditor from "./DocumentEditor";
 // Everything this pane takes from the readers comes through their public
@@ -57,6 +57,7 @@ import DocumentTopicCloudPane from "./DocumentTopicCloudPane";
 import CitationGraphPane from "./CitationGraphPane";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useSearchStore } from "../stores/useSearchStore";
+import { useActiveWorkspaceReadOnly } from "../stores/useWorkspaceStore";
 import { openLink } from "../lib/openLink";
 import { fileNameOf } from "../lib/editedCopy";
 
@@ -134,6 +135,8 @@ function isReferencedPdfMatch(candidate: Match, selected: MatchRef): boolean {
 
 interface PreviewPaneProps {
   standalone?: boolean;
+  onOpenFolder?: () => void;
+  onOpenSemanticSettings?: () => void;
 }
 
 /** Narrowest a pane may be dragged, in pixels. */
@@ -144,7 +147,11 @@ const KEY_RESIZE_STEP = 0.02;
 /** The document viewer: its panes of tabs side by side, as many as the tabs
  *  have been split into. Each pane is keyed by its id, so a pane keeps the
  *  document it has mounted while other panes open and close beside it. */
-export default function PreviewPane({ standalone = false }: PreviewPaneProps) {
+export default function PreviewPane({
+  standalone = false,
+  onOpenFolder,
+  onOpenSemanticSettings,
+}: PreviewPaneProps) {
   const panes = useViewerStore((state) => state.panes);
   const focusPane = useViewerStore((state) => state.focusPane);
   // Each pane's share of the width, relative to the others. Only a handle
@@ -199,7 +206,15 @@ export default function PreviewPane({ standalone = false }: PreviewPaneProps) {
     event.preventDefault();
   };
 
-  if (panes.length === 0) return <ViewerPaneView standalone={standalone} paneId={null} />;
+  if (panes.length === 0) {
+    return (
+      <EmptyPreviewState
+        standalone={standalone}
+        onOpenFolder={onOpenFolder}
+        onOpenSemanticSettings={onOpenSemanticSettings}
+      />
+    );
+  }
 
   return (
     <div className="flex h-full min-h-0 min-w-0">
@@ -470,17 +485,7 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
   }, [selectedMatch?.path, selectedMatch?.origin]);
 
   if (!activeTab || !selectedMatch || !paneId) {
-    return (
-      <div className="flex h-full flex-col bg-[var(--bg-app)] text-[var(--text-dim)]">
-        <div className="flex flex-1 flex-col items-center justify-center">
-          <img
-            src="/logo.transparent.png"
-            alt="Wilkes"
-            className="mb-8 h-auto w-[clamp(10rem,20vw,18rem)] max-w-[80vw] opacity-25 -translate-x-2"
-          />
-        </div>
-      </div>
-    );
+    return <EmptyPreviewState standalone={standalone} />;
   }
 
   // Whether this document is drawn as pages. A PDF, a book and a comic all are;
@@ -1155,6 +1160,155 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
             />
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function shortParentPath(path: string): string {
+  const parent = path.replace(/[/\\][^/\\]+$/, "");
+  if (!parent || parent === path) return "";
+  const home = parent.match(/^\/Users\/[^/]+/) ?? parent.match(/^\/home\/[^/]+/);
+  return home ? `~${parent.slice(home[0].length)}` : parent;
+}
+
+const VISIBLE_RECENT_DOCUMENTS = 6;
+
+function EmptyPreviewState({
+  standalone,
+  onOpenFolder,
+  onOpenSemanticSettings,
+}: {
+  standalone: boolean;
+  onOpenFolder?: () => void;
+  onOpenSemanticSettings?: () => void;
+}) {
+  const directory = useSettingsStore((state) => state.directory);
+  const fileList = useSettingsStore((state) => state.fileList);
+  const recentDocuments = useViewerStore((state) => state.recentDocuments);
+  const openFile = useViewerStore((state) => state.openFile);
+  const semanticReadyForRoot = useSemanticStore((state) => state.readyForCurrentRoot);
+  const semanticReadyGlobally = useSemanticStore((state) => state.readyGlobally);
+  const semanticStatus = useSemanticStore((state) => state.status);
+  const readOnly = useActiveWorkspaceReadOnly();
+
+  const fileListByPath = useMemo(
+    () => new Map(fileList.map((entry) => [entry.path, entry])),
+    [fileList],
+  );
+
+  if (standalone) {
+    return (
+      <div className="flex h-full flex-col bg-[var(--bg-app)] text-[var(--text-dim)]">
+        <div className="flex flex-1 flex-col items-center justify-center">
+          <img
+            src="/logo.transparent.png"
+            alt="Wilkes"
+            className="mb-8 h-auto w-[clamp(10rem,20vw,18rem)] max-w-[80vw] opacity-25 -translate-x-2"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  const hasRoot = Boolean(directory);
+  const canOpenFolder = Boolean(onOpenFolder) && !readOnly;
+  const semanticReady = hasRoot ? semanticReadyForRoot : semanticReadyGlobally;
+  const visibleRecents = recentDocuments.slice(0, VISIBLE_RECENT_DOCUMENTS);
+  const supportsWindowDrop = canOpenFolder || isTauri;
+
+  return (
+    <div className="flex h-full flex-col overflow-y-auto bg-[var(--bg-app)] text-[var(--text-dim)]">
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-6 py-8 text-center">
+        <img
+          src="/logo.transparent.png"
+          alt="Wilkes"
+          className="mb-5 h-auto w-[clamp(5.5rem,11vw,8.5rem)] max-w-[60vw] opacity-25 -translate-x-1"
+        />
+
+        <h2 className="text-sm font-semibold text-[var(--text-main)]">
+          {hasRoot ? "No document open" : "Open a folder to get started"}
+        </h2>
+
+        {!hasRoot && canOpenFolder && (
+          <button
+            type="button"
+            onClick={onOpenFolder}
+            className="mt-4 inline-flex items-center gap-2 rounded-md bg-[var(--accent-blue)] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-blue-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-blue)]"
+          >
+            <Folder size={14} aria-hidden="true" />
+            <span>Open folder</span>
+          </button>
+        )}
+
+        <p className="mt-3 max-w-xs text-xs leading-relaxed text-[var(--text-muted)]">
+          {readOnly
+            ? hasRoot
+              ? "Select a document from the sidebar to start reading."
+              : "This workspace has no folder open."
+            : !hasRoot
+              ? supportsWindowDrop
+                ? "Drag and drop a folder into this window to add it to your library."
+                : "Upload files or drag a folder onto the toolbar above to add documents."
+              : supportsWindowDrop
+                ? "Select a document from the sidebar, or drag and drop files or folders here."
+                : "Select a document from the sidebar, or upload more files from the toolbar above."}
+        </p>
+
+        {visibleRecents.length > 0 && (
+          <section aria-label="Recent documents" className="mt-6 w-full text-left">
+            <h3 className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-dim)]">
+              Recent documents
+            </h3>
+            <ul className="divide-y divide-[var(--border-main)] overflow-hidden rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)]">
+              {visibleRecents.map((path) => {
+                const name = fileNameOf(path);
+                const entry = fileListByPath.get(path);
+                const subtitle = entry?.title?.trim() || shortParentPath(path);
+                return (
+                  <li key={path}>
+                    <Tooltip content={path} className="font-mono break-all">
+                      <button
+                        type="button"
+                        onClick={() => openFile(path)}
+                        className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-active)] focus-visible:outline-none"
+                      >
+                        <FileText size={13} className="shrink-0 text-[var(--text-dim)]" aria-hidden="true" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-medium text-[var(--text-main)]">
+                            {name}
+                          </span>
+                          {subtitle && (
+                            <span className="block truncate text-[11px] text-[var(--text-muted)]">
+                              {subtitle}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </Tooltip>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        {onOpenSemanticSettings && !semanticReady && (
+          <div className="mt-6 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={onOpenSemanticSettings}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-1.5 text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-main)]"
+            >
+              <Database size={12} className="text-[var(--accent-blue)]" aria-hidden="true" />
+              <span>
+                {semanticStatus === "building"
+                  ? "Semantic search indexing…"
+                  : "Set up semantic search"}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -14,7 +14,7 @@ import WorkspacePicker from "./components/WorkspacePicker";
 import UploadZone from "./components/UploadZone";
 import CataloguePane from "./components/CataloguePane";
 import BrowserPane from "./components/BrowserPane";
-import SettingsModal from "./components/SettingsModal";
+import SettingsModal, { type SettingsTab } from "./components/SettingsModal";
 import TidyUpDialog from "./components/TidyUpDialog";
 import { useToasts } from "./components/Toast";
 import { useContextMenu, ContextMenu } from "./components/ContextMenu";
@@ -156,6 +156,11 @@ export default function App() {
   useWindowTitle({ workspace: workspaceName, root: directory, document: activeViewerPath });
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
+  const openSettings = useCallback((tab?: SettingsTab) => {
+    setSettingsInitialTab(tab);
+    setSettingsOpen(true);
+  }, []);
   const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(320);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -511,6 +516,7 @@ export default function App() {
     const picked = await (source as DesktopSourceApi).pickDirectory();
     if (picked) setDirectory(picked);
   }, [setDirectory]);
+  const openFolderAction = source.type === "desktop" && !readOnly ? handlePickDirectory : undefined;
 
   const handleRenameDirectory = useCallback(
     (oldPath: string, newPath: string) => {
@@ -580,7 +586,8 @@ export default function App() {
       if (mod && !event.shiftKey && !event.altKey && event.key === ",") {
         if (!modalOpen || settingsOpen) {
           event.preventDefault();
-          setSettingsOpen((open) => !open);
+          if (settingsOpen) setSettingsOpen(false);
+          else openSettings();
         }
         return;
       }
@@ -649,7 +656,7 @@ export default function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [focusSearch, settingsOpen]);
+  }, [focusSearch, openSettings, settingsOpen]);
 
   const handleChatButtonClick = () => {
     if (chatPanesShown) {
@@ -888,7 +895,7 @@ export default function App() {
       <div aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border-main)]" />
       <Tooltip content={`Settings (${MOD_LABEL},)`}>
         <button
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => openSettings()}
           aria-label="Settings"
           className="w-[32px] h-[32px] flex items-center justify-center rounded bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-all border border-[var(--border-main)] hover:border-[var(--border-strong)]"
         >
@@ -902,6 +909,7 @@ export default function App() {
         directory={directory}
         refreshSemanticReady={refreshSemanticReady}
         onSettingsUpdate={applySettingsPatch}
+        initialTab={settingsInitialTab}
       />
       <ContextMenu menu={chatBackendMenu} onClose={closeChatBackendMenu} />
       <ContextMenu menu={catalogueMenu} onClose={closeCatalogueMenu} />
@@ -1240,6 +1248,7 @@ export default function App() {
             onFilterTextChange={setFileFilterText}
             onMatchClick={openMatch}
             onFileClick={openFile}
+            onOpenFolder={openFolderAction}
           />
         </div>
 
@@ -1274,7 +1283,10 @@ export default function App() {
         {dockSide("Left")}
 
         <div className="flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--bg-app)]">
-          <PreviewPane />
+          <PreviewPane
+            onOpenFolder={openFolderAction}
+            onOpenSemanticSettings={() => openSettings("semantic-models")}
+          />
         </div>
 
         {dockSide("Right")}

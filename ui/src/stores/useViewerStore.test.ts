@@ -48,6 +48,7 @@ describe("useViewerStore", () => {
       mode: "workspace",
       tabs: [],
       panes: [], focusedPaneId: null,
+      recentDocuments: [],
       sessionHydrated: false,
     });
     localStorage.clear();
@@ -284,6 +285,7 @@ describe("useViewerStore", () => {
         activePath: "/docs/one.txt",
         paneActivePaths: ["/docs/one.txt"],
         focusedPane: 0,
+        recentDocuments: ["/docs/one.txt"],
       },
       version: 1,
     });
@@ -609,8 +611,71 @@ describe("useViewerStore", () => {
 
       await useViewerStore.getState().restoreSession();
 
-      expect(layout()).toEqual([["one", "two*"]]);
-      expect(focused()).toBe(0);
+    expect(layout()).toEqual([["one", "two*"]]);
+    expect(focused()).toBe(0);
+    });
+  });
+
+  describe("recent documents", () => {
+    it("records opened documents newest-first, deduplicates, caps at 8, and survives closing tabs", () => {
+      for (let i = 1; i <= 10; i += 1) {
+        useViewerStore.getState().openFile(`/docs/doc-${i}.txt`);
+      }
+      useViewerStore.getState().openFile("/docs/doc-5.txt");
+
+      expect(useViewerStore.getState().recentDocuments).toEqual([
+        "/docs/doc-5.txt",
+        "/docs/doc-10.txt",
+        "/docs/doc-9.txt",
+        "/docs/doc-8.txt",
+        "/docs/doc-7.txt",
+        "/docs/doc-6.txt",
+        "/docs/doc-4.txt",
+        "/docs/doc-3.txt",
+      ]);
+
+      for (const tab of [...useViewerStore.getState().tabs]) {
+        useViewerStore.getState().closeTab(tab.id);
+      }
+
+      expect(useViewerStore.getState().tabs).toEqual([]);
+      expect(useViewerStore.getState().recentDocuments[0]).toBe("/docs/doc-5.txt");
+      expect(useViewerStore.getState().recentDocuments).toHaveLength(8);
+    });
+
+    it("removes a path on closePath and remaps paths on directory rename", () => {
+      useViewerStore.getState().openFile("/library/old/one.txt");
+      useViewerStore.getState().openFile("/library/old/two.txt");
+      useViewerStore.getState().openFile("/library/keep.txt");
+
+      useViewerStore.getState().closePath("/library/old/two.txt");
+      expect(useViewerStore.getState().recentDocuments).toEqual([
+        "/library/keep.txt",
+        "/library/old/one.txt",
+      ]);
+
+      useViewerStore.getState().remapPathPrefix("/library/old", "/library/new");
+      expect(useViewerStore.getState().recentDocuments).toEqual([
+        "/library/keep.txt",
+        "/library/new/one.txt",
+      ]);
+    });
+
+    it("persists recent documents per workspace and excludes standalone opens", async () => {
+      useViewerStore.getState().openFile("/docs/a.txt");
+      useViewerStore.getState().openFile("/docs/b.txt");
+      const persisted = localStorage.getItem(VIEWER_SESSION_STORAGE_KEY)!;
+
+      useViewerStore.setState({ tabs: [], panes: [], focusedPaneId: null, recentDocuments: [], sessionHydrated: false });
+      localStorage.setItem(VIEWER_SESSION_STORAGE_KEY, persisted);
+      await useViewerStore.getState().restoreSession();
+      expect(useViewerStore.getState().recentDocuments).toEqual(["/docs/b.txt", "/docs/a.txt"]);
+
+      useViewerStore.getState().enterStandaloneMode();
+      useViewerStore.getState().openFile("/standalone/only.txt");
+      expect(useViewerStore.getState().recentDocuments).toEqual([]);
+
+      await useViewerStore.getState().switchWorkspace("default");
     });
   });
 });
