@@ -1,6 +1,6 @@
-import { useState, useCallback, useRef, useEffect, type ReactNode } from "react";
+import { useState, useCallback, useRef, useEffect, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { BookOpen, Bookmark, Cloud, Cpu, Share2, Globe, MessageSquare, Settings as SettingsIcon, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Loader, Plus } from "react-feather";
+import { BookOpen, Bookmark, Cloud, Cpu, Share2, Globe, MessageSquare, Settings as SettingsIcon, ChevronDown, ChevronUp, Loader, Plus, Sidebar } from "react-feather";
 import SearchBar from "./components/SearchBar";
 import ResultList, { type ResultListHandle } from "./components/ResultList";
 import PreviewPane from "./components/PreviewPane";
@@ -28,6 +28,7 @@ import { useChatStore } from "./stores/useChatStore";
 import { useSemanticStore } from "./stores/useSemanticStore";
 import { useTopicsStore } from "./stores/useTopicsStore";
 import { useCatalogueStore } from "./stores/useCatalogueStore";
+import { useWindowControlsStore } from "./stores/useWindowControlsStore";
 import { agentBrowserInUse, useAgentBrowserStore, useBrowserPageEvents, useBrowserStore } from "./stores/useBrowserStore";
 import {
   useActiveWorkspaceName,
@@ -177,8 +178,13 @@ export default function App() {
   const [sidebarWidth, setSidebarWidth] = useState(320);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   // The search header (search, workspace, roots) folds away like the sidebar;
-  // it stays mounted so the pattern and toggles survive being hidden.
+  // it stays mounted so the pattern and toggles survive being hidden. Where
+  // the window's controls are in its title row that row is the title bar, and
+  // only the workspace and roots under it fold.
   const [headerCollapsed, setHeaderCollapsed] = useState(false);
+  const controls = useWindowControlsStore((s) => s.controls);
+  const titleRowHidden = headerCollapsed && controls === null;
+  const headerName = controls ? "workspace bar" : "search bar";
   // The widths the user dragged the docked panes to, by pane key. A pane not
   // named here opens at its minimum width, and resizing one does not resize
   // the others.
@@ -569,7 +575,7 @@ export default function App() {
   const cataloguePanesShown = cataloguePanesVisible && cataloguePanes.length > 0;
 
   const focusSearch = useCallback(() => {
-    if (headerCollapsed) {
+    if (titleRowHidden) {
       setHeaderCollapsed(false);
       requestAnimationFrame(() => {
         searchInputRef.current?.focus();
@@ -579,7 +585,7 @@ export default function App() {
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
     }
-  }, [headerCollapsed]);
+  }, [titleRowHidden]);
 
   const focusResults = useCallback(() => {
     if (sidebarCollapsed) {
@@ -716,240 +722,213 @@ export default function App() {
   }, () => !settingsOpen && hasVisibleModal());
 
 
-  const settingsSlot = (
-    <>
-      <div aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border-main)]" />
-      {isTauri && (
-        <div className="inline-flex rounded border border-[var(--border-main)] overflow-hidden">
-          <Tooltip content="Ask the documents">
-            <button
-              onClick={handleChatButtonClick}
-              aria-label="Ask the documents"
-              aria-busy={chatPaneOpening}
-              className={`w-[32px] h-[32px] flex items-center justify-center bg-[var(--bg-active)] transition-all active:scale-95 ${
-                chatPanesShown
-                  ? "text-[var(--accent-blue)] shadow-inner"
-                  : "text-[var(--text-muted)] hover:text-[var(--text-main)]"
-              }`}
-            >
-              {chatPaneOpening ? (
-                <Loader size={14} className="animate-spin" />
-              ) : (
-                <MessageSquare size={14} fill={chatPanesShown ? "currentColor" : "none"} />
-              )}
-            </button>
-          </Tooltip>
-          <Tooltip content="Choose chat agent or open another chat">
-            <button
-              onClick={async (e) => {
-                const event = e;
-                await loadChatBackends().catch((error) => {
-                  console.error("chat: failed to load backends", error);
-                });
-                const chatBackends = useChatStore.getState().backends;
-                // With a chat already showing, an agent picked here opens a
-                // chat of its own beside it: the open one switches agents from
-                // its own selector.
-                const open = (backend?: AgentBackend) =>
-                  (chatPanesShown ? newChatPane(backend) : showChatPanes(backend)).catch((error) =>
-                    console.error("chat: open pane failed", error),
-                  );
-                openChatBackendMenu({
-                  event,
-                  target: null,
-                  size: "content",
-                  items: [
-                    ...(chatPanesShown
-                      ? [{ id: "new-chat-pane", label: "New chat pane", icon: Plus, run: () => open() }]
-                      : []),
-                    ...chatBackends.map((b, index) => ({
-                      id: b.backend,
-                      label: `${b.available ? "●" : "○"} ${b.label}${
-                        !b.available ? ` — ${b.unavailable_reason ?? b.auth_note}` : ""
-                      }`,
-                      disabled: !b.available,
-                      dividerBefore: chatPanesShown && index === 0,
-                      run: () => open(b.backend as AgentBackend),
-                    })),
-                  ],
-                });
-              }}
-              aria-label="Choose chat agent"
-              className="w-[14px] h-[32px] flex items-center justify-center bg-[var(--bg-active)] text-[var(--text-dim)] hover:text-[var(--text-main)] transition-all border-l border-[var(--border-main)]"
-            >
-              <ChevronDown size={10} />
-            </button>
-          </Tooltip>
-        </div>
+  const leadingSlot = (
+    // As wide as the sidebar where the window's controls are in this row, so
+    // the buttons stand at the sidebar's edge and the space before it is for
+    // moving the window. The first thing to give way in a narrow window.
+    <div
+      className={`flex min-w-min shrink-[1000] items-center justify-end ${controls ? "" : "pl-2"}`}
+      style={controls && !sidebarCollapsed ? { flexBasis: `${sidebarWidth}px` } : undefined}
+    >
+      {controls && <div aria-hidden="true" className="shrink-0" style={{ width: `${controls.width}px` }} />}
+      {controls && !sidebarCollapsed && <div aria-hidden="true" className="min-w-4 grow" />}
+      {!titleRowHidden && (
+        <ToolButton
+          tooltip={headerCollapsed ? `Show ${headerName}` : `Hide ${headerName}`}
+          label={headerCollapsed ? `Show ${headerName}` : `Hide ${headerName}`}
+          aria-expanded={!headerCollapsed}
+          aria-controls={controls ? "source-row" : "search-header"}
+          onClick={() => setHeaderCollapsed((collapsed) => !collapsed)}
+        >
+          {headerCollapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+        </ToolButton>
       )}
-      <Tooltip content="Bookmarks">
-        <button
-          onClick={toggleBookmarks}
-          aria-label="Bookmarks"
-          aria-pressed={bookmarksPaneOpen}
-          className={`w-[32px] h-[32px] flex items-center justify-center rounded bg-[var(--bg-active)] transition-all border border-[var(--border-main)] ${
-            bookmarksPaneOpen
-              ? "text-[var(--accent-blue)] shadow-inner"
-              : "text-[var(--text-muted)] hover:text-[var(--text-main)] hover:border-[var(--border-strong)]"
-          }`}
-        >
-          <Bookmark size={14} fill={bookmarksPaneOpen ? "currentColor" : "none"} />
-        </button>
-      </Tooltip>
-      <Tooltip
-        content={
-          preferSemantic && semanticReadyForRoot
-            ? "Chunk topic cloud"
-            : "Build the semantic index to view the topic cloud"
-        }
+      <ToolButton
+        tooltip={sidebarCollapsed ? `Show sidebar (${MOD_LABEL}B)` : `Hide sidebar (${MOD_LABEL}B)`}
+        label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+        aria-expanded={!sidebarCollapsed}
+        aria-controls="file-sidebar"
+        onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
       >
-        <button
-          type="button"
-          disabled={!directory || !preferSemantic || !semanticReadyForRoot}
-          onClick={toggleTopics}
-          aria-label="Chunk topic cloud"
-          aria-pressed={topicsPaneOpen}
-          className={`flex h-[32px] w-[32px] items-center justify-center rounded border border-[var(--border-main)] bg-[var(--bg-active)] transition-all disabled:opacity-40 ${
-            topicsPaneOpen
-              ? "text-[var(--accent-blue)] shadow-inner"
-              : "text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-main)]"
-          }`}
-        >
-          <Cloud size={14} fill={topicsPaneOpen ? "currentColor" : "none"} />
-        </button>
-      </Tooltip>
-      <Tooltip content="Citations in this folder or library">
-        <button
-          type="button"
-          disabled={!directory}
-          onClick={toggleCitations}
-          aria-label="Library citations"
-          aria-pressed={citationsPaneOpen}
-          className={`flex h-[32px] w-[32px] items-center justify-center rounded border border-[var(--border-main)] bg-[var(--bg-active)] transition-all disabled:opacity-40 ${
-            citationsPaneOpen
-              ? "text-[var(--accent-blue)] shadow-inner"
-              : "text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-main)]"
-          }`}
-        >
-          <Share2 size={14} />
-        </button>
-      </Tooltip>
-      <div className="inline-flex rounded border border-[var(--border-main)] overflow-hidden">
-        <Tooltip content="Catalogues & literature">
-          <button
-            type="button"
-            onClick={toggleLiterature}
-            aria-label="Catalogues and literature"
-            aria-pressed={cataloguePanesShown}
-            className={`w-[32px] h-[32px] flex items-center justify-center bg-[var(--bg-active)] transition-all ${
-              cataloguePanesShown
-                ? "text-[var(--accent-blue)] shadow-inner"
-                : "text-[var(--text-muted)] hover:text-[var(--text-main)]"
-            }`}
+        <Sidebar size={16} />
+      </ToolButton>
+    </div>
+  );
+
+  const settingsSlot = (
+    <div className="flex shrink-0 items-center gap-0.5">
+      {isTauri && (
+        <div className="flex">
+          <ToolButton
+            tooltip="Ask the documents"
+            label="Ask the documents"
+            active={chatPanesShown}
+            aria-busy={chatPaneOpening}
+            onClick={handleChatButtonClick}
           >
-            <BookOpen size={14} />
-          </button>
-        </Tooltip>
-        <Tooltip content="Open another literature pane">
-          <button
-            type="button"
-            onClick={(event) =>
-              openCatalogueMenu({
+            {chatPaneOpening ? (
+              <Loader size={16} className="animate-spin" />
+            ) : (
+              <MessageSquare size={16} fill={chatPanesShown ? "currentColor" : "none"} />
+            )}
+          </ToolButton>
+          <ToolButton
+            narrow
+            tooltip="Choose chat agent or open another chat"
+            label="Choose chat agent"
+            onClick={async (e) => {
+              const event = e;
+              await loadChatBackends().catch((error) => {
+                console.error("chat: failed to load backends", error);
+              });
+              const chatBackends = useChatStore.getState().backends;
+              // With a chat already showing, an agent picked here opens a
+              // chat of its own beside it: the open one switches agents from
+              // its own selector.
+              const open = (backend?: AgentBackend) =>
+                (chatPanesShown ? newChatPane(backend) : showChatPanes(backend)).catch((error) =>
+                  console.error("chat: open pane failed", error),
+                );
+              openChatBackendMenu({
                 event,
                 target: null,
                 size: "content",
                 items: [
-                  { id: "new-literature-pane", label: "New literature pane", icon: Plus, run: newCataloguePane },
+                  ...(chatPanesShown
+                    ? [{ id: "new-chat-pane", label: "New chat pane", icon: Plus, run: () => open() }]
+                    : []),
+                  ...chatBackends.map((b, index) => ({
+                    id: b.backend,
+                    label: `${b.available ? "●" : "○"} ${b.label}${
+                      !b.available ? ` — ${b.unavailable_reason ?? b.auth_note}` : ""
+                    }`,
+                    disabled: !b.available,
+                    dividerBefore: chatPanesShown && index === 0,
+                    run: () => open(b.backend as AgentBackend),
+                  })),
                 ],
-              })
-            }
-            aria-label="Literature pane options"
-            className="w-[14px] h-[32px] flex items-center justify-center bg-[var(--bg-active)] text-[var(--text-dim)] hover:text-[var(--text-main)] transition-all border-l border-[var(--border-main)]"
+              });
+            }}
           >
             <ChevronDown size={10} />
-          </button>
-        </Tooltip>
+          </ToolButton>
+        </div>
+      )}
+      <ToolButton
+        tooltip="Bookmarks"
+        label="Bookmarks"
+        active={bookmarksPaneOpen}
+        aria-pressed={bookmarksPaneOpen}
+        onClick={toggleBookmarks}
+      >
+        <Bookmark size={16} fill={bookmarksPaneOpen ? "currentColor" : "none"} />
+      </ToolButton>
+      <ToolButton
+        tooltip={
+          preferSemantic && semanticReadyForRoot
+            ? "Chunk topic cloud"
+            : "Build the semantic index to view the topic cloud"
+        }
+        label="Chunk topic cloud"
+        active={topicsPaneOpen}
+        aria-pressed={topicsPaneOpen}
+        disabled={!directory || !preferSemantic || !semanticReadyForRoot}
+        onClick={toggleTopics}
+      >
+        <Cloud size={16} fill={topicsPaneOpen ? "currentColor" : "none"} />
+      </ToolButton>
+      <ToolButton
+        tooltip="Citations in this folder or library"
+        label="Library citations"
+        active={citationsPaneOpen}
+        aria-pressed={citationsPaneOpen}
+        disabled={!directory}
+        onClick={toggleCitations}
+      >
+        <Share2 size={16} />
+      </ToolButton>
+      <div className="flex">
+        <ToolButton
+          tooltip="Catalogues & literature"
+          label="Catalogues and literature"
+          active={cataloguePanesShown}
+          aria-pressed={cataloguePanesShown}
+          onClick={toggleLiterature}
+        >
+          <BookOpen size={16} />
+        </ToolButton>
+        <ToolButton
+          narrow
+          tooltip="Open another literature pane"
+          label="Literature pane options"
+          onClick={(event) =>
+            openCatalogueMenu({
+              event,
+              target: null,
+              size: "content",
+              items: [
+                { id: "new-literature-pane", label: "New literature pane", icon: Plus, run: newCataloguePane },
+              ],
+            })
+          }
+        >
+          <ChevronDown size={10} />
+        </ToolButton>
       </div>
       {isTauri && (
-        <div className="inline-flex rounded border border-[var(--border-main)] overflow-hidden">
-          <Tooltip content={agentBrowsing ? "Browser — an agent is browsing" : "Browser"}>
-            <button
-              onClick={toggleBrowserPane}
-              aria-label="Browser pane"
-              aria-pressed={browserPaneOpen}
-              className={`relative w-[32px] h-[32px] flex items-center justify-center bg-[var(--bg-active)] transition-all ${
-                browserPaneOpen || agentBrowserOpen
-                  ? "text-[var(--accent-blue)] shadow-inner"
-                  : "text-[var(--text-muted)] hover:text-[var(--text-main)]"
-              }`}
-            >
-              <Globe size={14} />
-              {agentBrowsing && (
-                <span
-                  role="status"
-                  aria-label="An agent is browsing"
-                  className="absolute right-[5px] top-[5px] h-[6px] w-[6px] rounded-full bg-[var(--accent-blue)] animate-pulse"
-                />
-              )}
-            </button>
-          </Tooltip>
+        <div className="flex">
+          <ToolButton
+            tooltip={agentBrowsing ? "Browser — an agent is browsing" : "Browser"}
+            label="Browser pane"
+            active={browserPaneOpen || agentBrowserOpen}
+            aria-pressed={browserPaneOpen}
+            onClick={toggleBrowserPane}
+          >
+            <Globe size={16} />
+            {agentBrowsing && (
+              <span
+                role="status"
+                aria-label="An agent is browsing"
+                className="absolute right-[3px] top-[3px] h-[6px] w-[6px] rounded-full bg-[var(--accent-blue)] animate-pulse"
+              />
+            )}
+          </ToolButton>
           {agentBrowserUsed && (
-            <Tooltip content="Browser options">
-              <button
-                type="button"
-                onClick={(event) =>
-                  openBrowserMenu({
-                    event,
-                    target: null,
-                    size: "content",
-                    items: [
-                      {
-                        id: "browser",
-                        label: browserPaneOpen ? "Close browser" : "Browser",
-                        icon: Globe,
-                        run: toggleBrowserPane,
-                      },
-                      {
-                        id: "agent-browser",
-                        label: agentBrowserOpen ? "Close agent browser" : "Agent browser",
-                        icon: Cpu,
-                        run: toggleAgentBrowser,
-                      },
-                    ],
-                  })
-                }
-                aria-label="Browser pane options"
-                className="w-[14px] h-[32px] flex items-center justify-center bg-[var(--bg-active)] text-[var(--text-dim)] hover:text-[var(--text-main)] transition-all border-l border-[var(--border-main)]"
-              >
-                <ChevronDown size={10} />
-              </button>
-            </Tooltip>
+            <ToolButton
+              narrow
+              tooltip="Browser options"
+              label="Browser pane options"
+              onClick={(event) =>
+                openBrowserMenu({
+                  event,
+                  target: null,
+                  size: "content",
+                  items: [
+                    {
+                      id: "browser",
+                      label: browserPaneOpen ? "Close browser" : "Browser",
+                      icon: Globe,
+                      run: toggleBrowserPane,
+                    },
+                    {
+                      id: "agent-browser",
+                      label: agentBrowserOpen ? "Close agent browser" : "Agent browser",
+                      icon: Cpu,
+                      run: toggleAgentBrowser,
+                    },
+                  ],
+                })
+              }
+            >
+              <ChevronDown size={10} />
+            </ToolButton>
           )}
         </div>
       )}
-      <div aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border-main)]" />
-      <Tooltip content={`Settings (${MOD_LABEL},)`}>
-        <button
-          onClick={() => openSettings()}
-          aria-label="Settings"
-          className="w-[32px] h-[32px] flex items-center justify-center rounded bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-all border border-[var(--border-main)] hover:border-[var(--border-strong)]"
-        >
-          <SettingsIcon size={14} />
-        </button>
-      </Tooltip>
-      <SettingsModal
-        api={api}
-        isOpen={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        directory={directory}
-        refreshSemanticReady={refreshSemanticReady}
-        onSettingsUpdate={applySettingsPatch}
-        initialTab={settingsInitialTab}
-      />
-      <ContextMenu menu={chatBackendMenu} onClose={closeChatBackendMenu} />
-      <ContextMenu menu={catalogueMenu} onClose={closeCatalogueMenu} />
-      <ContextMenu menu={browserMenu} onClose={closeBrowserMenu} />
-    </>
+      <ToolButton tooltip={`Settings (${MOD_LABEL},)`} label="Settings" onClick={() => openSettings()}>
+        <SettingsIcon size={16} />
+      </ToolButton>
+    </div>
   );
 
   // Every pane docked beside the reader, in its default order: the order it
@@ -1237,26 +1216,31 @@ export default function App() {
           className="absolute inset-0 z-[100] cursor-wait"
         />
       )}
-      <div id="search-header" className={headerCollapsed ? "hidden" : "shrink-0"}>
+      <div id="search-header" className={titleRowHidden ? "hidden" : "shrink-0"}>
         <SearchBar
+          leadingSlot={leadingSlot}
           sourceSlot={sourceSlot}
+          sourceHidden={headerCollapsed}
           settingsSlot={settingsSlot}
           inputRef={searchInputRef}
           onMoveToResults={focusResults}
         />
       </div>
-      <div className="relative h-0 shrink-0">
-        <button
-          type="button"
-          aria-label={headerCollapsed ? "Show search bar" : "Hide search bar"}
-          aria-expanded={!headerCollapsed}
-          aria-controls="search-header"
-          onClick={() => setHeaderCollapsed((collapsed) => !collapsed)}
-          className="absolute left-1/2 top-0 z-30 flex h-4 w-12 -translate-x-1/2 items-center justify-center rounded-b-md border border-t-0 border-[var(--border-strong)] bg-[var(--bg-sidebar)] text-[var(--text-muted)] shadow-sm transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-main)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-blue)]"
-        >
-          {headerCollapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
-        </button>
-      </div>
+      {/* The button that hid the title row went with it. */}
+      {titleRowHidden && (
+        <div className="relative h-0 shrink-0">
+          <button
+            type="button"
+            aria-label={`Show ${headerName}`}
+            aria-expanded={false}
+            aria-controls="search-header"
+            onClick={() => setHeaderCollapsed(false)}
+            className="absolute left-1/2 top-0 z-30 flex h-4 w-12 -translate-x-1/2 items-center justify-center rounded-b-md border border-t-0 border-[var(--border-strong)] bg-[var(--bg-sidebar)] text-[var(--text-muted)] shadow-sm transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-main)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-blue)]"
+          >
+            <ChevronDown size={12} />
+          </button>
+        </div>
+      )}
       {paneDrag?.line && (
         <div
           aria-hidden="true"
@@ -1300,21 +1284,6 @@ export default function App() {
           />
         )}
 
-        <div className="relative w-0 shrink-0">
-          <Tooltip content={sidebarCollapsed ? `Show sidebar (${MOD_LABEL}B)` : `Hide sidebar (${MOD_LABEL}B)`}>
-            <button
-              type="button"
-              aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-              aria-expanded={!sidebarCollapsed}
-              aria-controls="file-sidebar"
-              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-              className="absolute left-0 top-1/2 z-30 flex h-12 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-[var(--border-strong)] bg-[var(--bg-sidebar)] text-[var(--text-muted)] shadow-sm transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-main)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-blue)]"
-            >
-              {sidebarCollapsed ? <ChevronRight size={12} /> : <ChevronLeft size={12} />}
-            </button>
-          </Tooltip>
-        </div>
-
         {dockSide("Left")}
 
         <div className="flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--bg-app)]">
@@ -1327,6 +1296,53 @@ export default function App() {
         {dockSide("Right")}
       </div>
       {isTauri && <TidyUpDialog />}
+      <SettingsModal
+        api={api}
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        directory={directory}
+        refreshSemanticReady={refreshSemanticReady}
+        onSettingsUpdate={applySettingsPatch}
+        initialTab={settingsInitialTab}
+      />
+      <ContextMenu menu={chatBackendMenu} onClose={closeChatBackendMenu} />
+      <ContextMenu menu={catalogueMenu} onClose={closeCatalogueMenu} />
+      <ContextMenu menu={browserMenu} onClose={closeBrowserMenu} />
     </div>
+  );
+}
+
+/** One of the title row's buttons: an icon alone, marked by its colour while
+ *  what it opens is open. A `narrow` one is the menu of the button before it. */
+function ToolButton({
+  tooltip,
+  label,
+  active = false,
+  narrow = false,
+  children,
+  ...button
+}: {
+  tooltip: string;
+  label: string;
+  active?: boolean;
+  narrow?: boolean;
+} & Omit<ComponentPropsWithoutRef<"button">, "type" | "className" | "aria-label">) {
+  return (
+    <Tooltip content={tooltip}>
+      <button
+        {...button}
+        type="button"
+        aria-label={label}
+        className={`relative flex h-7 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent-blue)] disabled:opacity-40 disabled:hover:bg-transparent ${
+          narrow ? "w-4" : "w-7"
+        } ${
+          active
+            ? "text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/15"
+            : `${narrow ? "text-[var(--text-dim)]" : "text-[var(--text-muted)]"} hover:bg-[var(--bg-active)] enabled:hover:text-[var(--text-main)]`
+        }`}
+      >
+        {children}
+      </button>
+    </Tooltip>
   );
 }

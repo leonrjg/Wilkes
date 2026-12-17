@@ -10,6 +10,7 @@ import { useBookmarksStore } from "./stores/useBookmarksStore";
 import { useViewerStore } from "./stores/useViewerStore";
 import { useWorkspaceStore } from "./stores/useWorkspaceStore";
 import { useAgentBrowserStore } from "./stores/useBrowserStore";
+import { useWindowControlsStore } from "./stores/useWindowControlsStore";
 import { ToastProvider } from "./components/Toast";
 import { api, source } from "./services";
 import { capturePointer, pointerEvent } from "./test/pointerDrag";
@@ -554,6 +555,52 @@ describe("App", () => {
     fireEvent.click(show);
     expect(header).not.toHaveClass("hidden");
     expect(screen.getByPlaceholderText("Search…")).toHaveValue("entropy");
+  });
+
+  it("keeps the title row, and with it the search, where the window's controls are in it", async () => {
+    useWindowControlsStore.setState({ controls: { width: 86, height: 40 } });
+    try {
+      await act(async () => {
+        render(
+          <ToastProvider>
+            <App />
+          </ToastProvider>
+        );
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Hide workspace bar" }));
+      expect(document.getElementById("search-header")).not.toHaveClass("hidden");
+      expect(document.getElementById("source-row")).toHaveClass("hidden");
+
+      // Reaching for the search leaves the row under it folded.
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      expect(screen.getByPlaceholderText("Search…")).toHaveFocus();
+      expect(document.getElementById("source-row")).toHaveClass("hidden");
+
+      // In full screen the controls are gone, and the whole header folds.
+      act(() => useWindowControlsStore.setState({ controls: null }));
+      expect(document.getElementById("search-header")).toHaveClass("hidden");
+      fireEvent.click(screen.getByRole("button", { name: "Show search bar" }));
+      expect(document.getElementById("search-header")).not.toHaveClass("hidden");
+      expect(document.getElementById("source-row")).not.toHaveClass("hidden");
+    } finally {
+      act(() => useWindowControlsStore.setState({ controls: null }));
+    }
+  });
+
+  it("hides and shows the sidebar from the title row", async () => {
+    await act(async () => {
+      render(
+        <ToastProvider>
+          <App />
+        </ToastProvider>
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+    expect(document.getElementById("file-sidebar")).toHaveClass("hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Show sidebar" }));
+    expect(document.getElementById("file-sidebar")).not.toHaveClass("hidden");
   });
 
   it("shows DirectoryPicker for desktop source", async () => {

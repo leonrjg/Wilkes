@@ -50,6 +50,7 @@ use platform::{
 
 mod commands;
 mod native_open;
+mod window_controls;
 
 use commands::*;
 use native_open::{NativeOpenRequest, NativeOpenState};
@@ -88,7 +89,7 @@ fn native_open_ready(window: tauri::Window, app: AppHandle) -> Vec<NativeOpenReq
 /// The webview is white until its first paint, which flashes in dark mode; the
 /// page's own `<style>` covers the span after that, and the settings store
 /// remains the only thing that decides the theme once the UI is running -- it
-/// repaints this background (which the title bar shows) on every change.
+/// repaints this background on every change.
 fn paint_window_background(app: &tauri::App, settings_path: &std::path::Path) {
     let Some(window) = app.get_webview_window("main") else {
         error!("window background: no main window to paint");
@@ -367,6 +368,9 @@ pub fn run() {
         .manage(browser_pane::PageSaves::default())
         .manage(agent_browser::AgentState::default())
         .setup(|app| {
+            if let Err(error) = window_controls::drag_windows_behind(app.handle()) {
+                error!("windows behind others cannot be moved by their title row: {error}");
+            }
             let startup = Arc::new(DesktopStartupState::default());
             app.manage(Arc::clone(&startup));
             let handle = app.handle().clone();
@@ -522,6 +526,7 @@ pub fn run() {
             menu::set_menu_commands,
             get_startup_status,
             native_open_ready,
+            window_controls::window_controls,
             open_workspace_window,
             get_global_settings,
             preview_standalone,

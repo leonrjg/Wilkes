@@ -125,6 +125,7 @@ import type {
   MakerPreviewField,
   MakerRole,
   CookieSourceInfo,
+  WindowControls,
 } from "./api";
 
 /** The browser pane is opened and closed in the order the page asks, each
@@ -577,6 +578,32 @@ export class TauriSearchApi implements SearchApi {
     const window = getCurrentWindow();
     await window.setTheme(theme);
     await window.setBackgroundColor(background);
+  }
+
+  async watchWindowControls(handler: (controls: WindowControls | null) => void): Promise<() => void> {
+    const window = getCurrentWindow();
+    // Measured once: outside full screen the shell keeps the controls in one
+    // place from the window's top-left, however it is sized.
+    let measured: WindowControls | null = null;
+    let reported: WindowControls | null | undefined;
+    const update = async () => {
+      const fullscreen = await window.isFullscreen();
+      if (!fullscreen) measured ??= await invoke<WindowControls | null>("window_controls");
+      const controls = fullscreen ? null : measured;
+      if (controls !== reported) handler(controls);
+      reported = controls;
+      return fullscreen || controls !== null;
+    };
+    // Out of full screen and still none: this window has a title bar of its
+    // own, and always will.
+    if (!(await update())) return () => {};
+    // One at a time, so the last answer reported is the last one asked for.
+    let updates: Promise<unknown> = Promise.resolve();
+    return window.onResized(() => {
+      updates = updates
+        .then(update)
+        .catch((error) => console.error("Could not follow the window's controls:", error));
+    });
   }
 
   async browserPaneShow(kind: BrowserPaneKind, url: string | null, bounds: PaneBounds, background: RgbColor): Promise<void> {

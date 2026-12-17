@@ -17,12 +17,72 @@ vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ label: "main" }),
 }));
 
+const { currentWindow } = vi.hoisted(() => ({
+  currentWindow: { isFullscreen: vi.fn(), onResized: vi.fn() },
+}));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => currentWindow }));
+
 describe("TauriSearchApi", () => {
   let api: TauriSearchApi;
 
   beforeEach(() => {
     vi.clearAllMocks();
     api = new TauriSearchApi();
+  });
+
+  describe("watching the window's controls", () => {
+    const controls = { width: 86, height: 40 };
+    let resize: () => void;
+    const stop = vi.fn();
+
+    beforeEach(() => {
+      currentWindow.isFullscreen.mockResolvedValue(false);
+      currentWindow.onResized.mockImplementation(async (handler: () => void) => {
+        resize = handler;
+        return stop;
+      });
+      (invoke as any).mockResolvedValue(controls);
+    });
+
+    it("says where they are, and only speaks again as the window enters and leaves full screen", async () => {
+      const handler = vi.fn();
+      const unwatch = await api.watchWindowControls(handler);
+      expect(handler.mock.calls).toEqual([[controls]]);
+
+      resize();
+      resize();
+      await vi.waitFor(() => expect(currentWindow.isFullscreen).toHaveBeenCalledTimes(3));
+      currentWindow.isFullscreen.mockResolvedValue(true);
+      resize();
+      await vi.waitFor(() => expect(handler.mock.calls).toEqual([[controls], [null]]));
+      currentWindow.isFullscreen.mockResolvedValue(false);
+      resize();
+      await vi.waitFor(() => expect(handler.mock.calls).toEqual([[controls], [null], [controls]]));
+      expect(invoke).toHaveBeenCalledTimes(1);
+
+      unwatch();
+      expect(stop).toHaveBeenCalledOnce();
+    });
+
+    it("asks where they are once a window that opened in full screen leaves it", async () => {
+      currentWindow.isFullscreen.mockResolvedValue(true);
+      const handler = vi.fn();
+      await api.watchWindowControls(handler);
+      expect(handler.mock.calls).toEqual([[null]]);
+      expect(invoke).not.toHaveBeenCalled();
+
+      currentWindow.isFullscreen.mockResolvedValue(false);
+      resize();
+      await vi.waitFor(() => expect(handler.mock.calls).toEqual([[null], [controls]]));
+    });
+
+    it("stops listening where the window has a title bar of its own", async () => {
+      (invoke as any).mockResolvedValue(null);
+      const handler = vi.fn();
+      await api.watchWindowControls(handler);
+      expect(handler.mock.calls).toEqual([[null]]);
+      expect(currentWindow.onResized).not.toHaveBeenCalled();
+    });
   });
 
   it("opens and closes the browser pane one change at a time, in order", async () => {

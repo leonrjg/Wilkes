@@ -106,6 +106,15 @@ export interface PaneBounds {
   height: number;
 }
 
+/** The corner of the page the window's own controls -- macOS's traffic lights
+ *  -- are drawn over, with as much room past them as before them: a row this
+ *  tall has them in its middle, and what starts at this width clears them.
+ *  In CSS pixels. */
+export interface WindowControls {
+  width: number;
+  height: number;
+}
+
 /** An opaque colour as red, green and blue, each 0-255. */
 export type RgbColor = [number, number, number];
 
@@ -235,9 +244,14 @@ export interface SearchApi {
   onMenuCommand?(handler: (id: string) => void): Promise<() => void>;
   setMenuCommands?(commands: string[]): Promise<void>;
   /** Desktop-only: the native window's appearance, which every webview in it
-   *  follows (null follows the OS), and the colour it paints where the page
-   *  does not reach -- its title bar -- as a `#rrggbb` hex. */
+   *  follows (null follows the OS), and the colour it paints behind the page,
+   *  as a `#rrggbb` hex. */
   setWindowAppearance?(theme: "light" | "dark" | null, background: string): Promise<void>;
+  /** Desktop-only: calls `handler` with the corner this window's controls
+   *  take of the page, and again whenever that changes -- null while they
+   *  take none: in full screen, and always where the window has a title bar
+   *  of its own. */
+  watchWindowControls?(handler: (controls: WindowControls | null) => void): Promise<() => void>;
   /** Desktop-only docked browser: a native webview this window keeps over a
    *  page rectangle. Opens `url` in it, creating it at `bounds` if needed,
    *  in `background` until its first page is in. */

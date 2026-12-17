@@ -370,7 +370,11 @@ export default function IntegrationMaker({
     <div
       role="dialog"
       aria-label={editing ? `Edit ${start?.name} in the maker` : "Make an integration from a website"}
-      className="fixed inset-0 z-[160] flex bg-[var(--bg-app)]"
+      // It covers the whole window, whatever list it is opened from, and the
+      // title row with it, so it leaves the window's controls a strip
+      // of their own, which moves the window as that row does.
+      data-tauri-drag-region
+      className="fixed inset-0 z-[160] m-0 flex bg-[var(--bg-app)] pt-[var(--window-controls-height)]"
     >
       <div className="min-w-0 flex-1">
         <BrowserPane kind="maker" />

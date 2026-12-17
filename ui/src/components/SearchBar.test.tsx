@@ -6,6 +6,7 @@ import { useSettingsStore } from "../stores/useSettingsStore";
 import { useSemanticStore } from "../stores/useSemanticStore";
 import { api } from "../services";
 import { useResearchStore } from "../stores/useResearchStore";
+import { useWindowControlsStore } from "../stores/useWindowControlsStore";
 
 // Mock the components that might be passed as slots
 const MockSourceSlot = () => <div data-testid="source-slot">Source Slot</div>;
@@ -54,6 +55,7 @@ describe("SearchBar", () => {
   });
 
   afterEach(() => {
+    useWindowControlsStore.setState({ controls: null });
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -65,6 +67,22 @@ describe("SearchBar", () => {
     expect(screen.getByRole("button", { name: "All roots" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByText(/^All$/i)).not.toBeInTheDocument();
     expect(screen.getByTestId("source-slot")).toBeInTheDocument();
+  });
+
+  it("is the window's title bar where its controls are drawn over the page", () => {
+    render(<SearchBar sourceSlot={<MockSourceSlot />} />);
+    const row = screen.getByTestId("title-row");
+    expect(row).not.toHaveAttribute("data-tauri-drag-region");
+    expect(row.style.height).toBe("");
+
+    act(() => useWindowControlsStore.setState({ controls: { width: 86, height: 38 } }));
+    // As tall as the controls ask for, which is what puts them in its middle.
+    expect(row.style.height).toBe("38px");
+    // All of it moves the window, but for the field: its empty space is
+    // somewhere to click to type.
+    expect(row).toHaveAttribute("data-tauri-drag-region", "deep");
+    const field = screen.getByPlaceholderText("Search…").parentElement!.parentElement!;
+    expect(field).toHaveAttribute("data-tauri-drag-region", "false");
   });
 
   it("updates pattern and triggers search after debounce", async () => {
@@ -137,7 +155,7 @@ describe("SearchBar", () => {
     expect(input).toHaveValue(longQuery);
     expect(inputSizer).toHaveClass("min-w-0", "max-w-full", "flex-shrink", "overflow-hidden");
     expect(inputSizer?.firstElementChild).toHaveClass("pr-1");
-    expect(searchField).toHaveClass("min-w-0", "flex-1");
+    expect(searchField).toHaveClass("min-w-[min(20rem,40vw)]", "flex-1");
     expect(inputSizer?.nextElementSibling).toBe(clearButton);
     expect(screen.getByRole("button", { name: "All roots" })).toBeInTheDocument();
   });

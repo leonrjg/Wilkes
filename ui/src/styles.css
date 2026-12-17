@@ -20,6 +20,11 @@ body,
 }
 
 :root {
+  /* The top-left corner of the page the window's own controls are drawn over
+     (stores/useWindowControlsStore.ts); nothing, until it says otherwise. */
+  --window-controls-width: 0px;
+  --window-controls-height: 0px;
+
   --shimmer-highlight: rgba(0, 0, 0, 0.12);
   --bg-app: #ffffff;
   --bg-sidebar: #f5f5f5;

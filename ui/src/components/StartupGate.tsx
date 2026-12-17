@@ -37,7 +37,11 @@ export default function StartupGate({ children }: Props) {
   if (status?.blockers.length === 0) return <>{children}</>;
 
   return (
-    <main className="flex h-full items-center justify-center overflow-hidden bg-[var(--bg-app)] p-6 text-[var(--text-main)]">
+    <main
+      // There is no title row yet to move the window by.
+      data-tauri-drag-region
+      className="flex h-full items-center justify-center overflow-hidden bg-[var(--bg-app)] p-6 text-[var(--text-main)]"
+    >
       <section className="flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--border-main)] bg-[var(--bg-app)] shadow-2xl">
         <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-main)] px-4 py-2.5">
           <span className={status ? "text-[var(--accent-amber)]" : "text-[var(--text-dim)]"}>

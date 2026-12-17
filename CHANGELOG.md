@@ -43,6 +43,8 @@
 
 ### Changed
 
+- On macOS a workspace window's title bar and the search bar are one row. The traffic lights stand in it, centred on the search field and the buttons beside it, and they stay put when the title, the size, the appearance or full screen changes. The empty parts of the row move the window, also when it is behind another, and a double-click there zooms it. In full screen the row starts at the window's edge. The search's options (regular expression, case, semantic, all roots, history) are inside the search field, and the buttons that open panes are plain icons, coloured while their pane is open.
+- The buttons that hide the sidebar and the workspace bar are in the title row, at the sidebar's edge, instead of tabs on the edge of what they hide, where one covered the open document's close button. On macOS hiding the workspace bar leaves the search where it is; in full screen and on other platforms the search row goes with it, as before.
 - The literature pane's Search in is one line saying what is searched (All sources, the one or two chosen, or how many of how many) instead of a chip per source. It opens a checklist grouped into catalogues, research databases and your integrations, where Only searches just one source, All a whole group, and Search all sources every one, including sources switched on later.
 - Settings › Integrations › Custom lists integrations as one list, each row showing its switch, name and id with Test, Edit and a ⋯ menu (Edit with chat, Rename, Extend, Remove). Add integration offers every way to add one (pick parts of a website, describe it to the chat, write a manifest), and an integration's manifest is edited in its own row.
 - The indexing toast shows how far indexing has got, as a bar and a percentage beside the elapsed time, both for an index build and when files that changed are re-read, and whether embedding runs on this machine or on another Wilkes. A build's progress now counts embedding as well as reading, so the bar in Settings › Semantic Search no longer reaches its end while documents are still being embedded.
@@ -58,6 +60,8 @@
 ### Fixed
 
 - Choosing Light on a Mac set to dark, or Dark on one set to light, works after the appearance has been System. The window kept following the system's, and repainted itself more times with every change.
+- Settings can be opened while the search bar is hidden.
+- The integration maker fills the window when it is opened from Settings. The page showed in a strip below it.
 - LibreTexts books are saved as their title followed by the book's id, as in `Calculus (math-70414).pdf`. Every book was saved as `pdf.pdf`, so each one after the first was refused as a file already present.
 - SBERT models use the prefixes they ship. Each search query was embedded with the document prefix on Jina v5, because the model's default prompt applied to everything, and any other SBERT model's own prefixes were not read at all. Indexes built with Jina v5 stay valid. An index built with a custom SBERT model that ships prefixes should be rebuilt, because its passages were embedded without them.
 - OBLIQ-IR models use the `query: ` and `passage: ` prefixes their card requires.
