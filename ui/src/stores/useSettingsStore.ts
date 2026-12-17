@@ -46,7 +46,7 @@ function projectColorScheme(colorScheme: ColorScheme): ColorScheme {
  *  the OS from ever telling "System" it had changed.
  *
  *  The window's background is the resolved `--bg-app`, read after the scheme
- *  is on <html>. The title bar shows it, and the shell paints it only once,
+ *  is on <html>. It shows wherever the page is not, and the shell paints it once,
  *  before the page loads; from then on this is the only thing that repaints
  *  it, so it must follow every change of scheme, System's included. */
 function projectWindowAppearance(theme: Theme) {
@@ -62,12 +62,14 @@ function projectDarkPageFilter(settings: Partial<Settings>) {
   window.document.documentElement.style.setProperty("--pdf-dark-filter", darkPageFilter(settings));
 }
 
-// The one registration that follows the OS while the theme is "System". Held
-// module-side so switching away from System removes it, and switching back
+// Ends the one registration that follows the OS while the theme is "System".
+// Held module-side so switching away from System removes it, and switching back
 // installs exactly one -- the previous code added a listener only if System was
 // the theme at startup, and never removed it, so picking System later did not
-// follow the OS and picking it twice stacked listeners.
-let systemThemeListener: (() => void) | null = null;
+// follow the OS and picking it twice stacked listeners. It keeps the query it
+// listens to: `matchMedia` answers with a new one each time, and a listener can
+// only be taken off the one it was put on.
+let stopFollowingSystemTheme: (() => void) | null = null;
 
 function listFilesForActiveFilters(directory: string) {
   const { selectedCollectionId, selectedTagId, draftCollectionExpression } = useResearchStore.getState();
@@ -137,14 +139,13 @@ export const useSettingsStore = create<SettingsStore>()(
      *  appearance is; the class on <html> is a projection of that decision for
      *  CSS to select on, not a second place it is stored. */
     const applyTheme = (theme: Theme) => {
-      const media = window.matchMedia("(prefers-color-scheme: dark)");
-      if (systemThemeListener) {
-        media.removeEventListener("change", systemThemeListener);
-        systemThemeListener = null;
-      }
+      stopFollowingSystemTheme?.();
+      stopFollowingSystemTheme = null;
       if (theme === "System") {
-        systemThemeListener = () => applyTheme("System");
-        media.addEventListener("change", systemThemeListener);
+        const media = window.matchMedia("(prefers-color-scheme: dark)");
+        const follow = () => applyTheme("System");
+        media.addEventListener("change", follow);
+        stopFollowingSystemTheme = () => media.removeEventListener("change", follow);
       }
 
       set({ colorScheme: projectColorScheme(resolveColorScheme(theme)) });

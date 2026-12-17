@@ -57,6 +57,7 @@
 
 ### Fixed
 
+- Choosing Light on a Mac set to dark, or Dark on one set to light, works after the appearance has been System. The window kept following the system's, and repainted itself more times with every change.
 - LibreTexts books are saved as their title followed by the book's id, as in `Calculus (math-70414).pdf`. Every book was saved as `pdf.pdf`, so each one after the first was refused as a file already present.
 - SBERT models use the prefixes they ship. Each search query was embedded with the document prefix on Jina v5, because the model's default prompt applied to everything, and any other SBERT model's own prefixes were not read at all. Indexes built with Jina v5 stay valid. An index built with a custom SBERT model that ships prefixes should be rebuilt, because its passages were embedded without them.
 - OBLIQ-IR models use the `query: ` and `passage: ` prefixes their card requires.

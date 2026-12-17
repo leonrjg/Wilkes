@@ -485,7 +485,44 @@ describe("useSettingsStore", () => {
     expect(api.setWindowAppearance).toHaveBeenLastCalledWith(null, expect.any(String));
   });
 
-  it("repaints the window background (the title bar) when System follows the OS to another scheme", () => {
+  it("stops following the OS once another appearance is chosen", () => {
+    // As in a browser, and unlike the shared double the tests start with:
+    // every call answers with a query of its own.
+    const followers = new Set<() => void>();
+    const matchMedia = vi.mocked(window.matchMedia);
+    const original = matchMedia.getMockImplementation();
+    matchMedia.mockImplementation((query: string) => {
+      const own = new Set<() => void>();
+      return {
+        matches: true,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: (_: string, listener: () => void) => {
+          own.add(listener);
+          followers.add(listener);
+        },
+        removeEventListener: (_: string, listener: () => void) => {
+          if (own.delete(listener)) followers.delete(listener);
+        },
+        dispatchEvent: vi.fn(),
+      } as unknown as MediaQueryList;
+    });
+    try {
+      const choose = (theme: "System" | "Light") => useSettingsStore.getState().applySettingsPatch({ theme });
+      choose("System");
+      choose("System");
+      expect(followers.size).toBe(1);
+      choose("Light");
+      expect(followers.size).toBe(0);
+      expect(useSettingsStore.getState().colorScheme).toBe("light");
+    } finally {
+      matchMedia.mockImplementation(original!);
+    }
+  });
+
+  it("repaints the window background when System follows the OS to another scheme", () => {
     const palette = document.createElement("style");
     palette.textContent = ":root { --bg-app: #ffffff; } .dark { --bg-app: #0a0a0a; }";
     document.head.appendChild(palette);
