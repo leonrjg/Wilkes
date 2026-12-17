@@ -543,6 +543,7 @@ export default function DirectoryPicker({
           {displayDirs.map((b) => {
             const favorite = isFavorite(b);
             const active = b === directory;
+            const rootName = shortPath(b).split("/").pop() || shortPath(b);
             const rootCoverage = coverage[b];
             const dropTarget = dragTarget !== null && pathsEqual(b, dragTarget);
             // Dropping a file where it already is moves nothing, so that root
@@ -576,14 +577,22 @@ export default function DirectoryPicker({
                   event.preventDefault();
                   event.stopPropagation();
                 }}
-                className={`group relative flex h-6 items-center rounded bg-[var(--bg-active)] transition-colors ${
+                className={`group relative flex h-6 items-center rounded transition-colors ${
+                  // The current root is tinted and outlined, not just bolded,
+                  // so it stands out from its neighbours at a glance.
+                  active
+                    ? "bg-[color-mix(in_srgb,var(--accent-blue)_14%,var(--bg-active))] "
+                    : "bg-[var(--bg-active)] "
+                }${
                   rootDrag?.path === b ? "opacity-45 " : ""
                 }${
                   dropTarget && !alreadyHere
                     ? "ring-2 ring-inset ring-[var(--accent-blue)]"
                     : dropTarget
                       ? "ring-1 ring-inset ring-[var(--border-strong)]"
-                      : ""
+                      : active
+                        ? "ring-1 ring-inset ring-[var(--accent-blue)]"
+                        : ""
                 }`}
                 onContextMenu={(event) =>
                   openMenu({
@@ -613,6 +622,9 @@ export default function DirectoryPicker({
                 {onFavoriteAdd && onFavoriteRemove && !readOnly && (
                   <Tooltip content={favorite ? "Unpin" : "Pin to the front"}>
                     <button
+                      type="button"
+                      aria-label={favorite ? `Unpin ${rootName}` : `Pin ${rootName} to the front`}
+                      aria-pressed={favorite}
                       onClick={(e) => {
                         e.stopPropagation();
                         favorite ? onFavoriteRemove(b) : onFavoriteAdd(b);
@@ -644,6 +656,7 @@ export default function DirectoryPicker({
                 <Tooltip content={b} className="font-mono break-all">
                   <button
                     data-root-name
+                    aria-current={active ? "true" : undefined}
                     onClick={() => onChange(b)}
                     onKeyDown={(event) => moveRootByKey(event, b)}
                     aria-keyshortcuts={reorderable ? "Alt+ArrowLeft Alt+ArrowRight" : undefined}
@@ -653,18 +666,20 @@ export default function DirectoryPicker({
                         : "text-[var(--text-muted)] hover:text-[var(--text-main)]"
                     }`}
                   >
-                    {shortPath(b).split("/").pop() || shortPath(b)}
+                    {rootName}
                   </button>
                 </Tooltip>
                 {onForgetDirectory && !readOnly && (
                   <Tooltip content="Remove from history">
                     <button
+                      type="button"
+                      aria-label={`Remove ${rootName} from history`}
                       onClick={async (e) => {
                         e.stopPropagation();
                         const confirmed = await confirmDialog(`Remove "${shortPath(b)}" from your history?`);
                         if (confirmed) onForgetDirectory(b);
                       }}
-                      className="h-full px-1 text-[10px] text-[var(--text-dim)] transition-colors hover:text-[var(--text-error)]"
+                      className="h-full px-1 text-[10px] text-[var(--text-dim)] transition-colors hover:text-[var(--accent-red)]"
                     >
                       <X size={10} />
                     </button>

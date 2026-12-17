@@ -27,7 +27,31 @@ interface Toast {
   action?: ToastAction;
 }
 
+/** An identical auto-dismissing toast raised again within this window is the
+ *  same notice, not a new one: the caller gets the existing toast's id. */
 const RECENT_TOASTS_WINDOW = 1000; // 1 second
+
+/** Surface, border and icon colour per type. Text stays `--text-main` so a
+ *  notice has full contrast in either theme; the hue rides on the wash, the
+ *  border and the icon. */
+const TOAST_STYLES: Record<ToastType, { surface: string; icon: string }> = {
+  error: {
+    surface: "bg-[var(--accent-red-muted)] border-[var(--accent-red-border)]",
+    icon: "text-[var(--accent-red)]",
+  },
+  success: {
+    surface: "bg-[var(--accent-green-muted)] border-[var(--accent-green-border)]",
+    icon: "text-[var(--accent-green)]",
+  },
+  warning: {
+    surface: "bg-[var(--accent-amber-muted)] border-[var(--accent-amber-border)]",
+    icon: "text-[var(--accent-amber)]",
+  },
+  info: {
+    surface: "bg-[var(--bg-active)] border-[var(--border-main)]",
+    icon: "text-[var(--accent-blue)]",
+  },
+};
 
 interface ToastOptions {
   type?: ToastType;
@@ -61,7 +85,7 @@ export function useToasts() {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const recentMessages = useRef<Record<string, number>>({});
+  const recentMessages = useRef<Record<string, { at: number; id: string }>>({});
 
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -72,15 +96,22 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const now = Date.now();
     const key = `${type}:${message}`;
     
-    // Prevent duplicate toasts within the window
-    const lastSeen = recentMessages.current[key];
-    if (lastSeen && now - lastSeen < RECENT_TOASTS_WINDOW) {
-      // Find and return existing ID if possible, otherwise generate new
+    // Only auto-dismissing toasts are merged. A persistent one is owned by a
+    // caller that removes it by id (notifyPending's dismisser), and two callers
+    // sharing one id would have the first dismissal end the second's notice.
+    const dedupe = duration > 0;
+    if (dedupe) {
+      const recent = recentMessages.current[key];
+      if (recent && now - recent.at < RECENT_TOASTS_WINDOW) {
+        return recent.id;
+      }
     }
 
     const id = randomId();
     setToasts((prev) => [...prev, { id, message, type, startTime, shimmer, action }]);
-    recentMessages.current[key] = now;
+    if (dedupe) {
+      recentMessages.current[key] = { at: now, id };
+    }
     
     // Auto-remove if duration > 0
     if (duration > 0) {
@@ -107,7 +138,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ addToast, removeToast, setToastProgress, notifyPending }}>
       {children}
-      <div className="fixed bottom-4 right-4 z-[200] flex flex-col gap-2 max-w-sm w-full">
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed bottom-4 right-4 z-[200] flex flex-col gap-2 max-w-sm w-full"
+      >
         {toasts.map((toast) => (
           <ToastItem key={toast.id} toast={toast} onRemove={removeToast} />
         ))}
@@ -140,22 +175,14 @@ function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: string) =
 
   return (
     <div
-      className={`flex flex-col rounded-lg border shadow-lg animate-in slide-in-from-right-4 fade-in duration-300 overflow-hidden ${
-        toast.type === "error"
-          ? "bg-red-950/90 border-red-900/50 text-red-200"
-          : toast.type === "success"
-            ? "bg-green-950/90 border-green-900/50 text-green-200"
-            : toast.type === "warning"
-              ? "bg-amber-950/90 border-amber-900/50 text-amber-200"
-              : "bg-[var(--bg-active)] border-[var(--border-main)] text-[var(--text-main)]"
-      }`}
+      className={`flex flex-col rounded-lg border shadow-lg animate-in slide-in-from-right-4 fade-in duration-300 overflow-hidden text-[var(--text-main)] ${TOAST_STYLES[toast.type].surface}`}
     >
       <div className="flex items-start gap-3 p-3">
-        <div className="mt-0.5 shrink-0">
-          {toast.type === "error" && <AlertCircle size={14} className="text-red-400" />}
-          {toast.type === "success" && <CheckCircle size={14} className="text-green-400" />}
-          {toast.type === "info" && <Info size={14} className="text-[var(--accent-blue)]" />}
-          {toast.type === "warning" && <AlertCircle size={14} className="text-amber-400" />}
+        <div className={`mt-0.5 shrink-0 ${TOAST_STYLES[toast.type].icon}`} aria-hidden="true">
+          {toast.type === "error" && <AlertCircle size={14} />}
+          {toast.type === "success" && <CheckCircle size={14} />}
+          {toast.type === "info" && <Info size={14} />}
+          {toast.type === "warning" && <AlertCircle size={14} />}
         </div>
         <div className="flex flex-col gap-1 flex-1">
           <p className="text-xs font-medium">{toast.message}</p>
@@ -180,6 +207,8 @@ function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: string) =
           )}
         </div>
         <button
+          type="button"
+          aria-label="Dismiss notification"
           onClick={() => onRemove(toast.id)}
           className="mt-0.5 text-[var(--text-dim)] hover:text-[var(--text-main)] transition-colors"
         >

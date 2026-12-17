@@ -211,7 +211,7 @@ export default function TidyUpDialog() {
             </div>
           )}
           {load.status === "error" && (
-            <div role="alert" className="py-4 text-[var(--text-error)]">
+            <div role="alert" className="py-4 text-[var(--accent-red)]">
               {load.message}
             </div>
           )}

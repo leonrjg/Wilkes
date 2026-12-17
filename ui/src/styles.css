@@ -44,6 +44,14 @@ body,
      outline close buttons and by SemanticPanel, but never defined here until
      now -- so those hovers resolved to an invalid colour and did nothing. */
   --accent-red: #dc2626;
+  /* Error and success notices (toasts). Same shape as the amber triple below:
+     text, a wash to sit on, and a border — one triple per theme, so a notice
+     stays legible whichever theme is on. */
+  --accent-red-muted: #fef2f2;
+  --accent-red-border: #fecaca;
+  --accent-green: #15803d;
+  --accent-green-muted: #f0fdf4;
+  --accent-green-border: #bbf7d0;
   /* Advisory notices — a caution the user should read before proceeding, not
      an error. Amber fixed to one theme is why these banners were unreadable in
      light mode: dark-mode amber text is a mid-yellow, and a mid-yellow on a
@@ -96,6 +104,11 @@ body,
   --accent-blue-hover: #60a5fa;
   --accent-blue-muted: #1e3a8a;
   --accent-red: #f87171;
+  --accent-red-muted: #2a0a0a;
+  --accent-red-border: #5c1a1a;
+  --accent-green: #4ade80;
+  --accent-green-muted: #052e16;
+  --accent-green-border: #14532d;
   --accent-amber: #fcd34d;
   --accent-amber-muted: #2a1b06;
   --accent-amber-border: #5a2f0d;
@@ -202,9 +215,9 @@ body,
   --wilkes-chat-text-dim: var(--text-dim);
   --wilkes-chat-accent: var(--accent-blue);
   --wilkes-chat-accent-text: #fff;
-  --wilkes-chat-danger: var(--text-error, #dc2626);
+  --wilkes-chat-danger: var(--accent-red);
   --wilkes-chat-added: #16a34a;
-  --wilkes-chat-removed: var(--text-error, #dc2626);
+  --wilkes-chat-removed: var(--accent-red);
   --wilkes-chat-radius: 4px;
   --wilkes-chat-font-size: 12px;
   --wilkes-chat-font-size-small: 10px;

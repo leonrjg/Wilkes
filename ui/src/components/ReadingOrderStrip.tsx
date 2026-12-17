@@ -56,7 +56,7 @@ export default function ReadingOrderStrip() {
     >
       <div className="flex min-w-0 items-center gap-1">
         <span
-          className={`min-w-0 flex-1 truncate ${error ? "text-[var(--text-error)]" : ""}`}
+          className={`min-w-0 flex-1 truncate ${error ? "text-[var(--accent-red)]" : ""}`}
           role={error ? "alert" : "status"}
         >
           {status}

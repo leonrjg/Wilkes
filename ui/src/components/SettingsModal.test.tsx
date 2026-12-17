@@ -213,6 +213,9 @@ describe("SettingsModal", () => {
       render(<SettingsModal {...defaultProps} />);
     });
     expect(screen.getByText("Settings")).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(screen.getByRole("button", { name: "Close settings" })).toBeInTheDocument();
   });
 
   it("remains mounted but hidden when isOpen is false", async () => {

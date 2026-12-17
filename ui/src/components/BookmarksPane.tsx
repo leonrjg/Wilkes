@@ -719,7 +719,7 @@ function BookmarkCard({
               event.stopPropagation();
               onRemove().catch(console.error);
             }}
-            className="p-1 hover:text-[var(--text-error)]"
+            className="p-1 hover:text-[var(--accent-red)]"
           >
             <Trash2 size={12} />
           </button>

@@ -139,17 +139,26 @@ describe("DirectoryPicker", () => {
     expect(defaultProps.onPickDirectory).toHaveBeenCalled();
   });
 
+  it("marks only the current root as current", () => {
+    renderWithToasts();
+    const current = screen
+      .getAllByRole("button")
+      .filter((button) => button.getAttribute("aria-current") === "true");
+    expect(current).toHaveLength(1);
+    expect(current[0]).toHaveTextContent("project");
+    expect(current[0].closest("[data-root-active]")?.className).toContain("ring-[var(--accent-blue)]");
+  });
+
   it("calls onFavoriteAdd/Remove when favorite button is clicked", () => {
     renderWithToasts();
 
     // "other" is already favorited
-    const otherFavoriteBtn = screen.getByRole("button", { name: "Unpin" });
+    const otherFavoriteBtn = screen.getByRole("button", { name: "Unpin other" });
     fireEvent.click(otherFavoriteBtn);
     expect(defaultProps.onFavoriteRemove).toHaveBeenCalledWith("/home/user/other");
 
     // "recent" is not favorited
-    const favoriteBtns = screen.getAllByRole("button", { name: "Pin to the front" });
-    fireEvent.click(favoriteBtns[0]); // Click the first one
+    fireEvent.click(screen.getByRole("button", { name: "Pin recent to the front" }));
     expect(defaultProps.onFavoriteAdd).toHaveBeenCalledWith("/home/user/recent");
   });
 
@@ -159,10 +168,10 @@ describe("DirectoryPicker", () => {
 
     renderWithToasts({ ...defaultProps, onForgetDirectory });
 
-    const removeBtns = screen.getAllByRole("button", { name: "Remove from history" });
-    expect(removeBtns).toHaveLength(3); // one for each directory
+    const removeBtns = screen.getAllByRole("button", { name: /^Remove .+ from history$/ });
+    expect(removeBtns).toHaveLength(3); // one for each directory, each naming its folder
 
-    fireEvent.click(removeBtns[1]); // Click the second one (recent)
+    fireEvent.click(screen.getByRole("button", { name: "Remove recent from history" }));
     await Promise.resolve();
 
     expect(confirmDialog).toHaveBeenCalledWith('Remove "~/recent" from your history?');
@@ -417,7 +426,7 @@ describe("DirectoryPicker", () => {
     it("does not start a drag from a root's own buttons", () => {
       renderWithToasts(props);
       layOut();
-      const pin = within(chip("r3")).getByRole("button", { name: "Pin to the front" });
+      const pin = within(chip("r3")).getByRole("button", { name: /^Pin .+ to the front$/ });
       pointerEvent(pin, "pointerdown", { clientX: 480 });
       pointerEvent(window, "pointermove", { clientX: 210 });
       pointerEvent(window, "pointerup", { clientX: 210, buttons: 0 });

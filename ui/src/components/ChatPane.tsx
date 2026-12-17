@@ -72,7 +72,7 @@ function ContextBar({ pane }: { pane: ChatPaneEntry }) {
               aria-label={pinned ? "Unpin current document" : "Pin current document to context"}
               className={`ml-0.5 inline-flex items-center justify-center rounded p-0.5 transition-colors ${
                 pinned
-                  ? "text-[var(--accent-blue)] hover:text-[var(--text-error)]"
+                  ? "text-[var(--accent-blue)] hover:text-[var(--accent-red)]"
                   : "text-[var(--text-dim)] hover:text-[var(--accent-blue)]"
               }`}
             >
@@ -84,7 +84,7 @@ function ContextBar({ pane }: { pane: ChatPaneEntry }) {
               type="button"
               onClick={() => deselectActiveDoc(id)}
               aria-label="Deselect current document"
-              className="inline-flex items-center justify-center rounded p-0.5 text-[var(--text-dim)] transition-colors hover:text-[var(--text-error)]"
+              className="inline-flex items-center justify-center rounded p-0.5 text-[var(--text-dim)] transition-colors hover:text-[var(--accent-red)]"
             >
               <X size={10} />
             </button>
@@ -113,7 +113,7 @@ function ContextBar({ pane }: { pane: ChatPaneEntry }) {
                 type="button"
                 onClick={() => removeContext(id, file.path)}
                 aria-label={`Remove ${fileName(file.path)} from context`}
-                className="hover:text-[var(--text-error)]"
+                className="hover:text-[var(--accent-red)]"
               >
                 <X size={10} />
               </button>

@@ -165,4 +165,79 @@ describe("Toast", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("3 documents are not indexed")).not.toBeInTheDocument();
   });
+  it("merges an identical toast raised again within the window", () => {
+    const ids: string[] = [];
+    const Twice = () => {
+      const { addToast } = useToasts();
+      useEffect(() => {
+        ids.push(addToast("Index failed", { type: "error" }));
+        ids.push(addToast("Index failed", { type: "error" }));
+      }, [addToast]);
+      return null;
+    };
+    render(
+      <ToastProvider>
+        <Twice />
+      </ToastProvider>
+    );
+
+    expect(screen.getAllByText("Index failed")).toHaveLength(1);
+    expect(ids[0]).toBe(ids[1]);
+  });
+
+  it("shows the same toast again once the window has passed", () => {
+    const Later = () => {
+      const { addToast } = useToasts();
+      useEffect(() => {
+        addToast("Index failed", { type: "error" });
+        const t = setTimeout(() => addToast("Index failed", { type: "error" }), 1500);
+        return () => clearTimeout(t);
+      }, [addToast]);
+      return null;
+    };
+    render(
+      <ToastProvider>
+        <Later />
+      </ToastProvider>
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(screen.getAllByText("Index failed")).toHaveLength(2);
+  });
+
+  it("keeps persistent toasts apart so each caller dismisses its own", () => {
+    const dismissers: Array<() => void> = [];
+    const Pending = () => {
+      const { notifyPending } = useToasts();
+      useEffect(() => {
+        dismissers.push(notifyPending("Working"));
+        dismissers.push(notifyPending("Working"));
+      }, [notifyPending]);
+      return null;
+    };
+    render(
+      <ToastProvider>
+        <Pending />
+      </ToastProvider>
+    );
+
+    expect(screen.getAllByText("Working")).toHaveLength(2);
+    act(() => dismissers[0]());
+    expect(screen.getAllByText("Working")).toHaveLength(1);
+  });
+
+  it("announces toasts through a polite live region", () => {
+    render(
+      <ToastProvider>
+        <TestComponent message="Saved" />
+      </ToastProvider>
+    );
+
+    const region = screen.getByRole("status");
+    expect(region).toHaveAttribute("aria-live", "polite");
+    expect(region).toHaveTextContent("Saved");
+    expect(screen.getByRole("button", { name: "Dismiss notification" })).toBeInTheDocument();
+  });
 });

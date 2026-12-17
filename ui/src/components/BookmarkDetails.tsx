@@ -87,7 +87,7 @@ export default function BookmarkDetails({
           type="button"
           onClick={onDelete}
           disabled={deleting}
-          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-[var(--text-error)] hover:bg-red-500/10 disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-[var(--accent-red)] hover:bg-red-500/10 disabled:opacity-50"
         >
           <Trash2 size={13} />
           {deleting ? "Deleting…" : "Delete bookmark"}
