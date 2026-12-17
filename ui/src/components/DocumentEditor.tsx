@@ -12,7 +12,7 @@ import { Check, ChevronDown, RefreshCw, Save, X } from "react-feather";
 import { api } from "../services";
 import { randomId, type CompletionEvent, type SessionSteering } from "../lib/types";
 import { useEditorStore } from "../stores/useEditorStore";
-import { useViewerStore } from "../stores/useViewerStore";
+import { activeViewerTab, useViewerStore } from "../stores/useViewerStore";
 import { fileName } from "./DocumentEntryRow";
 import { getLanguageExtension } from "@leonrjg/wilkes-reader";
 import { useSettingsStore } from "../stores/useSettingsStore";
@@ -220,7 +220,7 @@ export default function DocumentEditor({
 
   const save = async () => {
     const view = viewRef.current;
-    if (!view || saving) return;
+    if (!view || saving || readOnly) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -246,6 +246,22 @@ export default function DocumentEditor({
       setSaving(false);
     }
   };
+
+  // Only the focused pane can supply File → Save, even with several editors mounted.
+  const focused = useViewerStore((state) => activeViewerTab(state)?.path === documentPath);
+  const canSave = focused && buffer?.dirty && !saving && !readOnly;
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    if (!canSave) return;
+    const action = { path: documentPath, run: () => void saveRef.current() };
+    useEditorStore.setState({ saveActive: action });
+    return () => {
+      if (useEditorStore.getState().saveActive === action) {
+        useEditorStore.setState({ saveActive: undefined });
+      }
+    };
+  }, [canSave, documentPath]);
 
   useEffect(() => {
     if (!containerRef.current || !buffer) return;

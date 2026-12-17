@@ -10,7 +10,8 @@ import TopicCloudPane from "./components/TopicCloudPane";
 import LibraryCitationsPane from "./components/LibraryCitationsPane";
 import { useCitationsStore } from "./stores/useCitationsStore";
 import DirectoryPicker from "./components/DirectoryPicker";
-import WorkspacePicker from "./components/WorkspacePicker";
+import { useWindowMenu } from "./hooks/useWindowMenu";
+import WorkspacePicker, { type WorkspacePickerHandle } from "./components/WorkspacePicker";
 import UploadZone from "./components/UploadZone";
 import CataloguePane from "./components/CataloguePane";
 import BrowserPane from "./components/BrowserPane";
@@ -19,6 +20,7 @@ import TidyUpDialog from "./components/TidyUpDialog";
 import { useToasts } from "./components/Toast";
 import { useContextMenu, ContextMenu } from "./components/ContextMenu";
 import { Tooltip } from "@leonrjg/wilkes-reader";
+import { useEditorStore } from "./stores/useEditorStore";
 import { useSettingsStore } from "./stores/useSettingsStore";
 import { useBookmarksStore } from "./stores/useBookmarksStore";
 import { useSavedWorksStore } from "./stores/useSavedWorksStore";
@@ -76,6 +78,16 @@ function hasVisibleModal(): boolean {
   return Array.from(document.querySelectorAll('[role="dialog"]')).some(
     (element) => !element.closest(".hidden"),
   );
+}
+
+function cycleTab(delta: -1 | 1) {
+  const viewer = useViewerStore.getState();
+  const tabs = viewer.tabs.filter((tab) => tab.paneId === viewer.focusedPaneId);
+  if (tabs.length < 2) return false;
+  const current = activeViewerTab(viewer);
+  const index = tabs.findIndex((tab) => tab.id === current?.id);
+  viewer.activateTab(tabs[(index + delta + tabs.length) % tabs.length].id);
+  return true;
 }
 
 export default function App() {
@@ -545,9 +557,10 @@ export default function App() {
         onRootChange={setDirectory}
       />
     );
+  const workspacePicker = useRef<WorkspacePickerHandle>(null);
   const sourceSlot = (
     <div className="flex min-w-0 flex-1 items-center gap-1">
-      <WorkspacePicker />
+      <WorkspacePicker ref={workspacePicker} />
       {rootPicker}
     </div>
   );
@@ -639,18 +652,7 @@ export default function App() {
       }
 
       if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "Tab") {
-        const viewerState = useViewerStore.getState();
-        const paneTabs = viewerState.focusedPaneId
-          ? viewerState.tabs.filter((tab) => tab.paneId === viewerState.focusedPaneId)
-          : [];
-        if (paneTabs.length > 1) {
-          const current = activeViewerTab(viewerState);
-          const index = current ? paneTabs.findIndex((tab) => tab.id === current.id) : 0;
-          const delta = event.shiftKey ? -1 : 1;
-          const next = paneTabs[(index + delta + paneTabs.length) % paneTabs.length];
-          event.preventDefault();
-          viewerState.activateTab(next.id);
-        }
+        if (cycleTab(event.shiftKey ? -1 : 1)) event.preventDefault();
       }
     };
 
@@ -665,6 +667,54 @@ export default function App() {
     }
     showChatPanes().catch((e) => console.error("chat: open pane failed", e));
   };
+
+  const toggleBookmarks = () => {
+    if (bookmarksPaneOpen) closeBookmarksPane();
+    else openBookmarksPane(activeViewerPath ? "current" : "all");
+  };
+  const toggleTopics = () => topicsPaneOpen ? closeTopicsPane() : openTopicsPane();
+  const toggleCitations = () => citationsPaneOpen ? closeCitationsPane() : openCitationsPane();
+  const toggleLiterature = () => cataloguePanesShown ? hideCataloguePanes() : showCataloguePanes();
+  const pickWorkspace = (newWindow: boolean) => {
+    setHeaderCollapsed(false);
+    requestAnimationFrame(() => workspacePicker.current?.open(newWindow));
+  };
+  const tab = useViewerStore(activeViewerTab);
+  const multipleTabs = useViewerStore((state) =>
+    state.tabs.filter((item) => item.paneId === state.focusedPaneId).length > 1);
+  const viewer = useViewerStore.getState();
+  const save = useEditorStore((state) => state.saveActive);
+  useWindowMenu(settingsOpen ? { settings: () => setSettingsOpen(false) } : workspaceSwitching ? {} : {
+    settings: () => openSettings(),
+    "new-window": () => pickWorkspace(true),
+    "switch-workspace": () => pickWorkspace(false),
+    "new-workspace": () => workspacePicker.current?.create(),
+    "open-folder": openFolderAction && (() => openFolderAction().catch((error) => {
+      console.error("Could not open folder", error);
+      addToast("Could not open folder", { type: "error" });
+    })),
+    save: !readOnly && save?.path === activeViewerPath ? save?.run : undefined,
+    "close-tab": tab ? () => viewer.closeTab(tab.id) : undefined,
+    sidebar: () => setSidebarCollapsed((collapsed) => !collapsed),
+    header: () => setHeaderCollapsed((collapsed) => !collapsed),
+    search: focusSearch,
+    results: focusResults,
+    back: tab && tab.historyIndex > 0 ? viewer.goBack : undefined,
+    forward: tab && tab.historyIndex < tab.history.length - 1 ? viewer.goForward : undefined,
+    "previous-tab": multipleTabs ? () => cycleTab(-1) : undefined,
+    "next-tab": multipleTabs ? () => cycleTab(1) : undefined,
+    split: tab && multipleTabs ? () => viewer.splitTab(tab.id) : undefined,
+    bookmarks: toggleBookmarks,
+    citations: directory ? toggleCitations : undefined,
+    topics: directory && preferSemantic && semanticReadyForRoot ? toggleTopics : undefined,
+    literature: toggleLiterature,
+    "new-literature": newCataloguePane,
+    chat: handleChatButtonClick,
+    browser: toggleBrowserPane,
+    workers: () => openSettings("workers"),
+    logs: () => openSettings("logs"),
+  }, () => !settingsOpen && hasVisibleModal());
+
 
   const settingsSlot = (
     <>
@@ -734,13 +784,7 @@ export default function App() {
       )}
       <Tooltip content="Bookmarks">
         <button
-          onClick={() => {
-            if (bookmarksPaneOpen) {
-              closeBookmarksPane();
-            } else {
-              openBookmarksPane(activeViewerPath ? "current" : "all");
-            }
-          }}
+          onClick={toggleBookmarks}
           aria-label="Bookmarks"
           aria-pressed={bookmarksPaneOpen}
           className={`w-[32px] h-[32px] flex items-center justify-center rounded bg-[var(--bg-active)] transition-all border border-[var(--border-main)] ${
@@ -762,10 +806,7 @@ export default function App() {
         <button
           type="button"
           disabled={!directory || !preferSemantic || !semanticReadyForRoot}
-          onClick={() => {
-            if (topicsPaneOpen) closeTopicsPane();
-            else openTopicsPane();
-          }}
+          onClick={toggleTopics}
           aria-label="Chunk topic cloud"
           aria-pressed={topicsPaneOpen}
           className={`flex h-[32px] w-[32px] items-center justify-center rounded border border-[var(--border-main)] bg-[var(--bg-active)] transition-all disabled:opacity-40 ${
@@ -781,10 +822,7 @@ export default function App() {
         <button
           type="button"
           disabled={!directory}
-          onClick={() => {
-            if (citationsPaneOpen) closeCitationsPane();
-            else openCitationsPane();
-          }}
+          onClick={toggleCitations}
           aria-label="Library citations"
           aria-pressed={citationsPaneOpen}
           className={`flex h-[32px] w-[32px] items-center justify-center rounded border border-[var(--border-main)] bg-[var(--bg-active)] transition-all disabled:opacity-40 ${
@@ -800,10 +838,7 @@ export default function App() {
         <Tooltip content="Catalogues & literature">
           <button
             type="button"
-            onClick={() => {
-              if (cataloguePanesShown) hideCataloguePanes();
-              else showCataloguePanes();
-            }}
+            onClick={toggleLiterature}
             aria-label="Catalogues and literature"
             aria-pressed={cataloguePanesShown}
             className={`w-[32px] h-[32px] flex items-center justify-center bg-[var(--bg-active)] transition-all ${

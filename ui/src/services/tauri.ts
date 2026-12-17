@@ -267,8 +267,12 @@ export class TauriSearchApi implements SearchApi {
     await invoke("open_workspace_window", { workspaceId });
   }
 
-  async onNewWindowRequested(handler: () => void): Promise<() => void> {
-    return listen("menu-new-window", () => handler());
+  async onMenuCommand(handler: (id: string) => void): Promise<() => void> {
+    return listen<string>("menu-command", ({ payload }) => handler(payload));
+  }
+
+  async setMenuCommands(commands: string[]): Promise<void> {
+    await invoke("set_menu_commands", { commands });
   }
 
   async getExternalMcpStatus(): Promise<ExternalMcpStatus> {

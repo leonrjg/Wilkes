@@ -37,6 +37,7 @@ export interface EditorBuffer {
 }
 
 interface EditorStore {
+  saveActive?: { path: string; run: () => void };
   buffers: Record<string, EditorBuffer>;
   activeEditorPath: string | null;
   setActiveEditor(path: string | null): void;
@@ -305,7 +306,7 @@ export const useEditorStore = create<EditorStore>((set) => ({
   switchWorkspace(workspaceId) {
     activeWorkspaceId = workspaceId;
     storedScopes = typeof localStorage === "undefined" ? {} : readScopes();
-    set({ buffers: {}, activeEditorPath: null });
+    set({ buffers: {}, activeEditorPath: null, saveActive: undefined });
   },
   forgetWorkspace(workspaceId) {
     if (typeof localStorage === "undefined") return;

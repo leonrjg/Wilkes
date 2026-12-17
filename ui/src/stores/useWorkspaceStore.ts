@@ -32,7 +32,7 @@ interface WorkspaceStore {
    * open buffers and tabs to refresh it.
    */
   refreshList: () => Promise<void>;
-  createAndSwitch: (name: string) => Promise<void>;
+  createAndSwitch: (name: string, newWindow?: boolean) => Promise<void>;
   rename: (workspaceId: string, name: string) => Promise<void>;
   switchTo: (workspaceId: string) => Promise<void>;
   /** Brings forward the window showing the workspace, or opens one on it. */
@@ -137,10 +137,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set(fromListing(state));
   },
 
-  createAndSwitch: async (name) => {
+  createAndSwitch: async (name, newWindow = false) => {
     const workspace = await api.createWorkspace(name);
     set((state) => ({ workspaces: [...state.workspaces, workspace] }));
-    await get().switchTo(workspace.id);
+    if (newWindow) await get().openInWindow(workspace.id);
+    else await get().switchTo(workspace.id);
   },
 
   rename: async (workspaceId, name) => {

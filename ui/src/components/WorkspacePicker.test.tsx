@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "./Toast";
-import WorkspacePicker from "./WorkspacePicker";
+import WorkspacePicker, { type WorkspacePickerHandle } from "./WorkspacePicker";
 import { useWorkspaceStore } from "../stores/useWorkspaceStore";
 
 const { renameWorkspace, switchWorkspace, openWorkspaceWindow } = vi.hoisted(() => ({
@@ -11,7 +12,7 @@ const { renameWorkspace, switchWorkspace, openWorkspaceWindow } = vi.hoisted(() 
 }));
 
 vi.mock("../services", () => ({
-  api: { renameWorkspace, switchWorkspace, openWorkspaceWindow },
+  api: { createWorkspace: vi.fn(async (name: string) => ({ id: "fresh", name })), renameWorkspace, switchWorkspace, openWorkspaceWindow },
 }));
 
 const realSwitchTo = useWorkspaceStore.getState().switchTo;
@@ -27,6 +28,18 @@ describe("WorkspacePicker", () => {
       switching: false,
       switchTo: realSwitchTo,
     });
+  });
+
+  it("can create a workspace in a new window without switching the original", async () => {
+    const picker = createRef<WorkspacePickerHandle>();
+    render(<ToastProvider><WorkspacePicker ref={picker} /></ToastProvider>);
+    act(() => picker.current!.open(true));
+    fireEvent.click(screen.getByRole("menuitem", { name: "New Workspace…" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Workspace name" }), { target: { value: "Notes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(openWorkspaceWindow).toHaveBeenCalledWith("fresh"));
+    expect(switchWorkspace).not.toHaveBeenCalled();
+    expect(useWorkspaceStore.getState().activeWorkspaceId).toBe("workspace-a");
   });
 
   it("renames the active workspace through an in-app dialog", async () => {

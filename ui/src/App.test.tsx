@@ -17,6 +17,8 @@ import { capturePointer, pointerEvent } from "./test/pointerDrag";
 // Mock services and hooks at top level
 vi.mock("./services", () => ({
   api: {
+    onMenuCommand: vi.fn(async (_handler: (id: string) => void) => vi.fn()),
+    setMenuCommands: vi.fn(async () => {}),
     listSavedWorks: vi.fn(() => Promise.resolve([])),
     saveWork: vi.fn(),
     removeSavedWork: vi.fn(() => Promise.resolve()),
@@ -931,6 +933,27 @@ describe("App", () => {
       expect(await screen.findByText(/No library here is called/)).toBeInTheDocument();
       expect(openFile).not.toHaveBeenCalled();
     });
+  });
+
+  it("routes menu commands to current actions, including after a modal opens", async () => {
+    const { unmount } = render(<ToastProvider><App /></ToastProvider>);
+    await waitFor(() => expect(api.setMenuCommands).toHaveBeenCalledWith(
+      expect.arrayContaining(["open-folder", "settings", "search", "bookmarks"]),
+    ));
+    const dispatch = vi.mocked(api.onMenuCommand!).mock.calls.at(-1)![0];
+    act(() => dispatch("bookmarks"));
+    expect(screen.getByRole("button", { name: "Bookmarks" })).toHaveAttribute("aria-pressed", "true");
+    act(() => dispatch("logs"));
+    expect(screen.getByTestId("settings-modal")).toHaveAttribute("data-initial-tab", "logs");
+    expect(api.setMenuCommands).toHaveBeenLastCalledWith(["settings"]);
+    act(() => dispatch("sidebar"));
+    expect(document.getElementById("file-sidebar")).not.toHaveClass("hidden");
+    act(() => dispatch("settings"));
+    act(() => dispatch("sidebar"));
+    expect(document.getElementById("file-sidebar")).toHaveClass("hidden");
+    unmount();
+    act(() => dispatch("open-folder"));
+    expect(source.pickDirectory).not.toHaveBeenCalled();
   });
 
   describe("global keyboard shortcuts", () => {

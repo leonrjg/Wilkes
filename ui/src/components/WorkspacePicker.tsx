@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useImperativeHandle, type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, Edit2, ExternalLink, Lock, Plus } from "react-feather";
 import { useWorkspaceStore } from "../stores/useWorkspaceStore";
 import { api } from "../services";
@@ -8,10 +8,15 @@ import { Tooltip } from "@leonrjg/wilkes-reader";
 import { useToasts } from "./Toast";
 
 type WorkspaceDialog =
-  | { mode: "create" }
+  | { mode: "create"; newWindow?: boolean }
   | { mode: "rename"; workspaceId: string; currentName: string };
 
-export default function WorkspacePicker() {
+export interface WorkspacePickerHandle {
+  open: (newWindow: boolean) => void;
+  create: () => void;
+}
+
+export default function WorkspacePicker({ ref }: { ref?: Ref<WorkspacePickerHandle> }) {
   const { addToast } = useToasts();
   const [dialog, setDialog] = useState<WorkspaceDialog | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -45,7 +50,7 @@ export default function WorkspacePicker() {
    * or, for one another window shows, brings that window forward — and a
    * row's own button opens it in a new window instead.
    */
-  const openWorkspaceMenu = useCallback(() => {
+  const openWorkspaceMenu = useCallback((newWindow = false) => {
     const anchor = trigger.current?.getBoundingClientRect();
     const report = (fallback: string) => (error: unknown) => {
       addToast(error instanceof Error ? error.message : fallback, { type: "error" });
@@ -59,11 +64,14 @@ export default function WorkspacePicker() {
           shownElsewhere ? " (open in another window)" : ""
         }`,
         checked: isActive,
-        run: () => switchTo(workspace.id).catch(report("Could not switch workspace")),
+        disabled: newWindow && isActive,
+        run: () => newWindow
+          ? openInWindow(workspace.id).catch(report("Could not open a window"))
+          : switchTo(workspace.id).catch(report("Could not switch workspace")),
         // A window of its own only for a workspace no window shows: this one
         // already shows the active workspace, and choosing one shown
         // elsewhere already goes to its window.
-        secondary: canOpenWindows && !isActive && !shownElsewhere
+        secondary: !newWindow && canOpenWindows && !isActive && !shownElsewhere
           ? {
             label: `Open ${workspace.name} in a new window`,
             icon: ExternalLink,
@@ -72,6 +80,15 @@ export default function WorkspacePicker() {
           : undefined,
       };
     });
+    if (newWindow) {
+      items.push({
+        id: "create-in-window",
+        label: "New Workspace…",
+        dividerBefore: true,
+        icon: Plus,
+        run: () => setDialog({ mode: "create", newWindow: true }),
+      });
+    }
     openMenuAt({
       position: { x: anchor?.left ?? 0, y: anchor?.bottom ?? 0 },
       target: null,
@@ -79,23 +96,14 @@ export default function WorkspacePicker() {
     });
   }, [activeWorkspaceId, addToast, canOpenWindows, openElsewhere, openInWindow, openMenuAt, switchTo, workspaces]);
 
-  // File → New Window in the native menu opens the same list, for the user to
-  // pick the workspace the new window shows.
-  useEffect(() => {
-    if (!api.onNewWindowRequested) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    api.onNewWindowRequested(openWorkspaceMenu)
-      .then((stop) => {
-        if (disposed) stop();
-        else unlisten = stop;
-      })
-      .catch((error) => console.error("Could not listen for the New Window command:", error));
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, [openWorkspaceMenu]);
+  useImperativeHandle(ref, () => ({
+    open: (newWindow) => {
+      if (!switching && !submitting) openWorkspaceMenu(newWindow);
+    },
+    create: () => {
+      if (!switching && !submitting) setDialog({ mode: "create" });
+    },
+  }));
   // A read-only workspace is listed and can be opened; only the controls that
   // would write to it are withheld.
   const activeIsReadOnly = active?.read_only ?? false;
@@ -108,7 +116,7 @@ export default function WorkspacePicker() {
     }
     setSubmitting(true);
     try {
-      if (dialog.mode === "create") await createAndSwitch(name);
+      if (dialog.mode === "create") await createAndSwitch(name, dialog.newWindow);
       else await rename(dialog.workspaceId, name);
       setDialog(null);
     } catch (error) {
@@ -131,7 +139,7 @@ export default function WorkspacePicker() {
           aria-haspopup="menu"
           aria-expanded={menu !== null}
           disabled={switching || submitting}
-          onClick={openWorkspaceMenu}
+          onClick={() => openWorkspaceMenu()}
           onKeyDown={(event) => {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();

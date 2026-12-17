@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../services";
+import { useViewerStore } from "../stores/useViewerStore";
 import { useEditorStore } from "../stores/useEditorStore";
 import { editorSetup } from "../lib/editorSetup";
 import { markdownLivePreview } from "../lib/markdownLivePreview";
@@ -36,6 +37,22 @@ describe("DocumentEditor grounded completion", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useEditorStore.setState({ buffers: {}, activeEditorPath: null });
+  });
+
+  it("offers Save only for the focused dirty editor and writes its current text", async () => {
+    const path = "/library/draft.md";
+    useViewerStore.setState({
+      panes: [{ id: "p", activeTabId: "t" }], focusedPaneId: "p",
+      tabs: [{ id: "t", paneId: "p", path, history: [], historyIndex: 0 }] as never,
+    });
+    useEditorStore.getState().ensureBuffer(path, "Original");
+    useEditorStore.getState().updateBuffer(path, "Edited", 6);
+    render(<DocumentEditor content="Original" language="markdown" documentPath={path} semanticReady generationReady />);
+    expect(useEditorStore.getState().saveActive?.path).toBe(path);
+    await act(async () => useEditorStore.getState().saveActive!.run());
+    expect(api.saveDocument).toHaveBeenCalledWith(path, "Edited");
+    expect(useEditorStore.getState().saveActive).toBeUndefined();
+    act(() => useViewerStore.getState().clear());
   });
 
   it("regenerates with every suggestion already shown at the cursor", async () => {

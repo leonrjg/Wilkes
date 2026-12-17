@@ -176,80 +176,14 @@ pub(crate) fn agent_browser(app: &AppHandle) -> Arc<dyn wilkes_agent::browser::A
 /// none, and its interface cannot even listen for events.
 const WORKSPACE_WINDOW_LABEL_PREFIX: &str = "workspace-";
 
-/// The native menu's File → New Window.
-const NEW_WINDOW_MENU_ID: &str = "new-window";
-/// What File → New Window asks the window in front to do: let the user pick
-/// the workspace the new window shows.
-const NEW_WINDOW_EVENT: &str = "menu-new-window";
-
-/// The platform's default menu, with File → New Window added.
-///
-/// macOS and Windows only: Tauri's default menu has no File menu elsewhere,
-/// and there the workspace picker's own button is the way to a new window.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-fn install_menu(app: &AppHandle) -> anyhow::Result<()> {
-    use tauri::menu::{Menu, MenuItem, MenuItemKind};
-    let menu = Menu::default(app)?;
-    let file = menu
-        .items()?
-        .into_iter()
-        .find_map(|item| match item {
-            MenuItemKind::Submenu(submenu) if submenu.text().is_ok_and(|text| text == "File") => {
-                Some(submenu)
-            }
-            _ => None,
-        })
-        .ok_or_else(|| anyhow::anyhow!("the default menu has no File menu"))?;
-    let new_window = MenuItem::with_id(
-        app,
-        NEW_WINDOW_MENU_ID,
-        "New Window…",
-        true,
-        Some("CmdOrCtrl+Shift+N"),
-    )?;
-    file.prepend(&new_window)?;
-    app.set_menu(menu)?;
-    Ok(())
-}
-
-/// Sends File → New Window to the workspace window in front, or — when the
-/// standalone reader is in front — to the window showing the default
-/// workspace, since the reader has no workspace to choose from.
-fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
-    if event.id() != NEW_WINDOW_MENU_ID {
-        return;
-    }
-    let Some(manager) = app.try_state::<Arc<WorkspaceManager>>() else {
-        return;
-    };
-    let focused = app
-        .webview_windows()
-        .into_values()
-        .find(|window| matches!(window.is_focused(), Ok(true)))
-        .map(|window| window.label().to_string())
-        .filter(|label| manager.view_workspace_id(label).is_some());
-    let target = match focused {
-        Some(label) => Some(label),
-        None => match manager.active_workspace_id() {
-            Ok(id) => manager.view_showing(&id),
-            Err(error) => {
-                error!("New Window: could not read the default workspace: {error:#}");
-                None
-            }
-        },
-    };
-    let Some(target) = target else {
-        error!("New Window was chosen with no workspace window to ask");
-        return;
-    };
-    if let Err(error) = Emitter::emit_to(app, target.as_str(), NEW_WINDOW_EVENT, ()) {
-        error!("could not send New Window to window {target}: {error}");
-    }
-}
+mod menu;
 
 /// Keeps the manager's views in step with the windows: the focused window's
 /// workspace becomes the default, and a closed window's is let go.
 fn track_workspace_window(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if let Err(error) = menu::refresh(window, event) {
+        error!("could not update menu: {error:#}");
+    }
     let app = window.app_handle();
     // Before startup finished there is no manager, and no view to track.
     let Some(manager) = app.try_state::<Arc<WorkspaceManager>>() else {
@@ -426,7 +360,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .on_window_event(track_workspace_window)
-        .on_menu_event(handle_menu_event)
+        .on_menu_event(menu::dispatch)
         .manage(NativeOpenState::default())
         .manage(browser_pane::DarkFilters::default())
         .manage(browser_pane::Downloads::default())
@@ -514,10 +448,7 @@ pub fn run() {
 
             app.manage(Arc::clone(&workspaces));
             app.manage(Arc::new(ActiveSearches(Mutex::new(HashMap::new()))));
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            if let Err(error) = install_menu(&handle) {
-                error!("could not add New Window to the menu: {error:#}");
-            }
+            menu::install(&handle)?;
             let title_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) =
@@ -588,6 +519,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            menu::set_menu_commands,
             get_startup_status,
             native_open_ready,
             open_workspace_window,
