@@ -4,10 +4,12 @@ import type { CitationGraph, CitationGraphDocument, ExternalCitedWork } from "..
 export const MAX_GRAPH_DOCUMENTS = 150;
 /** Most outside works drawn beside them, most cited first. */
 export const MAX_GRAPH_EXTERNAL = 30;
-/** How many of the most cited nodes carry a label on the canvas. */
-const LABELLED_NODES = 8;
 
-const COLUMN_WIDTH = 48;
+/** Year columns share the width they are given, between these bounds: no
+ *  narrower than the largest node and a year label, no wider than reads as
+ *  one axis. Past the minimum the drawing scrolls. */
+export const MIN_COLUMN_WIDTH = 32;
+export const MAX_COLUMN_WIDTH = 72;
 const MARGIN_X = 28;
 const MARGIN_TOP = 16;
 const AXIS_HEIGHT = 28;
@@ -24,12 +26,8 @@ export interface GraphNode {
   /** Times cited from within the scope. */
   citedBy: number;
   label: string;
-  /** Shown on the canvas beside the node. */
-  labelled: boolean;
   /** Full description for the tooltip. */
   description: string;
-  /** What opens on click, when the work is a file in the library. */
-  path: string | null;
 }
 
 export interface GraphEdge {
@@ -91,9 +89,10 @@ function radius(citedBy: number) {
  * publication year, older to the left, so every citation points leftward or
  * within a column. Works without a date get a column of their own at the
  * right, named as such, rather than a guessed year. Within a column the most
- * cited work is on top. The same graph always gives the same picture.
+ * cited work is on top. Columns spread to fill `availableWidth` where they
+ * can. The same graph and width always give the same picture.
  */
-export function layoutCitationGraph(graph: CitationGraph): GraphLayout {
+export function layoutCitationGraph(graph: CitationGraph, availableWidth: number): GraphLayout {
   const outgoing = new Array<number>(graph.documents.length).fill(0);
   for (const edge of graph.edges) outgoing[edge.source] += 1;
 
@@ -105,7 +104,7 @@ export function layoutCitationGraph(graph: CitationGraph): GraphLayout {
   );
   const shownExternal = graph.external.slice(0, MAX_GRAPH_EXTERNAL);
 
-  type Placed = Omit<GraphNode, "x" | "y" | "labelled"> & { year: number | null };
+  type Placed = Omit<GraphNode, "x" | "y"> & { year: number | null };
   const placed: Placed[] = [];
   graph.documents.forEach((document, index) => {
     if (!shownDocuments.has(index)) return;
@@ -119,7 +118,6 @@ export function layoutCitationGraph(graph: CitationGraph): GraphLayout {
       citedBy: document.cited_by.length,
       label,
       description: `${label}\n${year ?? "No date"} · cited by ${document.cited_by.length} here`,
-      path: document.entries[0].path,
       year,
     });
   });
@@ -139,7 +137,6 @@ export function layoutCitationGraph(graph: CitationGraph): GraphLayout {
       description: `${label}${byline ? `\n${byline}` : ""}\n${
         work.library_entry ? "In your library, outside this scope" : "Not in your library"
       } · cited by ${work.cited_by.length} here`,
-      path: work.library_entry?.path ?? null,
       year,
     });
   });
@@ -151,16 +148,14 @@ export function layoutCitationGraph(graph: CitationGraph): GraphLayout {
   const columnOf = (year: number | null) =>
     year === null ? years.length : years.indexOf(year);
 
+  const gaps = Math.max(1, columnLabels.length - 1);
+  const columnWidth = Math.min(
+    MAX_COLUMN_WIDTH,
+    Math.max(MIN_COLUMN_WIDTH, Math.floor((availableWidth - MARGIN_X * 2) / gaps)),
+  );
+
   const stacks: Placed[][] = columnLabels.map(() => []);
   for (const node of placed) stacks[columnOf(node.year)].push(node);
-
-  const labelled = new Set(
-    [...placed]
-      .sort((a, b) => b.citedBy - a.citedBy || a.key.localeCompare(b.key))
-      .slice(0, LABELLED_NODES)
-      .filter((node) => node.citedBy > 0)
-      .map((node) => node.key),
-  );
 
   const nodes: GraphNode[] = [];
   let plotBottom = MARGIN_TOP;
@@ -171,9 +166,8 @@ export function layoutCitationGraph(graph: CitationGraph): GraphLayout {
       y += node.r;
       nodes.push({
         ...node,
-        x: MARGIN_X + column * COLUMN_WIDTH,
+        x: MARGIN_X + column * columnWidth,
         y,
-        labelled: labelled.has(node.key),
       });
       y += node.r + NODE_GAP;
     }
@@ -200,9 +194,9 @@ export function layoutCitationGraph(graph: CitationGraph): GraphLayout {
     edges,
     columns: columnLabels.map((label, column) => ({
       label,
-      x: MARGIN_X + column * COLUMN_WIDTH,
+      x: MARGIN_X + column * columnWidth,
     })),
-    width: MARGIN_X * 2 + Math.max(0, columnLabels.length - 1) * COLUMN_WIDTH,
+    width: MARGIN_X * 2 + Math.max(0, columnLabels.length - 1) * columnWidth,
     height: axisY + AXIS_HEIGHT,
     axisY,
     hiddenDocuments: graph.documents.length - shownDocuments.size,

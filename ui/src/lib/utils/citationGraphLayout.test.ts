@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { CitationGraph, FileEntry } from "../types";
-import { layoutCitationGraph, MAX_GRAPH_DOCUMENTS, yearOf } from "./citationGraphLayout";
+import {
+  layoutCitationGraph,
+  MAX_COLUMN_WIDTH,
+  MAX_GRAPH_DOCUMENTS,
+  MIN_COLUMN_WIDTH,
+  yearOf,
+} from "./citationGraphLayout";
 
 const entry = (path: string, publication_date: string | null, title: string | null = null) =>
   ({ path, file_type: "Pdf", title, publication_date }) as FileEntry;
@@ -54,6 +60,7 @@ describe("layoutCitationGraph", () => {
           },
         ],
       }),
+      300,
     );
 
     expect(layout.columns.map((column) => column.label)).toEqual(["2010", "2017", "2024", "No date"]);
@@ -68,11 +75,9 @@ describe("layoutCitationGraph", () => {
       { from: "d0", to: "e0" },
       { from: "d1", to: "e0" },
     ]);
-    const old = layout.nodes.find((node) => node.key === "d1")!;
-    expect(old.labelled).toBe(true);
-    expect(old.path).toBe("/l/old.pdf");
-    // An outside work not in the library opens nothing.
-    expect(layout.nodes.find((node) => node.key === "e0")!.path).toBeNull();
+    // A node is drawn larger the more it is cited here.
+    const r = (key: string) => layout.nodes.find((node) => node.key === key)!.r;
+    expect(r("d1")).toBeGreaterThan(r("d0"));
   });
 
   it("draws only the best-connected documents of a large graph and says so", () => {
@@ -85,10 +90,38 @@ describe("layoutCitationGraph", () => {
     }));
     const layout = layoutCitationGraph(
       graph({ documents, edges: [{ source: 1, target: 0 }, { source: 2, target: 0 }] }),
+      300,
     );
     expect(layout.nodes).toHaveLength(MAX_GRAPH_DOCUMENTS);
     expect(layout.hiddenDocuments).toBe(5);
     expect(layout.nodes.some((node) => node.key === "d0")).toBe(true);
     expect(layout.edges).toHaveLength(2);
+  });
+
+  it("spreads year columns over the width given, within readable bounds", () => {
+    const dated = (years: number[]) =>
+      graph({
+        documents: years.map((year, index) => ({
+          doi: `10.1/${index}`,
+          entries: [entry(`/l/${index}.pdf`, String(year))],
+          cited_by: [],
+          references_fetched: true,
+        })),
+      });
+    const spacing = (layout: ReturnType<typeof layoutCitationGraph>) =>
+      layout.columns[1].x - layout.columns[0].x;
+
+    const fitted = layoutCitationGraph(dated([2001, 2002, 2003, 2004, 2005]), 300);
+    expect(fitted.width).toBeLessThanOrEqual(300);
+    expect(spacing(fitted)).toBeGreaterThan(MIN_COLUMN_WIDTH);
+    // Few years do not stretch into a sparse axis.
+    expect(spacing(layoutCitationGraph(dated([2001, 2002]), 1200))).toBe(MAX_COLUMN_WIDTH);
+    // Many years in a narrow pane keep their minimum and scroll.
+    const crowded = layoutCitationGraph(
+      dated(Array.from({ length: 30 }, (_, index) => 1990 + index)),
+      300,
+    );
+    expect(spacing(crowded)).toBe(MIN_COLUMN_WIDTH);
+    expect(crowded.width).toBeGreaterThan(300);
   });
 });

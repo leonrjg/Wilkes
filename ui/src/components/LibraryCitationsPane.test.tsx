@@ -71,22 +71,37 @@ describe("LibraryCitationsPane", () => {
     vi.mocked(api.fetchMissingCitations).mockResolvedValue(1);
     useSettingsStore.setState({ directory: "/lib" });
     useCitationsStore.getState().resetForWorkspace();
-    useCitationsStore.setState({ paneOpen: true, scope: "root", view: "list", minExternalCitations: 2 });
+    useCitationsStore.setState({ paneOpen: true, scope: "root", view: "cited", minExternalCitations: 2 });
   });
 
-  it("lists the most cited documents and the outside works the folder cites", async () => {
+  it("lists the most cited documents and opens them and those citing them", async () => {
+    const openFile = vi.fn();
+    useViewerStore.setState({ openFile } as never);
+    renderPane();
+
+    expect(await screen.findByText("Paper B")).toBeInTheDocument();
+    expect(api.citationGraph).toHaveBeenCalledWith({ root: "/lib", min_external_citations: 2 });
+    // Only documents cited here are listed, and the tab counts them.
+    expect(screen.queryByText("Paper C")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Most cited, 1" })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByText("Paper B"));
+    expect(openFile).toHaveBeenLastCalledWith("/lib/b.pdf");
+    const unfold = screen.getByRole("button", { name: "Cited by 1 here" });
+    expect(unfold).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(unfold);
+    fireEvent.click(screen.getByText("Paper A"));
+    expect(openFile).toHaveBeenLastCalledWith("/lib/a.pdf");
+  });
+
+  it("lists the outside works the folder cites, to find or open", async () => {
     const openFile = vi.fn();
     useViewerStore.setState({ openFile } as never);
     const searchInPane = vi.fn().mockResolvedValue(undefined);
     useCatalogueStore.setState({ searchInPane } as never);
     renderPane();
 
-    expect(await screen.findByText("Paper B")).toBeInTheDocument();
-    expect(api.citationGraph).toHaveBeenCalledWith({ root: "/lib", min_external_citations: 2 });
-    fireEvent.click(screen.getByText("Cited by 1 here"));
-    fireEvent.click(screen.getByText("Paper A"));
-    expect(openFile).toHaveBeenCalledWith("/lib/a.pdf");
-
+    fireEvent.click(await screen.findByRole("button", { name: "Not held, 2" }));
     expect(screen.getByText("Outside work")).toBeInTheDocument();
     expect(screen.getByText("Ada Lovelace · 1843 · Memoirs")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Find Outside work" }));
@@ -95,18 +110,36 @@ describe("LibraryCitationsPane", () => {
     expect(screen.getByText("in library")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open 10.9/y" }));
     expect(openFile).toHaveBeenCalledWith("/other/y.pdf");
+    // Clicking an outside work unfolds who cites it rather than opening anything.
+    fireEvent.click(screen.getByText("Outside work"));
+    expect(screen.getAllByRole("button", { name: "Cited by 2 here" })[0]).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByText("Paper A")).toBeInTheDocument();
+    expect(screen.getByText("3 more cited fewer than 2 times.")).toBeInTheDocument();
   });
 
   it("says how much the graph covers and fetches what is missing", async () => {
     renderPane();
-    expect(
-      await screen.findByText(/3 of 4 files have a DOI, 2 of those have references/),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Fetch 1 missing" }));
+    expect(await screen.findByText("3 of 4 files have a DOI")).toBeInTheDocument();
+    expect(screen.getByText("2 with references")).toBeInTheDocument();
+    expect(screen.getByText("1 without")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Fetch" }));
     await waitFor(() =>
       expect(api.fetchMissingCitations).toHaveBeenCalledWith({ root: "/lib", min_external_citations: 2 }),
     );
     expect(await screen.findByText("Fetching references for 1 document")).toBeInTheDocument();
+  });
+
+  it("says why references cannot be fetched when no integration fetches them", async () => {
+    vi.mocked(api.citationGraph).mockResolvedValue({
+      ...graph,
+      coverage: { ...graph.coverage, references_provider: false },
+    });
+    renderPane();
+    expect(await screen.findByText(/turn on OpenAlex in Settings › Integrations/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fetch" })).not.toBeInTheDocument();
   });
 
   it("asks for the whole library and a new threshold when switched", async () => {
@@ -116,6 +149,7 @@ describe("LibraryCitationsPane", () => {
     await waitFor(() =>
       expect(api.citationGraph).toHaveBeenLastCalledWith({ root: null, min_external_citations: 2 }),
     );
+    fireEvent.click(await screen.findByRole("button", { name: "Not held, 2" }));
     fireEvent.change(screen.getByLabelText("Minimum citations for outside works"), {
       target: { value: "3" },
     });
@@ -128,14 +162,17 @@ describe("LibraryCitationsPane", () => {
     const showResultSet = vi.fn().mockResolvedValue(undefined);
     useSearchStore.setState({ showResultSet } as never);
     renderPane();
-    fireEvent.click(await screen.findByText(/1 without a DOI, left out/));
+    await screen.findByText("1 without a DOI, left out");
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
     expect(showResultSet).toHaveBeenCalledWith(
       [{ path: "/lib/scan.pdf", file_type: "Pdf", title: "A scan", matches: [] }],
       { kind: "citations", subject: "Documents without a DOI" },
     );
   });
 
-  it("draws the graph by year", async () => {
+  it("draws the graph by year and describes the work picked on it", async () => {
+    const openFile = vi.fn();
+    useViewerStore.setState({ openFile } as never);
     useCitationsStore.setState({ view: "graph" });
     renderPane();
     expect(
@@ -143,5 +180,15 @@ describe("LibraryCitationsPane", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("2018")).toBeInTheDocument();
     expect(screen.getByText("No date")).toBeInTheDocument();
+
+    const node = screen.getByRole("button", { name: /^Paper B, 2018/ });
+    fireEvent.click(node);
+    expect(node).toHaveAttribute("aria-pressed", "true");
+    // The pick unfolds who cites it and offers to open it.
+    expect(screen.getByRole("button", { name: "Cited by 1 here" })).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Open Paper B" }));
+    expect(openFile).toHaveBeenCalledWith("/lib/b.pdf");
+    fireEvent.click(node);
+    expect(screen.getByText("Pick a work to see who cites it.")).toBeInTheDocument();
   });
 });

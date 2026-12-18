@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FileText, Loader, Search, X } from "react-feather";
 import { Tooltip } from "@leonrjg/wilkes-reader";
 import type {
@@ -10,6 +11,7 @@ import type {
 } from "../lib/types";
 import {
   documentLabel,
+  documentYear,
   externalLabel,
   layoutCitationGraph,
   type GraphNode,
@@ -26,12 +28,11 @@ import {
 import { useSearchStore } from "../stores/useSearchStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useViewerStore } from "../stores/useViewerStore";
-import { DocumentEntryRow } from "./DocumentEntryRow";
 import { useToasts } from "./Toast";
 
 /** The citation graph of the current folder or the whole library: what is
- *  cited most within it, what it cites most that it does not hold, and how
- *  much of it the graph covers. */
+ *  cited most within it, what it cites most that it does not hold, the two
+ *  drawn by year, and how much of the scope the graph covers. */
 export default function LibraryCitationsPane() {
   const { addToast } = useToasts();
   const directory = useSettingsStore((state) => state.directory);
@@ -115,35 +116,20 @@ export default function LibraryCitationsPane() {
     }
   };
 
+
+  const onFind = (work: ExternalCitedWork) =>
+    void searchInPane(work.reference.title ?? work.reference.doi);
+
   return (
     <aside
       aria-label="Library citations"
       className="flex h-full flex-col border-l border-[var(--border-main)] bg-[var(--bg-sidebar)]"
     >
       <header className="flex flex-col gap-2 border-b border-[var(--border-main)] p-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="text-xs font-semibold text-[var(--text-main)]">Citations</h2>
-            <p className="truncate text-[10px] text-[var(--text-dim)]">
-              {current
-                ? `${current.coverage.with_doi.toLocaleString()} documents, ${current.edges.length.toLocaleString()} links between them`
-                : "Who cites whom, by DOI"}
-            </p>
-          </div>
-          <div className="flex items-center gap-1">
-            <Tooltip content="Close citations">
-              <button
-                type="button"
-                aria-label="Close citations"
-                onClick={closePane}
-                className="flex h-7 w-7 items-center justify-center rounded border border-[var(--border-main)] bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--text-main)]"
-              >
-                <X size={14} />
-              </button>
-            </Tooltip>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--text-main)]">
+            Citations
+          </h2>
           <Segmented<CitationScope>
             label="Citation scope"
             value={scope}
@@ -153,21 +139,36 @@ export default function LibraryCitationsPane() {
               ["library", "Library"],
             ]}
           />
-          <Segmented<CitationView>
-            label="Citation view"
-            value={view}
-            onChange={setView}
-            options={[
-              ["list", "List"],
-              ["graph", "Graph"],
-            ]}
-          />
+          <Tooltip content="Close citations">
+            <button
+              type="button"
+              aria-label="Close citations"
+              onClick={closePane}
+              className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded border border-[var(--border-main)] bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--text-main)]"
+            >
+              <X size={14} />
+            </button>
+          </Tooltip>
         </div>
+        <Segmented<CitationView>
+          label="Citation view"
+          value={view}
+          onChange={setView}
+          stretch
+          options={[
+            ["cited", "Most cited", current ? citedCount(current) : undefined],
+            ["external", "Not held", current?.external.length],
+            ["graph", "Graph"],
+          ]}
+        />
         {current && (
           <CoverageNotice
             graph={current}
             fetching={fetching}
             onFetchMissing={() => void onFetchMissing()}
+            onShowWithoutDoi={() =>
+              void showFiles(current.without_doi, "Documents without a DOI")
+            }
           />
         )}
       </header>
@@ -192,23 +193,40 @@ export default function LibraryCitationsPane() {
             No document in {here} has a DOI yet, so none can be joined by citation.
           </p>
         )}
-        {current && current.documents.length > 0 && view === "list" && (
-          <CitationLists
+        {current && current.documents.length > 0 && view === "cited" && (
+          <MostCitedList
+            graph={current}
+            here={here}
+            onOpen={(path) => openFile(path)}
+            onShowFiles={(entries, subject) => void showFiles(entries, subject)}
+          />
+        )}
+        {current && current.documents.length > 0 && view === "external" && (
+          <NotHeldList
             graph={current}
             here={here}
             minExternal={minExternal}
             onMinExternalChange={setMinExternal}
             onOpen={(path) => openFile(path)}
-            onFind={(work) => void searchInPane(work.reference.title ?? work.reference.doi)}
-            onShowFiles={(entries, subject) => void showFiles(entries, subject)}
+            onFind={onFind}
           />
         )}
         {current && current.documents.length > 0 && view === "graph" && (
-          <CitationGraphView graph={current} onOpen={(path) => openFile(path)} />
+          <CitationGraphView
+            graph={current}
+            here={here}
+            onOpen={(path) => openFile(path)}
+            onFind={onFind}
+          />
         )}
       </div>
     </aside>
   );
+}
+
+/** How many documents in the scope another one in it cites. */
+function citedCount(graph: CitationGraph) {
+  return graph.documents.filter((document) => document.cited_by.length > 0).length;
 }
 
 function Segmented<T extends string>({
@@ -216,117 +234,203 @@ function Segmented<T extends string>({
   value,
   options,
   onChange,
+  stretch = false,
 }: {
   label: string;
   value: T;
-  options: [T, string][];
+  /** Value, text, and a count drawn beside the text when known. */
+  options: [T, string, number?][];
   onChange: (value: T) => void;
+  /** Share the full width equally rather than fit the text. */
+  stretch?: boolean;
 }) {
   return (
     <div
       role="group"
       aria-label={label}
-      className="inline-flex overflow-hidden rounded border border-[var(--border-main)] bg-[var(--bg-active)]"
+      className={`${stretch ? "flex" : "inline-flex flex-shrink-0"} overflow-hidden rounded border border-[var(--border-main)] bg-[var(--bg-active)]`}
     >
-      {options.map(([option, text], index) => (
+      {options.map(([option, text, count], index) => (
         <button
           key={option}
           type="button"
           aria-pressed={value === option}
+          aria-label={count === undefined ? undefined : `${text}, ${count}`}
           onClick={() => onChange(option)}
-          className={`px-2 py-1 text-[11px] ${index > 0 ? "border-l border-[var(--border-main)]" : ""} ${
+          className={`flex items-center justify-center gap-1 whitespace-nowrap px-2 py-1 text-[11px] ${stretch ? "min-w-0 flex-1" : ""} ${index > 0 ? "border-l border-[var(--border-main)]" : ""} ${
             value === option
-              ? "bg-[var(--bg-header)] text-[var(--text-main)]"
-              : "text-[var(--text-muted)]"
+              ? "bg-[var(--bg-header)] font-medium text-[var(--text-main)]"
+              : "text-[var(--text-muted)] hover:text-[var(--text-main)]"
           }`}
         >
           {text}
+          {count !== undefined && (
+            <span className="text-[10px] font-normal tabular-nums text-[var(--text-dim)]">
+              {count.toLocaleString()}
+            </span>
+          )}
         </button>
       ))}
     </div>
   );
 }
 
-/** How much of the scope the graph covers, said whenever it is not all of
+/** How much of the scope the graph covers, drawn whenever it is not all of
  *  it: a partial graph must not read as a complete one. */
 function CoverageNotice({
   graph,
   fetching,
   onFetchMissing,
+  onShowWithoutDoi,
 }: {
   graph: CitationGraph;
   fetching: boolean;
   onFetchMissing: () => void;
+  onShowWithoutDoi: () => void;
 }) {
   const { coverage } = graph;
   const missing = coverage.with_doi - coverage.references_fetched;
-  const parts: string[] = [
-    `${coverage.with_doi} of ${coverage.files} files have a DOI`,
-    `${coverage.references_fetched} of those have references`,
-  ];
-  if (coverage.pending_metadata > 0) {
-    parts.push(`${coverage.pending_metadata} still being read`);
-  }
-  if (coverage.metadata_unavailable > 0) {
-    parts.push(`${coverage.metadata_unavailable} cannot be read`);
-  }
   const complete =
-    missing === 0 && coverage.pending_metadata === 0 && coverage.metadata_unavailable === 0;
+    missing === 0 &&
+    coverage.pending_metadata === 0 &&
+    coverage.metadata_unavailable === 0 &&
+    graph.without_doi.length === 0;
+  const share = (count: number) =>
+    coverage.files === 0 ? 0 : (100 * Math.max(0, count)) / coverage.files;
+  const segments = [
+    { key: "fetched", count: coverage.references_fetched, color: "var(--accent-blue)", opacity: 1 },
+    { key: "missing", count: missing, color: "var(--accent-blue)", opacity: 0.35 },
+    { key: "pending", count: coverage.pending_metadata, color: "var(--text-dim)", opacity: 0.6 },
+    { key: "unavailable", count: coverage.metadata_unavailable, color: "var(--accent-red)", opacity: 0.6 },
+  ];
+
   return (
-    <div
-      role="status"
-      className={`rounded px-2 py-1.5 text-[11px] leading-snug ${
-        complete
-          ? "text-[var(--text-dim)]"
-          : "bg-[var(--bg-active)] text-[var(--text-muted)]"
-      }`}
-    >
-      {parts.join(", ")}.
-      {missing > 0 && coverage.references_provider && (
-        <button
-          type="button"
-          disabled={fetching}
-          onClick={onFetchMissing}
-          className="ml-1 text-[var(--accent-blue)] underline disabled:opacity-50"
-        >
-          {fetching ? "Fetching…" : `Fetch ${missing} missing`}
-        </button>
+    <div role="status" className="flex flex-col gap-1.5 text-[11px] leading-snug">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[var(--text-muted)]">
+          {coverage.with_doi.toLocaleString()} of {coverage.files.toLocaleString()} files have a
+          DOI
+        </span>
+        <span className="flex-shrink-0 text-[10px] text-[var(--text-dim)]">
+          {graph.edges.length.toLocaleString()}{" "}
+          {graph.edges.length === 1 ? "link" : "links"} between them
+        </span>
+      </div>
+      <div
+        aria-hidden
+        className="flex h-1 w-full overflow-hidden rounded-full bg-[var(--bg-active)]"
+      >
+        {segments.map((segment) => (
+          <div
+            key={segment.key}
+            style={{
+              width: `${share(segment.count)}%`,
+              background: segment.color,
+              opacity: segment.opacity,
+            }}
+          />
+        ))}
+      </div>
+      {!complete && (
+        <ul className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-[var(--text-dim)]">
+          <CoverageItem color="var(--accent-blue)">
+            {coverage.references_fetched.toLocaleString()} with references
+          </CoverageItem>
+          {missing > 0 && (
+            <CoverageItem color="var(--accent-blue)" faded>
+              {missing.toLocaleString()} without
+              {coverage.references_provider && (
+                <button
+                  type="button"
+                  disabled={fetching}
+                  onClick={onFetchMissing}
+                  className="ml-1 text-[var(--accent-blue)] hover:underline disabled:opacity-50"
+                >
+                  {fetching ? "Fetching…" : "Fetch"}
+                </button>
+              )}
+            </CoverageItem>
+          )}
+          {coverage.pending_metadata > 0 && (
+            <CoverageItem color="var(--text-dim)">
+              {coverage.pending_metadata.toLocaleString()} still being read
+            </CoverageItem>
+          )}
+          {coverage.metadata_unavailable > 0 && (
+            <CoverageItem color="var(--accent-red)">
+              {coverage.metadata_unavailable.toLocaleString()} cannot be read
+            </CoverageItem>
+          )}
+          {graph.without_doi.length > 0 && (
+            <CoverageItem color="var(--bg-active)" outlined>
+              {graph.without_doi.length.toLocaleString()} without a DOI, left out
+              <button
+                type="button"
+                onClick={onShowWithoutDoi}
+                className="ml-1 text-[var(--accent-blue)] hover:underline"
+              >
+                Show
+              </button>
+            </CoverageItem>
+          )}
+        </ul>
       )}
       {missing > 0 && !coverage.references_provider && (
-        <span className="ml-1">
+        <p className="text-[10px] text-[var(--text-dim)]">
           No enabled integration fetches references; turn on OpenAlex in Settings › Integrations.
-        </span>
+        </p>
       )}
     </div>
   );
 }
 
-function CitationLists({
+function CoverageItem({
+  color,
+  faded = false,
+  outlined = false,
+  children,
+}: {
+  color: string;
+  faded?: boolean;
+  /** For the bar's empty track, which is too pale to show as a dot alone. */
+  outlined?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <li className="flex items-center gap-1">
+      <span
+        aria-hidden
+        className="inline-block h-1.5 w-1.5 flex-shrink-0 rounded-full"
+        style={{
+          background: color,
+          opacity: faded ? 0.35 : 1,
+          boxShadow: outlined ? "inset 0 0 0 1px var(--border-strong)" : undefined,
+        }}
+      />
+      <span>{children}</span>
+    </li>
+  );
+}
+
+function MostCitedList({
   graph,
   here,
-  minExternal,
-  onMinExternalChange,
   onOpen,
-  onFind,
   onShowFiles,
 }: {
   graph: CitationGraph;
   here: string;
-  minExternal: number;
-  onMinExternalChange: (min: number) => void;
   onOpen: (path: string) => void;
-  onFind: (work: ExternalCitedWork) => void;
   onShowFiles: (entries: FileEntry[], subject: string) => void;
 }) {
   const mostCited = useMemo(
     () =>
       graph.documents
-        .map((document, index) => ({ document, index }))
-        .filter(({ document }) => document.cited_by.length > 0)
+        .filter((document) => document.cited_by.length > 0)
         .sort(
           (a, b) =>
-            b.document.cited_by.length - a.document.cited_by.length ||
-            documentLabel(a.document).localeCompare(documentLabel(b.document)),
+            b.cited_by.length - a.cited_by.length ||
+            documentLabel(a).localeCompare(documentLabel(b)),
         ),
     [graph],
   );
@@ -340,294 +444,375 @@ function CitationLists({
       (document, index) => document.references_fetched && !linked.has(index),
     );
   }, [graph]);
+  const max = mostCited[0]?.cited_by.length ?? 0;
 
   return (
     <>
-      <ListSection title={`Most cited in ${here}`} count={mostCited.length}>
-        {mostCited.length === 0 ? (
-          <p className="px-3 py-2 text-[11px] text-[var(--text-dim)]">
-            No document here cites another one here yet.
-          </p>
-        ) : (
-          mostCited.map(({ document }) => (
-            <CitedDocumentRow
-              key={document.doi}
-              document={document}
-              citing={document.cited_by.map((source) => graph.documents[source])}
-              onOpen={onOpen}
-            />
-          ))
-        )}
-      </ListSection>
-
-      <ListSection
-        title={`Cited here, not in ${here}`}
-        count={graph.external.length}
-        trailing={
-          <label className="flex items-center gap-1 text-[10px] text-[var(--text-dim)]">
-            cited by at least
-            <select
-              aria-label="Minimum citations for outside works"
-              value={minExternal}
-              onChange={(event) => onMinExternalChange(Number(event.target.value))}
-              className="rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-1 text-[10px] text-[var(--text-main)]"
-            >
-              {MIN_EXTERNAL_CITATION_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>
-          </label>
-        }
-      >
-        {graph.external.length === 0 ? (
-          <p className="px-3 py-2 text-[11px] text-[var(--text-dim)]">
-            {graph.external_total === 0
-              ? "No outside work is cited here yet."
-              : `None of the ${graph.external_total} outside works is cited ${minExternal} times or more.`}
-          </p>
-        ) : (
-          graph.external.map((work) => (
-            <ExternalWorkRow
-              key={work.reference.doi}
-              work={work}
-              onOpen={onOpen}
-              onFind={onFind}
-            />
-          ))
-        )}
-      </ListSection>
-
-      {(graph.without_doi.length > 0 || unconnected.length > 0) && (
-        <div className="flex flex-col gap-1 px-3 py-2 text-[11px] text-[var(--text-dim)]">
-          {graph.without_doi.length > 0 && (
-            <button
-              type="button"
-              className="text-left hover:text-[var(--text-main)]"
-              onClick={() => onShowFiles(graph.without_doi, "Documents without a DOI")}
-            >
-              {graph.without_doi.length} without a DOI, left out ·{" "}
-              <span className="underline">Show</span>
-            </button>
-          )}
-          {unconnected.length > 0 && (
-            <button
-              type="button"
-              className="text-left hover:text-[var(--text-main)]"
-              onClick={() =>
-                onShowFiles(
-                  unconnected.flatMap((document) => document.entries),
-                  `Documents with no citation links in ${here}`,
-                )
-              }
-            >
-              {unconnected.length} with no links to others here ·{" "}
-              <span className="underline">Show</span>
-            </button>
-          )}
-        </div>
+      <ListCaption>Documents in {here}, by how many others here cite them.</ListCaption>
+      {mostCited.length === 0 ? (
+        <EmptyList>No document here cites another one here yet.</EmptyList>
+      ) : (
+        <ul>
+          {mostCited.map((document) => (
+            <li key={document.doi}>
+              <CitationRow
+                {...documentRowProps(document)}
+                count={document.cited_by.length}
+                max={max}
+                citing={document.cited_by.map((source) => graph.documents[source])}
+                onActivate={() => onOpen(document.entries[0].path)}
+                onOpen={onOpen}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {unconnected.length > 0 && (
+        <button
+          type="button"
+          className="block w-full px-3 py-2 text-left text-[10px] text-[var(--text-dim)] hover:text-[var(--text-main)]"
+          onClick={() =>
+            onShowFiles(
+              unconnected.flatMap((document) => document.entries),
+              `Documents with no citation links in ${here}`,
+            )
+          }
+        >
+          {unconnected.length} with no links to others here ·{" "}
+          <span className="text-[var(--accent-blue)]">Show</span>
+        </button>
       )}
     </>
   );
 }
 
-function ListSection({
-  title,
-  count,
-  trailing,
-  children,
-}: {
-  title: string;
-  count: number;
-  trailing?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  const [collapsed, setCollapsed] = useState(false);
-  return (
-    <section className="border-b border-[var(--border-main)] pb-1">
-      <div className="flex items-center gap-1 px-3 py-1.5">
-        <button
-          type="button"
-          aria-expanded={!collapsed}
-          aria-label={`${title}, ${count}`}
-          onClick={() => setCollapsed((value) => !value)}
-          className="flex min-w-0 flex-1 items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-main)]"
-        >
-          {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-          <span className="min-w-0 truncate text-left">{title}</span>
-          <span className="flex-shrink-0 text-[var(--text-dim)]">{count}</span>
-        </button>
-        {trailing}
-      </div>
-      {!collapsed && children}
-    </section>
-  );
-}
-
-function CitedDocumentRow({
-  document,
-  citing,
-  onOpen,
-}: {
-  document: CitationGraphDocument;
-  citing: CitationGraphDocument[];
-  onOpen: (path: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <DocumentEntryRow
-      entry={document.entries[0]}
-      details={[
-        {
-          key: "title",
-          label: "Title",
-          value: document.entries[0].title ?? "",
-          icon: FileText,
-          fullWidth: true,
-          monospace: false,
-          hideWhenMissing: true,
-        },
-      ]}
-      onClick={() => onOpen(document.entries[0].path)}
-      accessory={
-        <div className="px-3 pb-1">
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((value) => !value)}
-            className="flex items-center gap-1 text-[10px] text-[var(--text-dim)] hover:text-[var(--text-main)]"
-          >
-            {expanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
-            Cited by {citing.length} here
-          </button>
-          {expanded && (
-            <ul className="ml-3 mt-0.5 flex flex-col gap-0.5">
-              {citing.map((source) => (
-                <li key={source.doi}>
-                  <button
-                    type="button"
-                    onClick={() => onOpen(source.entries[0].path)}
-                    className="text-left text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)]"
-                  >
-                    {documentLabel(source)}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      }
-    />
-  );
-}
-
-function ExternalWorkRow({
-  work,
+function NotHeldList({
+  graph,
+  here,
+  minExternal,
+  onMinExternalChange,
   onOpen,
   onFind,
 }: {
-  work: ExternalCitedWork;
+  graph: CitationGraph;
+  here: string;
+  minExternal: number;
+  onMinExternalChange: (min: number) => void;
   onOpen: (path: string) => void;
   onFind: (work: ExternalCitedWork) => void;
 }) {
-  const { reference } = work;
-  const byline = [reference.authors, reference.year?.toString(), reference.venue]
-    .filter((part): part is string => Boolean(part))
-    .join(" · ");
+  const max = graph.external[0]?.cited_by.length ?? 0;
   return (
-    <div className="px-3 py-1.5 text-[11px] leading-snug">
-      <div className="flex items-start gap-2">
-        <Tooltip content={reference.doi} size="wide">
-          <div
-            className={`min-w-0 flex-1 text-[var(--text-main)] ${
-              reference.title ? "break-words" : "break-all font-mono"
-            }`}
+    <>
+      <div className="flex items-center gap-2 px-3 pb-1 pt-2">
+        <p className="min-w-0 flex-1 text-[10px] leading-snug text-[var(--text-dim)]">
+          Works {here} cites but does not hold.
+        </p>
+        <label className="flex flex-shrink-0 items-center gap-1 text-[10px] text-[var(--text-dim)]">
+          Cited by ≥
+          <select
+            aria-label="Minimum citations for outside works"
+            value={minExternal}
+            onChange={(event) => onMinExternalChange(Number(event.target.value))}
+            className="rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-1 text-[10px] text-[var(--text-main)]"
           >
-            {externalLabel(work)}
-            {work.library_entry && (
-              <span className="ml-1 rounded bg-[var(--bg-active)] px-1 text-[10px] text-[var(--accent-blue)]">
-                in library
-              </span>
-            )}
+            {MIN_EXTERNAL_CITATION_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {graph.external.length === 0 ? (
+        <EmptyList>
+          {graph.external_total === 0
+            ? "No outside work is cited here yet."
+            : `None of the ${graph.external_total} outside works is cited ${minExternal} times or more.`}
+        </EmptyList>
+      ) : (
+        <ul>
+          {graph.external.map((work) => (
+            <li key={work.reference.doi}>
+              <CitationRow
+                {...externalRowProps(work)}
+                count={work.cited_by.length}
+                max={max}
+                citing={work.cited_by.map((source) => graph.documents[source])}
+                action={externalAction(work, onOpen, onFind)}
+                onOpen={onOpen}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {graph.external_total > graph.external.length && (
+        <p className="px-3 py-2 text-[10px] text-[var(--text-dim)]">
+          {(graph.external_total - graph.external.length).toLocaleString()} more cited fewer than{" "}
+          {minExternal} {minExternal === 1 ? "time" : "times"}.
+        </p>
+      )}
+    </>
+  );
+}
+
+function ListCaption({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="px-3 pb-1 pt-2 text-[10px] leading-snug text-[var(--text-dim)]">{children}</p>
+  );
+}
+
+function EmptyList({ children }: { children: React.ReactNode }) {
+  return <p className="px-3 py-2 text-[11px] text-[var(--text-dim)]">{children}</p>;
+}
+
+/** What a row shows of a work, whether held in the scope or not. */
+interface RowSubject {
+  title: string;
+  /** The title is a DOI, for want of one. */
+  titleIsDoi: boolean;
+  byline: string;
+  doi: string;
+  inLibrary: boolean;
+}
+
+function documentRowProps(document: CitationGraphDocument): RowSubject {
+  const entry = document.entries[0];
+  const year = documentYear(document);
+  return {
+    title: documentLabel(document),
+    titleIsDoi: false,
+    byline: [entry.author, year?.toString()].filter(Boolean).join(" · "),
+    doi: document.doi,
+    inLibrary: false,
+  };
+}
+
+function externalRowProps(work: ExternalCitedWork): RowSubject {
+  const { reference } = work;
+  return {
+    title: externalLabel(work),
+    titleIsDoi: reference.title === null,
+    byline: [reference.authors, reference.year?.toString(), reference.venue]
+      .filter(Boolean)
+      .join(" · "),
+    doi: reference.doi,
+    inLibrary: work.library_entry !== null,
+  };
+}
+
+interface RowAction {
+  label: string;
+  tooltip: string;
+  icon: typeof Search;
+  onClick: () => void;
+}
+
+/** A work held elsewhere in the library opens; any other is searched for. */
+function externalAction(
+  work: ExternalCitedWork,
+  onOpen: (path: string) => void,
+  onFind: (work: ExternalCitedWork) => void,
+): RowAction {
+  const entry = work.library_entry;
+  return entry
+    ? {
+        label: `Open ${externalLabel(work)}`,
+        tooltip: "Open this work from your library",
+        icon: FileText,
+        onClick: () => onOpen(entry.path),
+      }
+    : {
+        label: `Find ${externalLabel(work)}`,
+        tooltip: "Search the literature pane for this work",
+        icon: Search,
+        onClick: () => onFind(work),
+      };
+}
+
+/** One cited work: how often it is cited here, what it is, and, unfolded,
+ *  which documents here cite it. */
+function CitationRow({
+  title,
+  titleIsDoi,
+  byline,
+  doi,
+  inLibrary,
+  count,
+  max,
+  citing,
+  action,
+  onActivate,
+  onOpen,
+  initiallyExpanded = false,
+}: RowSubject & {
+  count: number;
+  /** The highest count in the list, which fills the count's bar. */
+  max: number;
+  citing: CitationGraphDocument[];
+  action?: RowAction;
+  /** What clicking the row itself does; absent, it unfolds the citing list. */
+  onActivate?: () => void;
+  onOpen: (path: string) => void;
+  initiallyExpanded?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(initiallyExpanded);
+  const toggle = () => setExpanded((value) => !value);
+  const citingLabel = `Cited by ${count} here`;
+  return (
+    <div className="group border-b border-[var(--border-main)] last:border-b-0">
+      <div className="flex items-start gap-2 px-3 py-2 hover:bg-[var(--bg-active)]">
+        <Tooltip content={citingLabel}>
+          <div className="flex w-7 flex-shrink-0 flex-col items-end gap-1 pt-px">
+            <span className="text-[13px] font-semibold leading-none tabular-nums text-[var(--text-main)]">
+              {count.toLocaleString()}
+            </span>
+            <span aria-hidden className="h-0.5 w-full overflow-hidden rounded-full bg-[var(--bg-active)]">
+              <span
+                className="block h-full rounded-full bg-[var(--accent-blue)]"
+                style={{ width: `${max === 0 ? 0 : (100 * count) / max}%` }}
+              />
+            </span>
           </div>
         </Tooltip>
-        <span className="flex-shrink-0 pt-1 text-[10px] text-[var(--text-dim)]">
-          cited by {work.cited_by.length}
-        </span>
-        {work.library_entry ? (
-          <Tooltip content="Open this work from your library">
-            <button
-              type="button"
-              onClick={() => onOpen(work.library_entry!.path)}
-              aria-label={`Open ${externalLabel(work)}`}
-              className={ROW_ACTION_CLASS}
+        <button
+          type="button"
+          onClick={onActivate ?? toggle}
+          className="min-w-0 flex-1 text-left"
+        >
+          <Tooltip content={doi} size="wide">
+            <span
+              className={`line-clamp-2 text-[11px] font-medium leading-snug text-[var(--text-main)] ${
+                titleIsDoi ? "break-all font-mono" : "break-words"
+              } ${onActivate ? "group-hover:underline" : ""}`}
             >
-              <FileText size={11} /> Open
-            </button>
+              {title}
+            </span>
           </Tooltip>
-        ) : (
-          <Tooltip content="Search the literature pane for this work">
+          {(byline || inLibrary) && (
+            <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-[var(--text-dim)]">
+              {byline && <span className="min-w-0 truncate">{byline}</span>}
+              {inLibrary && (
+                <span className="flex-shrink-0 rounded bg-[var(--bg-active)] px-1 text-[var(--accent-blue)]">
+                  in library
+                </span>
+              )}
+            </span>
+          )}
+        </button>
+        {action && (
+          <Tooltip content={action.tooltip}>
             <button
               type="button"
-              onClick={() => onFind(work)}
-              aria-label={`Find ${externalLabel(work)}`}
-              className={ROW_ACTION_CLASS}
+              onClick={action.onClick}
+              aria-label={action.label}
+              className={ROW_BUTTON_CLASS}
             >
-              <Search size={11} /> Find
+              <action.icon size={12} />
             </button>
           </Tooltip>
         )}
+        <Tooltip content={expanded ? "Hide who cites it" : "Show who cites it"}>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={citingLabel}
+            onClick={toggle}
+            className={ROW_BUTTON_CLASS}
+          >
+            {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          </button>
+        </Tooltip>
       </div>
-      {byline && (
-        <div className="mt-0.5 break-words text-[10px] text-[var(--text-dim)]">{byline}</div>
+      {expanded && (
+        <ul className="mb-2 ml-12 mr-3 flex flex-col border-l border-[var(--border-main)]">
+          {citing.map((source) => (
+            <li key={source.doi}>
+              <button
+                type="button"
+                onClick={() => onOpen(source.entries[0].path)}
+                className="flex w-full items-baseline gap-2 py-0.5 pl-2 text-left text-[10px] text-[var(--text-muted)] hover:text-[var(--text-main)]"
+              >
+                <span className="min-w-0 flex-1 truncate">{documentLabel(source)}</span>
+                <span className="flex-shrink-0 tabular-nums text-[var(--text-dim)]">
+                  {documentYear(source) ?? ""}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
 }
 
-/** A row's one action, drawn as the literature pane draws its Add button. */
-const ROW_ACTION_CLASS =
-  "flex h-[26px] flex-shrink-0 items-center justify-center gap-1 rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-main)] transition-colors hover:bg-[var(--bg-active)]";
+const ROW_BUTTON_CLASS =
+  "flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-header)] hover:text-[var(--text-main)]";
 
 /** The year-axis drawing of the graph. Older work is to the left, so every
- *  citation runs leftward or within a year's column. */
+ *  citation runs leftward or within a year's column. A work picked on it is
+ *  described below, where it can be opened or searched for. */
 function CitationGraphView({
   graph,
+  here,
   onOpen,
+  onFind,
 }: {
   graph: CitationGraph;
+  here: string;
   onOpen: (path: string) => void;
+  onFind: (work: ExternalCitedWork) => void;
 }) {
-  const layout = useMemo(() => layoutCitationGraph(graph), [graph]);
+  // The drawing spreads to the pane's width, and follows it as it is resized.
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [frameWidth, setFrameWidth] = useState(0);
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    setFrameWidth(frame.clientWidth);
+    const observer = new ResizeObserver(() => setFrameWidth(frame.clientWidth));
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
+  const layout = useMemo(() => layoutCitationGraph(graph, frameWidth), [graph, frameWidth]);
   const [hovered, setHovered] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const byKey = useMemo(
     () => new Map(layout.nodes.map((node) => [node.key, node])),
     [layout],
   );
+  // A rebuilt graph may no longer hold the picked work.
+  const selectedNode = selected ? (byKey.get(selected) ?? null) : null;
+  const focus = hovered ?? selectedNode?.key ?? null;
   const neighbours = useMemo(() => {
-    if (!hovered) return null;
-    const keys = new Set([hovered]);
+    if (!focus) return null;
+    const keys = new Set([focus]);
     for (const edge of layout.edges) {
-      if (edge.from === hovered) keys.add(edge.to);
-      if (edge.to === hovered) keys.add(edge.from);
+      if (edge.from === focus) keys.add(edge.to);
+      if (edge.to === focus) keys.add(edge.from);
     }
     return keys;
-  }, [hovered, layout]);
+  }, [focus, layout]);
 
-  const activate = (node: GraphNode) => {
-    if (node.path) onOpen(node.path);
-  };
+  const pick = (node: GraphNode) =>
+    setSelected((current) => (current === node.key ? null : node.key));
+  const shownDocuments = layout.nodes.filter((node) => node.kind === "document").length;
 
   return (
-    <div className="flex flex-col gap-1 p-2">
-      <div className="overflow-x-auto custom-scrollbar">
+    <div className="flex flex-col gap-2 p-2">
+      <div
+        ref={frameRef}
+        className="overflow-x-auto rounded border border-[var(--border-main)] bg-[var(--bg-app)] pb-1 custom-scrollbar"
+      >
         <svg
           role="img"
           aria-label={`Citation graph by year: ${layout.nodes.length} works, ${layout.edges.length} citations`}
           width={layout.width}
           height={layout.height}
-          className="block"
+          className="mx-auto block"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setSelected(null);
+          }}
         >
           <defs>
             <marker
@@ -642,10 +827,20 @@ function CitationGraphView({
               <path d="M0,0 L6,3 L0,6 z" style={{ fill: "var(--text-dim)" }} />
             </marker>
           </defs>
+          {layout.columns.map((column) => (
+            <line
+              key={`grid-${column.label}`}
+              x1={column.x}
+              x2={column.x}
+              y1={0}
+              y2={layout.axisY}
+              style={{ stroke: "var(--border-main)", strokeDasharray: "1 3" }}
+            />
+          ))}
           {layout.edges.map((edge) => {
             const from = byKey.get(edge.from)!;
             const to = byKey.get(edge.to)!;
-            const active = hovered !== null && (edge.from === hovered || edge.to === hovered);
+            const active = focus !== null && (edge.from === focus || edge.to === focus);
             return (
               <path
                 key={`${edge.from}-${edge.to}`}
@@ -663,42 +858,64 @@ function CitationGraphView({
           {layout.nodes.map((node) => {
             const dimmed = neighbours !== null && !neighbours.has(node.key);
             const external = node.kind === "external";
+            const isSelected = node.key === selectedNode?.key;
             return (
               <g
                 key={node.key}
-                role={node.path ? "button" : undefined}
-                tabIndex={node.path ? 0 : undefined}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
                 aria-label={node.description.replace(/\n/g, ", ")}
                 onMouseEnter={() => setHovered(node.key)}
                 onMouseLeave={() => setHovered(null)}
                 onFocus={() => setHovered(node.key)}
                 onBlur={() => setHovered(null)}
-                onClick={() => activate(node)}
+                onClick={() => pick(node)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") activate(node);
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    pick(node);
+                  }
+                  if (event.key === "Escape") setSelected(null);
                 }}
-                style={{ cursor: node.path ? "pointer" : "default", opacity: dimmed ? 0.25 : 1 }}
+                style={{ cursor: "pointer", opacity: dimmed ? 0.25 : 1, outline: "none" }}
               >
                 <title>{node.description}</title>
+                {isSelected && (
+                  <circle
+                    cx={node.x}
+                    cy={node.y}
+                    r={node.r + 3}
+                    fill="none"
+                    style={{ stroke: "var(--accent-blue)", strokeWidth: 1.5 }}
+                  />
+                )}
                 <circle
                   cx={node.x}
                   cy={node.y}
                   r={node.r}
                   strokeDasharray={external ? "2 2" : undefined}
                   style={{
-                    fill: external ? "var(--bg-sidebar)" : "var(--accent-blue)",
+                    fill: external ? "var(--bg-app)" : "var(--accent-blue)",
                     fillOpacity: external ? 1 : 0.75,
                     stroke: external ? "var(--text-dim)" : "var(--accent-blue)",
                     strokeWidth: 1,
                   }}
                 />
-                {node.labelled && (
+                {node.r >= COUNT_INSIDE_RADIUS && (
                   <text
-                    x={node.x + node.r + 3}
+                    x={node.x}
                     y={node.y + 3}
-                    style={{ fill: "var(--text-muted)", fontSize: 10 }}
+                    textAnchor="middle"
+                    aria-hidden
+                    style={{
+                      fill: external ? "var(--text-muted)" : "white",
+                      fontSize: 9,
+                      fontWeight: 600,
+                      pointerEvents: "none",
+                    }}
                   >
-                    {truncate(node.label, 22)}
+                    {node.citedBy}
                   </text>
                 )}
               </g>
@@ -709,7 +926,7 @@ function CitationGraphView({
             x2={layout.width}
             y1={layout.axisY}
             y2={layout.axisY}
-            style={{ stroke: "var(--border-main)" }}
+            style={{ stroke: "var(--border-strong)" }}
           />
           {layout.columns.map((column) => (
             <text
@@ -724,14 +941,102 @@ function CitationGraphView({
           ))}
         </svg>
       </div>
-      <p className="px-1 text-[10px] leading-snug text-[var(--text-dim)]">
-        Filled: in this scope, sized by citations here. Dashed: cited from here, outside it.
-        {layout.hiddenDocuments > 0 &&
-          ` Showing the ${layout.nodes.filter((n) => n.kind === "document").length} best-connected of ${graph.documents.length} documents.`}
-        {layout.hiddenExternal > 0 &&
-          ` ${layout.hiddenExternal} more outside works are in the list.`}
-      </p>
+
+      <ul className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1 text-[10px] text-[var(--text-dim)]">
+        <li className="flex items-center gap-1">
+          <svg aria-hidden width="10" height="10">
+            <circle cx="5" cy="5" r="4" style={{ fill: "var(--accent-blue)", fillOpacity: 0.75 }} />
+          </svg>
+          In {here}
+        </li>
+        <li className="flex items-center gap-1">
+          <svg aria-hidden width="10" height="10">
+            <circle
+              cx="5"
+              cy="5"
+              r="4"
+              strokeDasharray="2 2"
+              style={{ fill: "none", stroke: "var(--text-dim)" }}
+            />
+          </svg>
+          Not held
+        </li>
+        <li>Size: citations here</li>
+        <li>Arrow: cites</li>
+      </ul>
+
+      {selectedNode ? (
+        <div className="overflow-hidden rounded border border-[var(--border-main)] bg-[var(--bg-app)]">
+          <GraphSelection
+            key={selectedNode.key}
+            node={selectedNode}
+            graph={graph}
+            onOpen={onOpen}
+            onFind={onFind}
+          />
+        </div>
+      ) : (
+        <p className="px-1 text-[10px] text-[var(--text-dim)]">
+          Pick a work to see who cites it.
+        </p>
+      )}
+
+      {(layout.hiddenDocuments > 0 || layout.hiddenExternal > 0) && (
+        <p className="px-1 text-[10px] leading-snug text-[var(--text-dim)]">
+          {layout.hiddenDocuments > 0 &&
+            `Showing the ${shownDocuments} best-connected of ${graph.documents.length} documents. `}
+          {layout.hiddenExternal > 0 &&
+            `${layout.hiddenExternal} more outside works are under Not held.`}
+        </p>
+      )}
     </div>
+  );
+}
+
+/** Below this radius a node is too small to carry its count. */
+const COUNT_INSIDE_RADIUS = 8;
+
+function GraphSelection({
+  node,
+  graph,
+  onOpen,
+  onFind,
+}: {
+  node: GraphNode;
+  graph: CitationGraph;
+  onOpen: (path: string) => void;
+  onFind: (work: ExternalCitedWork) => void;
+}) {
+  if (node.kind === "document") {
+    const document = graph.documents[node.index];
+    return (
+      <CitationRow
+        {...documentRowProps(document)}
+        count={document.cited_by.length}
+        max={node.citedBy}
+        citing={document.cited_by.map((source) => graph.documents[source])}
+        action={{
+          label: `Open ${documentLabel(document)}`,
+          tooltip: "Open this document",
+          icon: FileText,
+          onClick: () => onOpen(document.entries[0].path),
+        }}
+        onOpen={onOpen}
+        initiallyExpanded
+      />
+    );
+  }
+  const work = graph.external[node.index];
+  return (
+    <CitationRow
+      {...externalRowProps(work)}
+      count={work.cited_by.length}
+      max={node.citedBy}
+      citing={work.cited_by.map((source) => graph.documents[source])}
+      action={externalAction(work, onOpen, onFind)}
+      onOpen={onOpen}
+      initiallyExpanded
+    />
   );
 }
 
@@ -750,8 +1055,4 @@ function edgePath(from: GraphNode, to: GraphNode) {
   const endY = to.y - (dy / length) * to.r;
   const midX = (from.x + to.x) / 2;
   return `M${from.x},${from.y} C${midX},${from.y} ${midX},${endY} ${endX},${endY}`;
-}
-
-function truncate(text: string, length: number) {
-  return [...text].length > length ? `${[...text].slice(0, length - 1).join("")}…` : text;
 }

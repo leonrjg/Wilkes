@@ -4,7 +4,9 @@ import type { CitationGraph } from "../lib/types";
 
 /** The current folder, or every library root of the workspace. */
 export type CitationScope = "root" | "library";
-export type CitationView = "list" | "graph";
+/** The documents in the scope by how often it cites them, the works it cites
+ *  but does not hold, or the drawing of both. */
+export type CitationView = "cited" | "external" | "graph";
 
 export const MIN_EXTERNAL_CITATION_OPTIONS = [1, 2, 3, 5] as const;
 
@@ -51,7 +53,7 @@ export function citationQueryKey(
 export const useCitationsStore = create<CitationsStore>((set, get) => ({
   paneOpen: false,
   scope: "root",
-  view: "list",
+  view: "cited",
   minExternalCitations: 2,
   loading: false,
   error: null,
