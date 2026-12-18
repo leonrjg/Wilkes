@@ -104,7 +104,7 @@ const SETTINGS_TAB_GROUPS: { title: string | null; tabs: SettingsTabDef[] }[] = 
   {
     title: "Semantic",
     tabs: [
-      { id: "semantic-models", label: "Embedding models", keywords: "semantic search embeddings vectors" },
+      { id: "semantic-models", label: "Models", keywords: "embedding models semantic search embeddings vectors" },
       { id: "semantic-chunking", label: "Chunking", keywords: "chunks" },
     ],
   },
@@ -112,7 +112,7 @@ const SETTINGS_TAB_GROUPS: { title: string | null; tabs: SettingsTabDef[] }[] = 
     title: "Generation",
     tabs: [
       { id: "generation-chat", label: "Chat", keywords: "agent assistant instructions", desktopOnly: true },
-      { id: "generation-models", label: "LLM models", keywords: "generation language model summary" },
+      { id: "generation-models", label: "LLMs", keywords: "llm models generation language model summary" },
     ],
   },
   {
@@ -1163,7 +1163,7 @@ export default function SettingsModal({
                             <p className="text-[10px] text-[var(--text-dim)] italic pl-6">
                               {generationReady
                                 ? "Searches with the embedding of an LLM-generated answer, adding generation latency to each search."
-                                : "Requires a generation model — enable and download one under Generation → LLM models."}
+                                : "Requires a generation model — enable and download one under Generation → LLMs."}
                             </p>
                             {hyde.enabled && generationReady && (
                               <div className="pl-6 space-y-2">

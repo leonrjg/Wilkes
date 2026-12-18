@@ -43,6 +43,7 @@
 
 ### Changed
 
+- In Settings, Semantic Search › Embedding models is now Models, and Generation › LLM models is now LLMs.
 - On macOS a workspace window's title bar and the search bar are one row. The traffic lights stand in it, centred on the search field and the buttons beside it, and they stay put when the title, the size, the appearance or full screen changes. The empty parts of the row move the window, also when it is behind another, and a double-click there zooms it. In full screen the row starts at the window's edge. The search's options (regular expression, case, semantic, all roots, history) are inside the search field, and the buttons that open panes are plain icons, coloured while their pane is open.
 - The buttons that hide the sidebar and the workspace bar are in the title row, at the sidebar's edge, instead of tabs on the edge of what they hide, where one covered the open document's close button. On macOS hiding the workspace bar leaves the search where it is; in full screen and on other platforms the search row goes with it, as before.
 - The literature pane's Search in is one line saying what is searched (All sources, the one or two chosen, or how many of how many) instead of a chip per source. It opens a checklist grouped into catalogues, research databases and your integrations, where Only searches just one source, All a whole group, and Search all sources every one, including sources switched on later.

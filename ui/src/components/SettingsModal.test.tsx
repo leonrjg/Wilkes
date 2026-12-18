@@ -273,7 +273,7 @@ describe("SettingsModal", () => {
     }
   });
 
-  it("groups Chat and LLM models under Generation", async () => {
+  it("groups Chat and LLMs under Generation", async () => {
     await act(async () => {
       render(<SettingsModal {...defaultProps} />);
     });
@@ -282,13 +282,13 @@ describe("SettingsModal", () => {
     expect(generationSection).not.toBeNull();
     expect(within(generationSection!).getByRole("button", { name: "Chat" })).toBeInTheDocument();
     expect(
-      within(generationSection!).getByRole("button", { name: "LLM models" }),
+      within(generationSection!).getByRole("button", { name: "LLMs" }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "LLM models" }));
+    fireEvent.click(screen.getByRole("button", { name: "LLMs" }));
     expect(screen.getByTestId("generation-panel")).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Embedding models" }));
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
     expect(screen.getByTestId("semantic-panel")).toBeVisible();
   });
 
@@ -397,8 +397,8 @@ describe("SettingsModal", () => {
     const search = screen.getByRole("searchbox", { name: "Search settings" });
 
     fireEvent.change(search, { target: { value: "models" } });
-    expect(screen.getByRole("button", { name: "Embedding models" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "LLM models" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Models" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "LLMs" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Logs" })).not.toBeInTheDocument();
 
     // A control's label finds its page, and the page is opened.
@@ -710,7 +710,7 @@ describe("SettingsModal", () => {
     await act(async () => {
       render(<SettingsModal {...defaultProps} />);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Embedding models" }));
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
     expect(screen.getByText("On this computer")).toBeInTheDocument();
     // No address, nothing to turn on.
     expect(screen.getByLabelText("Embed on another Wilkes")).toBeDisabled();
