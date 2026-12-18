@@ -29,6 +29,7 @@ import { useSearchStore } from "../stores/useSearchStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useViewerStore } from "../stores/useViewerStore";
 import { useToasts } from "./Toast";
+import { PaneError } from "./PaneError";
 
 /** The citation graph of the current folder or the whole library: what is
  *  cited most within it, what it cites most that it does not hold, the two
@@ -184,9 +185,7 @@ export default function LibraryCitationsPane() {
           </div>
         )}
         {directory && !loading && error && (
-          <p className="p-3 text-xs text-[var(--accent-red)]" role="alert">
-            {error}
-          </p>
+          <PaneError className="m-3" title="The citations could not be read" detail={error} />
         )}
         {current && current.documents.length === 0 && (
           <p className="p-3 text-xs text-[var(--text-dim)]">

@@ -18,6 +18,7 @@ import {
   useGenerationStream,
   type GenerationStreamPhase,
 } from "../hooks/useGenerationStream";
+import { PaneError } from "./PaneError";
 
 type RelatedStatus = "loading" | "ready" | "empty" | "error" | "unavailable";
 
@@ -44,6 +45,8 @@ export default function RelatedDocumentsPane({ currentPath, onOpenDocument, onCl
   const [anchorPath, setAnchorPath] = useState(currentPath);
   const [status, setStatus] = useState<RelatedStatus>("loading");
   const [documents, setDocuments] = useState<RelatedDocument[]>([]);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [wholeLibrary, setWholeLibrary] = useState(false);
   const [filterText, setFilterText] = useState("");
   const relatedNavigationTargetRef = useRef<string | null>(null);
@@ -94,13 +97,14 @@ export default function RelatedDocumentsPane({ currentPath, onOpenDocument, onCl
         if (cancelled) return;
         console.debug("Related documents unavailable:", error);
         setDocuments([]);
+        setFailure(`${error}`);
         setStatus("error");
       });
 
     return () => {
       cancelled = true;
     };
-  }, [anchorPath, directory, indexReady, indexStatus?.model_id, indexStatus?.built_at, wholeLibrary]);
+  }, [anchorPath, directory, indexReady, indexStatus?.model_id, indexStatus?.built_at, wholeLibrary, attempt]);
 
   // Switching anchor, scope or root abandons any explanation in flight: its
   // subject is no longer on screen.
@@ -192,7 +196,14 @@ export default function RelatedDocumentsPane({ currentPath, onOpenDocument, onCl
       <div className="min-h-0 flex-1 overflow-y-auto py-1">
         {status === "loading" && <StatusMessage>Loading…</StatusMessage>}
         {status === "unavailable" && <StatusMessage>Semantic index unavailable</StatusMessage>}
-        {status === "error" && <StatusMessage error>Related documents unavailable</StatusMessage>}
+        {status === "error" && (
+          <PaneError
+            className="mx-3 my-2"
+            title="Related documents unavailable"
+            detail={failure}
+            action={{ label: "Try again", onClick: () => setAttempt((n) => n + 1) }}
+          />
+        )}
         {status === "empty" && <StatusMessage>No related documents</StatusMessage>}
         {status === "ready" && (
           <ResultList
@@ -262,8 +273,8 @@ function ExplanationRow({
   );
 }
 
-function StatusMessage({ children, error = false }: { children: string; error?: boolean }) {
-  return <div className={`px-3 py-3 text-xs ${error ? "text-red-500" : "text-[var(--text-dim)]"}`}>{children}</div>;
+function StatusMessage({ children }: { children: string }) {
+  return <div className="px-3 py-3 text-xs text-[var(--text-dim)]">{children}</div>;
 }
 
 function relatedDocumentDetails(entry: FileEntry): DocumentDetail[] {

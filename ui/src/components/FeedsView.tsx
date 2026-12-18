@@ -13,6 +13,7 @@ import { useSettingsStore } from "../stores/useSettingsStore";
 import { useViewerStore } from "../stores/useViewerStore";
 import CatalogueCandidate from "./CatalogueCandidate";
 import IntegrationMaker, { madeForEditing, type MakerEditing } from "./IntegrationMaker";
+import { PaneError } from "./PaneError";
 
 const NO_INTEGRATIONS: CustomIntegrationConfig[] = [];
 
@@ -55,19 +56,19 @@ export default function FeedsView({ readOnly }: { readOnly: boolean }) {
   const refresh = useFeedsStore((s) => s.refresh);
   const stop = useFeedsStore((s) => s.stop);
   const [adding, setAdding] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<Failed | null>(null);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const act = async (action: () => Promise<unknown>) => {
+  const act = async (title: string, action: () => Promise<unknown>) => {
     try {
       setActionError(null);
       await action();
     } catch (failure) {
       console.error("feeds:", failure);
-      setActionError(`${failure}`);
+      setActionError({ title, detail: `${failure}` });
     }
   };
 
@@ -81,19 +82,19 @@ export default function FeedsView({ readOnly }: { readOnly: boolean }) {
         )}
         {!readOnly && feeds.length > 0 && (
           refreshing ? (
-            <SmallButton onClick={() => void act(stop)} label="Stop refreshing">
+            <SmallButton onClick={() => void act("The refresh could not be stopped", stop)} label="Stop refreshing">
               <Square size={10} /> Stop
             </SmallButton>
           ) : (
-            <SmallButton onClick={() => void act(refresh)} label="Refresh every feed now">
+            <SmallButton onClick={() => void act("The feeds could not be refreshed", refresh)} label="Refresh every feed now">
               <RefreshCw size={11} /> Refresh now
             </SmallButton>
           )
         )}
       </div>
       {adding && <AddFeedForm onDone={() => setAdding(false)} />}
-      {error !== null && <Failure>The feeds could not be read: {error}</Failure>}
-      {actionError !== null && <Failure>{actionError}</Failure>}
+      {error !== null && <PaneError title="The feeds could not be read" detail={error} />}
+      {actionError !== null && <PaneError {...actionError} onDismiss={() => setActionError(null)} />}
       {feeds.length === 0 ? (
         !adding && (
           <Hint>
@@ -127,7 +128,7 @@ function AddFeedForm({ onDone }: { onDone: () => void }) {
   const [root, setRoot] = useState(directory || roots[0] || "");
   const [autoImport, setAutoImport] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Failed | null>(null);
   // The feeds the address offers, once looked up; null until then.
   const [offered, setOffered] = useState<OfferedFeed[] | null>(null);
   const [chosen, setChosen] = useState("");
@@ -162,7 +163,9 @@ function AddFeedForm({ onDone }: { onDone: () => void }) {
                   setOffered(feeds);
                   setChosen(feeds[0].url);
                 });
-          step.catch((error) => setFailure(`${error}`)).finally(() => setBusy(false));
+          step
+            .catch((error) => setFailure({ title: "The feed could not be added", detail: `${error}` }))
+            .finally(() => setBusy(false));
         }}
       >
         <input
@@ -243,7 +246,7 @@ function AddFeedForm({ onDone }: { onDone: () => void }) {
           />
           Import new posts straight away
         </label>
-        {failure !== null && <Failure>{failure}</Failure>}
+        {failure !== null && <PaneError {...failure} />}
         <div className="flex justify-end gap-2 text-[10px]">
           <button type="button" onClick={onDone} className="text-[var(--text-dim)] hover:text-[var(--text-main)]">
             Cancel
@@ -278,7 +281,10 @@ function AddFeedForm({ onDone }: { onDone: () => void }) {
             })
               .then(onDone)
               .catch((error) =>
-                setFailure(`${draft.name} was saved as an integration, but could not be followed: ${error}`),
+                setFailure({
+                  title: `${draft.name} was saved as an integration, but could not be followed`,
+                  detail: `${error}`,
+                }),
               )
               .finally(() => setBusy(false));
           }}
@@ -330,7 +336,7 @@ function FeedRow({
 }) {
   const update = useFeedsStore((s) => s.update);
   const remove = useFeedsStore((s) => s.remove);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Failed | null>(null);
   const [moving, setMoving] = useState(false);
   const made = useMadeIntegration(feed);
   const [editing, setEditing] = useState<MakerEditing | null>(null);
@@ -372,7 +378,7 @@ function FeedRow({
                   aria-label={`Auto-import ${feed.name}`}
                   onChange={(event) =>
                     void update(feed.id, { auto_import: event.target.checked }).catch((error) =>
-                      setFailure(`${error}`),
+                      setFailure({ title: "Auto-import could not be changed", detail: `${error}` }),
                     )
                   }
                 />
@@ -390,10 +396,10 @@ function FeedRow({
                       const opened = await madeForEditing(made.config, made.name, (manifest) =>
                         api.customIntegrationSummary(manifest),
                       );
-                      if (typeof opened === "string") setFailure(opened);
+                      if (typeof opened === "string") setFailure({ title: opened });
                       else if (opened) setEditing(opened);
                     } catch (error) {
-                      setFailure(`${error}`);
+                      setFailure({ title: `${made.name} could not be opened in the maker`, detail: `${error}` });
                     }
                   }}
                   className="shrink-0 text-[var(--text-dim)] hover:text-[var(--text-main)]"
@@ -411,7 +417,9 @@ function FeedRow({
                   const deleteFiles = await confirmDialog(
                     `Also delete the files ${feed.name} imported, wherever they were put? Nothing else is touched.`,
                   );
-                  await remove(feed.id, deleteFiles).catch((error) => setFailure(`${error}`));
+                  await remove(feed.id, deleteFiles).catch((error) =>
+                    setFailure({ title: `${feed.name} could not be removed`, detail: `${error}` }),
+                  );
                 }}
                 className="shrink-0 text-[var(--text-dim)] hover:text-red-400"
               >
@@ -447,8 +455,8 @@ function FeedRow({
           Every item the last refresh found was new, so older ones may have been missed.
         </p>
       )}
-      {feed.last_error !== null && <Failure>{feed.last_error}</Failure>}
-      {failure !== null && <Failure>{failure}</Failure>}
+      {feed.last_error !== null && <PaneError title="The last refresh failed" detail={feed.last_error} />}
+      {failure !== null && <PaneError {...failure} onDismiss={() => setFailure(null)} />}
       {editing && made && (
         <IntegrationMaker
           takenIds={[]}
@@ -510,7 +518,7 @@ function MoveFeedForm({ feed, onDone }: { feed: Feed; onDone: () => void }) {
   const [root, setRoot] = useState(feed.root);
   const [folder, setFolder] = useState(feed.folder);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Failed | null>(null);
   const unchanged = root === feed.root && folder.trim() === feed.folder;
 
   return (
@@ -526,7 +534,7 @@ function MoveFeedForm({ feed, onDone }: { feed: Feed; onDone: () => void }) {
           ...(folder.trim() !== feed.folder ? { folder: folder.trim() } : {}),
         })
           .then(onDone)
-          .catch((error) => setFailure(`${error}`))
+          .catch((error) => setFailure({ title: "The feed could not be moved", detail: `${error}` }))
           .finally(() => setBusy(false));
       }}
     >
@@ -554,7 +562,7 @@ function MoveFeedForm({ feed, onDone }: { feed: Feed; onDone: () => void }) {
         className="rounded border border-[var(--border-main)] bg-[var(--bg-sidebar)] px-1.5 py-1 text-[11px] text-[var(--text-main)] outline-none"
       />
       <p className="text-[var(--text-dim)]">New posts go here; those already imported stay where they are.</p>
-      {failure !== null && <Failure>{failure}</Failure>}
+      {failure !== null && <PaneError {...failure} />}
       <div className="flex justify-end gap-2 text-[10px]">
         <button type="button" onClick={onDone} className="text-[var(--text-dim)] hover:text-[var(--text-main)]">
           Cancel
@@ -642,15 +650,19 @@ function InboxRow({ item, feedName, readOnly }: { item: FeedItem; feedName: stri
   const dismiss = useFeedsStore((s) => s.dismiss);
   const importing = useFeedsStore((s) => s.importing[item.id] === true);
   const openFile = useViewerStore((s) => s.openFile);
-  const [failure, setFailure] = useState<string | null>(item.last_error);
+  const [failure, setFailure] = useState<Failed | null>(
+    item.last_error === null ? null : { title: "This post could not be imported", detail: item.last_error },
+  );
   const title = item.work.title ?? item.link;
   // A picture that could not be fetched is the one failure the user can
   // choose to go past.
-  const missingPicture = failure !== null && failure.includes("the picture ");
+  const missingPicture = failure?.detail?.includes("the picture ") === true;
 
   const run = (allowMissingImages: boolean) => {
     setFailure(null);
-    importItem(item.id, allowMissingImages).catch((error) => setFailure(`${error}`));
+    importItem(item.id, allowMissingImages).catch((error) =>
+      setFailure({ title: "This post could not be imported", detail: `${error}` }),
+    );
   };
 
   const actions: ReactNode = readOnly ? undefined : (
@@ -680,7 +692,11 @@ function InboxRow({ item, feedName, readOnly }: { item: FeedItem; feedName: stri
           type="button"
           aria-label={`Dismiss ${title}`}
           disabled={importing}
-          onClick={() => void dismiss(item.id).catch((error) => setFailure(`${error}`))}
+          onClick={() =>
+            void dismiss(item.id).catch((error) =>
+              setFailure({ title: "This post could not be dismissed", detail: `${error}` }),
+            )
+          }
           className="flex h-[26px] w-[22px] items-center justify-center rounded text-[var(--text-dim)] transition-colors hover:text-[var(--text-main)] disabled:opacity-50"
         >
           <X size={12} />
@@ -716,21 +732,10 @@ function InboxRow({ item, feedName, readOnly }: { item: FeedItem; feedName: stri
             </button>
           )}
           {failure !== null && (
-            <Failure>
-              {failure}
-              {missingPicture && !readOnly && (
-                <>
-                  {" "}
-                  <button
-                    type="button"
-                    onClick={() => run(true)}
-                    className="font-bold text-[var(--accent-blue)] hover:underline"
-                  >
-                    Import without it
-                  </button>
-                </>
-              )}
-            </Failure>
+            <PaneError
+              {...failure}
+              action={missingPicture && !readOnly ? { label: "Import without it", onClick: () => run(true) } : undefined}
+            />
           )}
         </div>
       )}
@@ -766,8 +771,10 @@ function Hint({ children }: { children: ReactNode }) {
   return <p className="py-1.5 text-[10px] leading-snug text-[var(--text-muted)]">{children}</p>;
 }
 
-function Failure({ children }: { children: ReactNode }) {
-  return <p className="text-[10px] leading-snug text-red-400">{children}</p>;
+/** What a feed action could not do, and why, as `PaneError` shows it. */
+interface Failed {
+  title: string;
+  detail?: string;
 }
 
 /**

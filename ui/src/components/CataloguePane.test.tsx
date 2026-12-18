@@ -486,9 +486,7 @@ describe("CataloguePane", () => {
     });
     render(<CataloguePane pane={pane()} />);
     submit("C");
-    expect(
-      await screen.findByText(/DevDocs could not answer: nothing in “C” could be searched for/),
-    ).toBeTruthy();
+    await expectPaneError("DevDocs could not answer", /nothing in “C” could be searched for/);
   });
 
   /// A course is many files and a syllabus, fetched from its landing page and
@@ -669,7 +667,7 @@ describe("CataloguePane", () => {
   it("says when the provider list could not be read", async () => {
     providers.mockRejectedValue(new Error("no backend"));
     render(<CataloguePane pane={pane()} />);
-    expect(await screen.findByText(/providers could not be listed/)).toBeTruthy();
+    await expectPaneError("The sources could not be listed", /no backend/);
   });
 
   /// A provider that is down is reported beside the ones that answered.
@@ -683,7 +681,7 @@ describe("CataloguePane", () => {
     });
     render(<CataloguePane pane={pane()} />);
     submit("python lists");
-    expect(await screen.findByText(/Semantic Scholar could not answer: 429/)).toBeTruthy();
+    await expectPaneError("Semantic Scholar could not answer", /429/);
     expect(screen.getByText("Persistent Lists Revisited")).toBeTruthy();
   });
 
@@ -831,9 +829,7 @@ describe("CataloguePane", () => {
     submit("python lists");
     await screen.findByText("Searched work 9");
     fireEvent.click(screen.getByRole("button", { name: "Load more from OpenAlex" }));
-    expect(
-      await screen.findByText(/OpenAlex could not read the next page: rate limit reached/),
-    ).toBeTruthy();
+    await expectPaneError("OpenAlex could not read the next page", /rate limit reached/);
     expect(screen.getByText("Searched work 0")).toBeTruthy();
     // The button is still there to try again.
     expect(screen.getByRole("button", { name: "Load more from OpenAlex" })).toBeTruthy();
@@ -1179,7 +1175,7 @@ describe("CataloguePane", () => {
     fireEvent.change(within(panel).getByLabelText("Type"), { target: { value: "article" } });
     await screen.findByText("Browsed work 0");
     fireEvent.click(screen.getByRole("button", { name: "Load more filtered OpenAlex" }));
-    expect(await screen.findByText(/OpenAlex could not list works: OpenAlex rate limit reached/)).toBeTruthy();
+    await expectPaneError("OpenAlex could not list works", /OpenAlex rate limit reached/);
     expect(screen.getByText("Browsed work 9")).toBeTruthy();
   });
 
@@ -1188,7 +1184,7 @@ describe("CataloguePane", () => {
     render(<CataloguePane pane={pane()} />);
     const panel = await openFilters();
     fireEvent.change(within(panel).getByLabelText("Type"), { target: { value: "article" } });
-    expect(await screen.findByText(/could not list works: Error: OpenAlex integration is disabled/)).toBeTruthy();
+    await expectPaneError("OpenAlex could not list works", /Error: OpenAlex integration is disabled/);
   });
 
   /// A provider that is off has no filters and no listing. Nothing about it is
@@ -1860,9 +1856,7 @@ describe("CataloguePane", () => {
     render(<CataloguePane pane={pane()} />);
     typeRequest("hello there");
     await composeSubmit();
-    expect(
-      await screen.findByText(/OpenAlex could not apply the request: nothing in the request/),
-    ).toBeTruthy();
+    await expectPaneError("OpenAlex could not apply the request", /nothing in the request/);
     expect(browse).not.toHaveBeenCalled();
     expect(literature).not.toHaveBeenCalled();
     // What was typed is still there to be searched for, if that was meant.
@@ -1879,9 +1873,7 @@ describe("CataloguePane", () => {
     render(<CataloguePane pane={pane()} />);
     typeRequest(REQUEST);
     await composeSubmit();
-    expect(
-      await screen.findByText(/could not be composed: Error: Generation is not available/),
-    ).toBeTruthy();
+    await expectPaneError("The filters could not be composed", /Error: Generation is not available/);
     expect(held().refinements.openalex.filters).toEqual({ type: ["book"] });
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/could not be composed/)).toBeNull();
@@ -2013,3 +2005,9 @@ describe("CataloguePane", () => {
     expect(first.search.getState().query).toBe("kept");
   });
 });
+
+/** An error as `PaneError` shows it: the headline, and the reason beneath it in the same alert. */
+async function expectPaneError(title: string, detail: RegExp) {
+  const headline = await screen.findByText(title);
+  expect(headline.closest('[role="alert"]')?.textContent).toMatch(detail);
+}

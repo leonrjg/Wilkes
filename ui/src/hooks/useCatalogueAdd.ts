@@ -93,7 +93,10 @@ export function useCatalogueAdd() {
         // Every failing stage reaches the user the same way. A resolver that
         // refused and a move that failed used to reject into nothing at all.
         console.error("adding to the library failed:", error);
-        noteAddError(error?.toString?.() ?? "Could not add that document");
+        noteAddError({
+          title: `${workName(work)} could not be added`,
+          detail: error?.toString?.() ?? "",
+        });
         return null;
       } finally {
         setAddStage(key, null);
@@ -107,7 +110,10 @@ export function useCatalogueAdd() {
           await markAcquired(provider, work, path);
         } catch (error: any) {
           console.error("marking a saved work as added failed:", error);
-          noteAddError(`Added, but the saved work could not be marked as added: ${error}`);
+          noteAddError({
+            title: `${workName(work)} was added, but its saved work could not be marked as added`,
+            detail: `${error}`,
+          });
         }
       }
       return path;
@@ -175,4 +181,9 @@ export function useCatalogueAdd() {
       paperKey(provider, work) in acquired ||
       Boolean(findSavedWork(savedWorks, provider, work)?.acquired),
   };
+}
+
+/** A work as the reader knows it from the row they clicked. */
+function workName(work: LiteratureSearchResult): string {
+  return work.title ? `“${work.title}”` : "The document";
 }

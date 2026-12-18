@@ -705,7 +705,10 @@ describe("CatalogueCandidate", () => {
     render(<CatalogueCandidate provider="libretexts" work={HIT} />);
     fireEvent.click(screen.getByLabelText(/Add Combinatorial Optimization/));
     await waitFor(() => {
-      expect(useCatalogueStore.getState().acquireError).toMatch(/not writable/);
+      expect(useCatalogueStore.getState().acquireError).toEqual({
+        title: `“${HIT.title}” could not be added`,
+        detail: expect.stringMatching(/not writable/),
+      });
     });
     // And the row is not left spinning by the failure.
     expect(useCatalogueStore.getState().adding).toEqual({});

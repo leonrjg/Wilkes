@@ -15,6 +15,7 @@ import {
 } from "./TopicCloudShared";
 import { Tooltip } from "@leonrjg/wilkes-reader";
 import { useToasts } from "./Toast";
+import { PaneError } from "./PaneError";
 
 interface Props {
   currentPath: string;
@@ -136,9 +137,7 @@ export default function DocumentTopicCloudPane({ currentPath, onClose }: Props) 
           </div>
         )}
         {directory && !document.loading && document.error && (
-          <p className="text-xs text-[var(--accent-red)]" role="alert">
-            {document.error}
-          </p>
+          <PaneError title="This document's topics could not be found" detail={document.error} />
         )}
         <TopicCloudTags
           loading={document.loading}

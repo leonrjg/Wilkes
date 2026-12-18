@@ -9,6 +9,7 @@ import { api } from "../services";
 import { useViewerStore } from "../stores/useViewerStore";
 import { CopyButton } from "./CopyButton";
 import { Tooltip } from "@leonrjg/wilkes-reader";
+import { PaneError } from "./PaneError";
 
 interface Props {
   input: SearchResultsSummaryInput;
@@ -131,16 +132,7 @@ export default function SearchResultsSummary({
           </p>
         )}
         {phase.kind === "failed" && (
-          <div className="space-y-2" title={phase.error}>
-            <p className="text-xs text-red-500">Results summary unavailable</p>
-            <button
-              type="button"
-              onClick={retry}
-              className="rounded border border-[var(--border-main)] px-2 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]"
-            >
-              Try again
-            </button>
-          </div>
+          <PaneError title="Results summary unavailable" detail={phase.error} action={{ label: "Try again", onClick: retry }} />
         )}
         {input.sources.length > 0 && (
           <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-dim)]">

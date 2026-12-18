@@ -369,6 +369,12 @@ export interface CataloguePaneEntry {
  * and it is being added once. So they are held here, once, and a pane's own
  * search is a `CatalogueSearch` of its own.
  */
+/** A failed add: which work it was, in words, and the reason as given. */
+export interface AddError {
+  title: string;
+  detail: string;
+}
+
 interface CatalogueStore {
   /** Whether the panes are shown. Hiding them keeps every one and what it
    *  holds, as the toolbar button always has. */
@@ -393,7 +399,7 @@ interface CatalogueStore {
   /** Why the last add failed, whichever of its three calls failed. Kept apart
    *  from the search errors so a failed download does not replace the results
    *  the user was choosing from. */
-  acquireError: string | null;
+  acquireError: AddError | null;
   /** Path in the uploads directory, per candidate key, for what has been
    *  fetched in this session. Keyed so a row can say "added" without the pane
    *  having to re-read the directory. */
@@ -424,7 +430,7 @@ interface CatalogueStore {
   /** Why an add failed, or null when one begins. Also `useCatalogueAdd`'s:
    *  one reporter for the whole act, so a resolve that failed and a move that
    *  failed reach the user by the same route a download does. */
-  noteAddError: (message: string | null) => void;
+  noteAddError: (error: AddError | null) => void;
   /** Shows the panes, opening one if there are none. */
   showPanes: () => void;
   hidePanes: () => void;
@@ -1273,7 +1279,7 @@ export const useCatalogueStore = create<CatalogueStore>((set, get) => ({
       return { adding };
     }),
 
-  noteAddError: (message) => set({ acquireError: message }),
+  noteAddError: (error) => set({ acquireError: error }),
 
   showPanes: () => {
     if (get().panes.length > 0) {

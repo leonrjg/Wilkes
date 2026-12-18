@@ -4,6 +4,7 @@ import { useGenerationStream } from "../hooks/useGenerationStream";
 import { api } from "../services";
 import { CopyButton } from "./CopyButton";
 import { Tooltip } from "@leonrjg/wilkes-reader";
+import { PaneError } from "./PaneError";
 
 interface Props {
   path: string;
@@ -79,16 +80,7 @@ export default function DocumentSummaryPane({ path, onClose }: Props) {
           </p>
         )}
         {phase.kind === "failed" && (
-          <div className="space-y-2" title={phase.error}>
-            <p className="text-xs text-red-500">Summary unavailable</p>
-            <button
-              type="button"
-              onClick={retry}
-              className="rounded border border-[var(--border-main)] px-2 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]"
-            >
-              Try again
-            </button>
-          </div>
+          <PaneError title="Summary unavailable" detail={phase.error} action={{ label: "Try again", onClick: retry }} />
         )}
       </div>
     </aside>

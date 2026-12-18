@@ -38,6 +38,7 @@ import { useFeedsStore } from "../stores/useFeedsStore";
 import { useSavedWorksStore } from "../stores/useSavedWorksStore";
 import { useViewerStore } from "../stores/useViewerStore";
 import type { SavedWork } from "../lib/types";
+import { PaneError } from "./PaneError";
 
 /** What a learning catalogue holds, said beside its name: the one thing a
  *  catalogue's name does not say about it. */
@@ -89,6 +90,7 @@ function CataloguePaneBody({ paneId }: { paneId: string }) {
   const literature = useCatalogueSearch((s) => s.literature);
   const literatureError = useCatalogueSearch((s) => s.literatureError);
   const acquireError = useCatalogueStore((s) => s.acquireError);
+  const noteAddError = useCatalogueStore((s) => s.noteAddError);
   const refinements = useCatalogueSearch((s) => s.refinements);
   const listings = useCatalogueSearch((s) => s.listings);
   const listed = useMemo(
@@ -254,7 +256,12 @@ function CataloguePaneBody({ paneId }: { paneId: string }) {
 
       <div className="flex-1 overflow-y-auto border-t border-[var(--border-main)] px-3 pb-2">
         {acquireError !== null && (
-          <p className="py-1.5 text-[10px] leading-snug text-red-400">{acquireError}</p>
+          <PaneError
+            className="my-2"
+            title={acquireError.title}
+            detail={acquireError.detail}
+            onDismiss={() => noteAddError(null)}
+          />
         )}
 
         {view === "saved" ? (
@@ -264,9 +271,7 @@ function CataloguePaneBody({ paneId }: { paneId: string }) {
         ) : (
           <>
             {providerOptionsError !== null ? (
-              <p className="py-1 text-[10px] leading-snug text-red-400">
-                The providers could not be listed: {providerOptionsError}
-              </p>
+              <PaneError className="my-2" title="The sources could not be listed" detail={providerOptionsError} />
             ) : (
               <SourcePicker selection={providers} options={enabled} onChoose={chooseProviders} />
             )}
@@ -280,7 +285,7 @@ function CataloguePaneBody({ paneId }: { paneId: string }) {
                     says nothing about what the others already answered, and
                     hiding their results would take away what is being read. */}
                 {literatureError !== null && !literatureLoading && (
-                  <p className="py-2 text-[10px] leading-snug text-red-400">{literatureError}</p>
+                  <PaneError className="my-2" title="The search could not be run" detail={literatureError} />
                 )}
                 <ProviderResults
                   answer={literatureLoading ? null : literature}
@@ -378,7 +383,7 @@ function SavedWorkDetails({ saved }: { saved: SavedWork }) {
       setError(null);
     } catch (failure) {
       console.error("saving a note on a saved work failed:", failure);
-      setError(`The note could not be saved: ${failure}`);
+      setError(`${failure}`);
     }
   };
 
@@ -448,7 +453,7 @@ function SavedWorkDetails({ saved }: { saved: SavedWork }) {
           </div>
         </form>
       )}
-      {error !== null && <p className="text-red-400">{error}</p>}
+      {error !== null && <PaneError title="The note could not be saved" detail={error} onDismiss={() => setError(null)} />}
     </div>
   );
 }
@@ -741,7 +746,7 @@ function ComposeStatus() {
       className="flex items-start justify-between gap-2 px-3 pb-1.5 text-[10px] leading-snug"
     >
       <div className="flex min-w-0 flex-col gap-0.5">
-        {error !== null && <p className="text-red-400">The filters could not be composed: {error}</p>}
+        {error !== null && <PaneError title="The filters could not be composed" detail={error} />}
         {composed !== null && (
           <>
             <p className="text-[var(--text-muted)]">Filters composed from “{composed.text}”.</p>
@@ -751,9 +756,11 @@ function ComposeStatus() {
               </p>
             ))}
             {composed.failures.map((failure) => (
-              <p key={failure.name} className="text-red-400">
-                {failure.name} could not apply the request: {failure.error}
-              </p>
+              <PaneError
+                key={failure.name}
+                title={`${failure.name} could not apply the request`}
+                detail={failure.error}
+              />
             ))}
           </>
         )}
@@ -1366,7 +1373,7 @@ function SuggestControl(props: FilterControlProps) {
           if (request !== asked.current) return;
           console.error(`filter suggestions for ${provider}/${filter.name} failed:`, reason);
           setSuggestions(null);
-          setError(reason?.toString?.() ?? "Suggestions could not be read");
+          setError(reason?.toString?.() ?? "");
         });
     }, SUGGEST_PAUSE_MS);
     return () => clearTimeout(timer);
@@ -1383,7 +1390,7 @@ function SuggestControl(props: FilterControlProps) {
         onChange={(e) => setText(e.target.value)}
         className={CONTROL_CLASS}
       />
-      {error !== null && <p className="text-[10px] leading-snug text-red-400">{error}</p>}
+      {error !== null && <PaneError title="Suggestions could not be read" detail={error} />}
       {suggestions !== null && suggestions.length === 0 && (
         <p className="text-[10px] leading-snug text-[var(--text-muted)]">Nothing matches.</p>
       )}
@@ -1595,9 +1602,7 @@ function ListingBody({ provider, name }: { provider: string; name: string }) {
       </h4>
       {answer === null && loading && <Spinner />}
       {error !== null && !loading && (
-        <p className="py-1.5 text-[10px] leading-snug text-red-400">
-          {name} could not list works: {error}
-        </p>
+        <PaneError className="my-2" title={`${name} could not list works`} detail={error} />
       )}
       {answer !== null &&
         (answer.results.length === 0 ? (
@@ -1735,9 +1740,11 @@ function ProviderEntry({
         )}
       </h4>
       {entry.error !== null || entry.results === null ? (
-        <p className="py-1.5 text-[10px] leading-snug text-red-400">
-          {entry.name} could not answer: {entry.error ?? providerAnswerMalformed(entry.provider)}
-        </p>
+        <PaneError
+          className="my-2"
+          title={`${entry.name} could not answer`}
+          detail={entry.error ?? providerAnswerMalformed(entry.provider)}
+        />
       ) : entry.results.length === 0 ? (
         <Note>
           {entry.name} returned nothing for “{answer.query}”.
@@ -1750,9 +1757,11 @@ function ProviderEntry({
         </div>
       )}
       {moreError[entry.provider] !== undefined && (
-        <p className="py-1 text-[10px] leading-snug text-red-400">
-          {entry.name} could not read the next page: {moreError[entry.provider]}
-        </p>
+        <PaneError
+          className="my-2"
+          title={`${entry.name} could not read the next page`}
+          detail={moreError[entry.provider]}
+        />
       )}
       {(answer.pages[entry.provider]?.repeated ?? 0) > 0 && !moreLoading.includes(entry.provider) && (
         <RepeatedPage

@@ -5,6 +5,7 @@ import { api } from "../services";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { DocumentEntryRow, fileName } from "./DocumentEntryRow";
 import { Tooltip } from "@leonrjg/wilkes-reader";
+import { PaneError } from "./PaneError";
 
 type CitationStatus = "loading" | "ready" | "empty" | "error";
 
@@ -29,10 +30,12 @@ export default function CitationGraphPane({
     all_references: [],
   });
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const load = useCallback(() => {
     if (!directory) {
       setLinks({ references: [], cited_by: [], all_references: [] });
+      setFailure("No folder is open.");
       setStatus("error");
       return () => {};
     }
@@ -55,6 +58,7 @@ export default function CitationGraphPane({
         if (cancelled) return;
         console.debug("Citation links unavailable:", error);
         setLinks({ references: [], cited_by: [], all_references: [] });
+        setFailure(`${error}`);
         setStatus("error");
       });
 
@@ -106,7 +110,14 @@ export default function CitationGraphPane({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto py-1">
         {status === "loading" && <StatusMessage>Loading citation graph…</StatusMessage>}
-        {status === "error" && <StatusMessage error>Citation graph unavailable</StatusMessage>}
+        {status === "error" && (
+          <PaneError
+            className="mx-3 my-2"
+            title="Citation graph unavailable"
+            detail={failure}
+            action={directory ? { label: "Try again", onClick: () => setRefreshVersion((v) => v + 1) } : undefined}
+          />
+        )}
         {status === "empty" && <StatusMessage>No citation references found</StatusMessage>}
         {status === "ready" && (
           <>
@@ -178,12 +189,8 @@ function ReferenceRow({ entry }: { entry: CitationReference }) {
   );
 }
 
-function StatusMessage({ children, error = false }: { children: string; error?: boolean }) {
-  return (
-    <div className={`px-3 py-3 text-xs ${error ? "text-red-500" : "text-[var(--text-dim)]"}`}>
-      {children}
-    </div>
-  );
+function StatusMessage({ children }: { children: string }) {
+  return <div className="px-3 py-3 text-xs text-[var(--text-dim)]">{children}</div>;
 }
 
 function CitationSection({
