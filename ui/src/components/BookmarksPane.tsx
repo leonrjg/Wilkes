@@ -18,6 +18,7 @@ import { useSettingsStore } from "../stores/useSettingsStore";
 import { useSemanticStore } from "../stores/useSemanticStore";
 import { useGenerationStore } from "../stores/useGenerationStore";
 import { toMarkdown } from "../lib/utils/bookmarkMarkdown";
+import { keywordLabels } from "../lib/keywordLabels";
 import { api } from "../services";
 import { useToasts } from "./Toast";
 import { Tooltip } from "@leonrjg/wilkes-reader";
@@ -326,19 +327,34 @@ export default function BookmarksPane() {
       }
     };
 
-    for (const cluster of displayedThemeResult.clusters) {
+    // With no generated name coming, a theme is named by the words that set
+    // its quotes apart from the other themes'. The unclustered bookmarks count
+    // towards what is common, though they name nothing.
+    const quotesOf = (ids: string[]) =>
+      ids.flatMap((id) => {
+        const quote = bookmarksById.get(id)?.quote.trim();
+        return quote ? [quote] : [];
+      });
+    const keywordNames = generationReady
+      ? null
+      : keywordLabels([
+          ...displayedThemeResult.clusters.map((cluster) => quotesOf(cluster.bookmark_ids)),
+          quotesOf(displayedThemeResult.unclustered_bookmark_ids),
+        ]);
+
+    for (const [index, cluster] of displayedThemeResult.clusters.entries()) {
       const representative = bookmarksById.get(cluster.representative_bookmark_id);
       const quote = representative?.quote.trim();
       // Late labels are patched by `cluster_key`, never by the row key:
       // `representative_bookmark_id` moves when granularity changes.
       const generated = cluster.label ?? clusterLabels[cluster.cluster_key] ?? null;
-      const fallback = quote ? `Around “${quote}”` : "Theme";
+      const fallback = keywordNames?.[index] ?? (quote ? `Around “${quote}”` : "Theme");
       appendGroup(
         cluster.representative_bookmark_id,
         generated ?? fallback,
         cluster.bookmark_ids,
-        // With generation off the pane is byte-identical to before: fallback
-        // text and no indicator.
+        // With generation off there is no indicator: the fallback name is
+        // the name.
         generationReady && !generated,
       );
     }

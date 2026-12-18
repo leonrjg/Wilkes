@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { isPagedPath } from "../lib/documentFormats";
+import { keywordLabels } from "../lib/keywordLabels";
 import type {
   BookmarkClusterGranularity,
   ChunkTopic,
@@ -212,19 +213,37 @@ export function TopicCloudTags({
   const weights = result?.topics.map((topic) => topic.chunk_count) ?? [];
   const minWeight = weights.length ? Math.min(...weights) : 0;
   const maxWeight = weights.length ? Math.max(...weights) : 0;
+  // With no generated name coming, a topic is named by the words that set its
+  // passages apart from the other topics'. Every topic's passages count
+  // towards what is common, named or not.
+  const keywordNames = useMemo(
+    () =>
+      namesExpected || !result
+        ? null
+        : keywordLabels(
+            result.topics.map((topic) => topic.chunks.map((chunk) => chunk.chunk_text)),
+          ),
+    [namesExpected, result],
+  );
   const tags = useMemo(
     () =>
-      (result?.topics ?? []).map((topic) => {
+      (result?.topics ?? []).map((topic, index) => {
         const scale =
           maxWeight === minWeight
             ? 0.5
             : (Math.sqrt(topic.chunk_count) - Math.sqrt(minWeight)) /
               (Math.sqrt(maxWeight) - Math.sqrt(minWeight));
-        return { topic, label: topic.label, fontSize: 13 + scale * 17 };
+        const keywords = topic.label ? null : (keywordNames?.[index] ?? null);
+        return {
+          topic,
+          label: topic.label ?? keywords,
+          fromKeywords: keywords !== null,
+          fontSize: 13 + scale * 17,
+        };
       }),
-    [maxWeight, minWeight, result],
+    [keywordNames, maxWeight, minWeight, result],
   );
-  const unnamed = tags.some(({ label }) => !label);
+  const unnamed = result?.topics.some((topic) => !topic.label) ?? false;
   const labelsPending = namesExpected && unnamed;
   const titleFor = (topic: ChunkTopic) => {
     const passageNoun = topic.chunk_count === 1 ? "passage" : "passages";
@@ -261,7 +280,9 @@ export function TopicCloudTags({
     <>
       {!namesExpected && unnamed && (
         <p className="mb-2 text-[10px] leading-snug text-[var(--text-dim)]">
-          Enable generation to name topics.
+          {tags.some(({ fromKeywords }) => fromKeywords)
+            ? "Topics are named by their most distinctive words. Enable generation for descriptive names."
+            : "Enable generation to name topics."}
         </p>
       )}
       <div
@@ -271,7 +292,7 @@ export function TopicCloudTags({
         aria-busy={loading || labelsPending}
         className={`flex flex-wrap items-center justify-center gap-x-3 gap-y-2 py-2 transition-opacity ${loading ? "opacity-50" : ""}`}
       >
-        {tags.map(({ topic, label, fontSize }) =>
+        {tags.map(({ topic, label, fromKeywords, fontSize }) =>
           label ? (
             <span
               key={topic.cluster_key}
@@ -280,7 +301,11 @@ export function TopicCloudTags({
               <button
                 type="button"
                 aria-pressed={selectedTopicKey === topic.cluster_key}
-                title={titleFor(topic)}
+                title={
+                  fromKeywords
+                    ? `${titleFor(topic)}, named by its most distinctive words`
+                    : titleFor(topic)
+                }
                 onClick={() => onActivate(topic)}
                 style={{ fontSize: `${fontSize}px` }}
                 className={`max-w-full rounded px-1.5 py-0.5 leading-tight transition-colors ${

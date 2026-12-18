@@ -44,18 +44,19 @@ import { pathIsWithinRoot } from "./lib/configuredRoots";
 import { arrangePanes, movePane } from "./lib/paneOrder";
 import { relativeFolderPath, type FileTreeHandle } from "./components/FileTree";
 import { api, source, isTauri } from "./services";
-import type { AgentBackend, BookmarkDock, NativeOpenRequest } from "./lib/types";
+import type { AgentBackend, NativeOpenRequest } from "./lib/types";
 import type { DesktopSourceApi, PathKind, WebSourceApi } from "./services/api";
 
-/** A pane docked beside the reader, as the dock lays it out. */
+/** A pane docked to the right of the reader, as the dock lays it out. */
 interface DockedPane {
   /** Names the pane in the arrangement the user makes. */
   key: string;
   /** What the pane is, for its grip's label. */
   label: string;
-  side: BookmarkDock;
-  /** The width it opens at, and the narrowest it can be made. */
+  /** The narrowest it can be made, and the width it opens at unless
+   *  `openWidth` says otherwise. */
   minWidth: number;
+  openWidth?: number;
   maxWidth: number;
   focused?: boolean;
   marked?: boolean;
@@ -110,7 +111,6 @@ export default function App() {
   const openBookmarksPane = useBookmarksStore((s) => s.openPane);
   const closeBookmarksPane = useBookmarksStore((s) => s.closePane);
   const bookmarksPaneOpen = useBookmarksStore((s) => s.paneOpen);
-  const bookmarksDock = useSettingsStore((s) => s.bookmarksDock);
   const directory = useSettingsStore((s) => s.directory);
   const favorites = useSettingsStore((s) => s.favorites);
   const recentDirs = useSettingsStore((s) => s.recentDirs);
@@ -938,8 +938,8 @@ export default function App() {
     dockedPanes.push({
       key: "bookmarks",
       label: "bookmarks",
-      side: bookmarksDock,
       minWidth: 240,
+      openWidth: 300,
       maxWidth: window.innerWidth * 0.5,
       children: <BookmarksPane />,
     });
@@ -948,7 +948,6 @@ export default function App() {
     dockedPanes.push({
       key: "topics",
       label: "topics",
-      side: bookmarksDock,
       minWidth: 260,
       maxWidth: window.innerWidth * 0.55,
       children: <TopicCloudPane />,
@@ -958,20 +957,16 @@ export default function App() {
     dockedPanes.push({
       key: "citations",
       label: "citations",
-      side: bookmarksDock,
       minWidth: 280,
       maxWidth: window.innerWidth * 0.6,
       children: <LibraryCitationsPane />,
     });
   }
-  // Right-dock only, like chat: the left dock is bookmarks' and the pane is a
-  // companion to the file list, not a second reading column.
   if (cataloguePanesVisible) {
     for (const pane of cataloguePanes) {
       dockedPanes.push({
         key: `catalogue:${pane.id}`,
         label: "literature",
-        side: "Right",
         minWidth: 300,
         maxWidth: window.innerWidth * 0.5,
         focused: pane.id === focusedCataloguePane,
@@ -981,13 +976,11 @@ export default function App() {
       });
     }
   }
-  // Chat is right-dock-only for v1 (bookmarks already covers left, spec §7.1).
   if (isTauri && chatPanesVisible) {
     for (const pane of chatPanes) {
       dockedPanes.push({
         key: `chat:${pane.id}`,
         label: "chat",
-        side: "Right",
         minWidth: 320,
         maxWidth: window.innerWidth * 0.5,
         focused: pane.id === focusedChatPane,
@@ -1001,7 +994,6 @@ export default function App() {
     dockedPanes.push({
       key: "browser",
       label: "browser",
-      side: "Right",
       minWidth: 320,
       maxWidth: window.innerWidth * 0.5,
       children: <BrowserPane />,
@@ -1011,31 +1003,26 @@ export default function App() {
     dockedPanes.push({
       key: "agent-browser",
       label: "agent browser",
-      side: "Right",
       minWidth: 320,
       maxWidth: window.innerWidth * 0.5,
       children: <BrowserPane kind="agent" />,
     });
   }
 
-  /** Each side's panes in the order the user arranged them. */
-  const arrangedPanes = (side: BookmarkDock) =>
-    arrangePanes(dockedPanes.filter((pane) => pane.side === side), paneOrder);
-
-  /** Records `key` at `index` among `sideKeys`, the panes of its side as they
-   *  stand. The rest of the arrangement — the other side, and panes closed
-   *  since they were placed — keeps its places. */
-  const placePane = (sideKeys: string[], key: string, index: number) => {
-    const moved = movePane(sideKeys, key, index);
+  /** Records `key` at `index` among `openKeys`, the docked panes as they
+   *  stand. The rest of the arrangement — panes closed since they were
+   *  placed — keeps its places. */
+  const placePane = (openKeys: string[], key: string, index: number) => {
+    const moved = movePane(openKeys, key, index);
     setPaneOrder((order) => [...order.filter((other) => !moved.includes(other)), ...moved]);
   };
 
-  /** Where a pane dragged to `x` would land among its side's panes, and the
+  /** Where a pane dragged to `x` would land among the docked panes, and the
    *  line that shows it; null where it would land where it already is. Asked
    *  of the panes as they are laid out, since that is what the user sees. */
-  const paneLanding = (side: BookmarkDock, key: string, x: number) => {
+  const paneLanding = (key: string, x: number) => {
     const panes = Array.from(
-      dockRef.current?.querySelectorAll<HTMLElement>(`[data-dock-side="${side}"] [data-docked-pane]`) ?? [],
+      dockRef.current?.querySelectorAll<HTMLElement>("[data-dock] [data-docked-pane]") ?? [],
     )
       .map((element) => ({ key: element.dataset.dockedPane!, rect: element.getBoundingClientRect() }))
       .sort((a, b) => a.rect.left - b.rect.left);
@@ -1050,8 +1037,8 @@ export default function App() {
     return { keys, index, line: { left: edge, top, height } };
   };
 
-  /** Drag a pane by its grip to another place among its side's panes. */
-  const startPaneDrag = (side: BookmarkDock, key: string) => (event: React.PointerEvent<HTMLElement>) => {
+  /** Drag a pane by its grip to another place among the docked panes. */
+  const startPaneDrag = (key: string) => (event: React.PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     const grip = event.currentTarget;
@@ -1063,7 +1050,7 @@ export default function App() {
     let releaseHold: (() => void) | null = null;
 
     const aim = (x: number) => {
-      const landing = paneLanding(side, key, x);
+      const landing = paneLanding(key, x);
       shown = landing?.index ?? null;
       setPaneDrag({ key, line: landing?.line ?? null });
     };
@@ -1111,7 +1098,7 @@ export default function App() {
       if (e.pointerId !== pointerId) return;
       // Only where the line was shown: a layout that moved under the pointer
       // since cancels rather than surprises.
-      const landing = active ? paneLanding(side, key, e.clientX) : null;
+      const landing = active ? paneLanding(key, e.clientX) : null;
       const accepted = landing !== null && landing.index === shown;
       finish();
       if (accepted) placePane(landing.keys, key, landing.index);
@@ -1126,36 +1113,33 @@ export default function App() {
     grip.addEventListener("lostpointercapture", cancelPointer);
   };
 
-  /** One side's docked panes, each with its grip and resize handle. The panes
+  /** The docked panes, each with its grip and resize handle. The panes
    *  stay where they are in the document and are placed by their flex order,
    *  so a move does not take a pane out of the page and put it back — which
    *  would lose its focus and scroll position. A pointer or focus inside a
    *  pane makes it the pane in use, which is where a request from elsewhere —
    *  "Ask about this file", a search of the catalogues — is sent. With more
    *  than one of a kind open, the pane in use is marked. */
-  const dockSide = (side: BookmarkDock) => {
-    const arranged = arrangedPanes(side);
+  const dock = () => {
+    const arranged = arrangePanes(dockedPanes, paneOrder);
     if (arranged.length === 0) return null;
     const keys = arranged.map((pane) => pane.key);
-    const widthOf = (pane: DockedPane) => paneWidths[pane.key] ?? pane.minWidth;
+    const widthOf = (pane: DockedPane) => paneWidths[pane.key] ?? pane.openWidth ?? pane.minWidth;
     const handle = (pane: DockedPane) => (
       <div
         onMouseDown={startResize({
           width: widthOf(pane),
           setWidth: (width) => setPaneWidths((widths) => ({ ...widths, [pane.key]: width })),
-          direction: side === "Right" ? -1 : 1,
+          direction: -1,
           minWidth: pane.minWidth,
           maxWidth: pane.maxWidth,
         })}
-        className={`w-1 cursor-col-resize flex-shrink-0 bg-transparent hover:bg-[var(--accent-blue)]/30 ${
-          side === "Right" ? "border-l" : "border-r"
-        } border-[var(--border-main)] transition-colors`}
+        className="w-1 cursor-col-resize flex-shrink-0 bg-transparent hover:bg-[var(--accent-blue)]/30 border-l border-[var(--border-main)] transition-colors"
       />
     );
     return (
-      <div data-dock-side={side} className="flex min-h-0 flex-shrink-0">
+      <div data-dock className="flex min-h-0 flex-shrink-0">
         {dockedPanes
-          .filter((pane) => pane.side === side)
           .map((pane) => {
             const at = keys.indexOf(pane.key);
             return (
@@ -1165,7 +1149,7 @@ export default function App() {
                 className={`flex min-h-0 flex-shrink-0 ${paneDrag?.key === pane.key ? "opacity-50" : ""}`}
                 style={{ order: at }}
               >
-                {side === "Right" && handle(pane)}
+                {handle(pane)}
                 <div
                   onPointerDownCapture={pane.onFocus}
                   onFocusCapture={pane.onFocus}
@@ -1176,7 +1160,7 @@ export default function App() {
                     <button
                       type="button"
                       aria-label={`Move ${pane.label} pane`}
-                      onPointerDown={startPaneDrag(side, pane.key)}
+                      onPointerDown={startPaneDrag(pane.key)}
                       onKeyDown={(event) => {
                         const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
                         if (step === 0) return;
@@ -1197,7 +1181,6 @@ export default function App() {
                   )}
                   <div className="min-h-0 flex-1">{pane.children}</div>
                 </div>
-                {side === "Left" && handle(pane)}
               </div>
             );
           })}
@@ -1284,8 +1267,6 @@ export default function App() {
           />
         )}
 
-        {dockSide("Left")}
-
         <div className="flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--bg-app)]">
           <PreviewPane
             onOpenFolder={openFolderAction}
@@ -1293,7 +1274,7 @@ export default function App() {
           />
         </div>
 
-        {dockSide("Right")}
+        {dock()}
       </div>
       {isTauri && <TidyUpDialog />}
       <SettingsModal

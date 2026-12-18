@@ -182,8 +182,6 @@ pub struct Settings {
     #[serde(default = "default_feeds_refresh_hours")]
     pub feeds_refresh_hours: u64,
     #[serde(default)]
-    pub bookmarks_dock: BookmarkDock,
-    #[serde(default)]
     pub file_sort_key: FileSortKey,
     #[serde(default)]
     pub file_sort_direction: FileSortDirection,
@@ -396,7 +394,6 @@ impl Default for Settings {
             supported_extensions: default_supported_extensions(),
             max_results: 50,
             feeds_refresh_hours: default_feeds_refresh_hours(),
-            bookmarks_dock: BookmarkDock::default(),
             file_sort_key: FileSortKey::default(),
             file_sort_direction: FileSortDirection::default(),
             file_display_fields: default_file_display_fields(),
@@ -520,13 +517,6 @@ pub enum FileSortDirection {
     #[default]
     Asc,
     Desc,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub enum BookmarkDock {
-    Left,
-    #[default]
-    Right,
 }
 
 /// How document pages are darkened when the app is in dark mode. Inverting

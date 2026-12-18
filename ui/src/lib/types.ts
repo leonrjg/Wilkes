@@ -1565,7 +1565,6 @@ export interface Settings {
   supported_extensions: string[];
   /** 0 = unlimited */
   max_results: number;
-  bookmarks_dock: BookmarkDock;
   file_sort_key?: FileSortKey;
   file_sort_direction?: FileSortDirection;
   file_display_fields?: FileDisplayField[];
@@ -1673,7 +1672,6 @@ export type Theme = "System" | "Light" | "Dark";
 /** Inverting turns a white page dark; dimming keeps its colours and lowers its
  *  brightness. */
 export type DarkModeReading = "Invert" | "Dim";
-export type BookmarkDock = "Left" | "Right";
 
 export interface SearchCapabilities {
   supports_regex: boolean;

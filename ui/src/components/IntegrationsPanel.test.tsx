@@ -38,7 +38,6 @@ function settings(
     },
     supported_extensions: ["pdf"],
     max_results: 50,
-    bookmarks_dock: "Right",
   };
 }
 

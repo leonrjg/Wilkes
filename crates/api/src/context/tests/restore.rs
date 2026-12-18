@@ -20,7 +20,6 @@ fn test_restore_state_needs_reset_on_missing_db() {
         integrations: Default::default(),
         supported_extensions: vec![],
         max_results: 0,
-        bookmarks_dock: BookmarkDock::default(),
         ..Settings::default()
     };
 
@@ -51,7 +50,6 @@ fn test_restore_state_needs_reset_on_mismatch() {
         integrations: Default::default(),
         supported_extensions: vec![],
         max_results: 0,
-        bookmarks_dock: BookmarkDock::default(),
         ..Settings::default()
     };
     let db_status = IndexStatus {
@@ -96,7 +94,6 @@ fn test_restore_state_needs_reset_false_when_matching() {
         integrations: Default::default(),
         supported_extensions: vec![],
         max_results: 0,
-        bookmarks_dock: BookmarkDock::default(),
         ..Settings::default()
     };
     let db_status = IndexStatus {

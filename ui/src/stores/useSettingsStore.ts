@@ -7,7 +7,6 @@ import { useResearchStore } from "./useResearchStore";
 import { useCatalogueStore } from "./useCatalogueStore";
 import type {
   AgentBackend,
-  BookmarkDock,
   ColorScheme,
   FileDisplayField,
   FileEntry,
@@ -101,7 +100,6 @@ interface SettingsStore {
   /** The resolved appearance, the single source of truth for it. */
   colorScheme: ColorScheme;
   maxResults: number;
-  bookmarksDock: BookmarkDock;
   fileSortKey: FileSortKey;
   fileSortDirection: FileSortDirection;
   fileDisplayFields: FileDisplayField[];
@@ -122,7 +120,6 @@ interface SettingsStore {
   setPreferSemantic: (active: boolean) => void;
   setIndexing: (indexing: boolean) => void;
   applySettingsPatch: (patch: Partial<Settings>) => void;
-  setBookmarksDock: (dock: BookmarkDock) => void;
   setTopicCloudInputCap: (cap: number) => void;
   setFileSortKey: (key: FileSortKey) => void;
   setFileSortDirection: (direction: FileSortDirection) => void;
@@ -170,7 +167,6 @@ export const useSettingsStore = create<SettingsStore>()(
     theme: "System",
     colorScheme: projectColorScheme(resolveColorScheme("System")),
     maxResults: 50,
-    bookmarksDock: "Right",
     fileSortKey: "filename",
     fileSortDirection: "asc",
     fileDisplayFields: ["size"],
@@ -206,7 +202,6 @@ export const useSettingsStore = create<SettingsStore>()(
         preferSemantic: s.search_prefer_semantic,
         theme: s.theme,
         maxResults: s.max_results ?? 0,
-        bookmarksDock: s.bookmarks_dock ?? "Right",
         fileSortKey: s.file_sort_key ?? "filename",
         fileSortDirection: s.file_sort_direction ?? "asc",
         fileDisplayFields: s.file_display_fields ?? ["size"],
@@ -439,9 +434,6 @@ export const useSettingsStore = create<SettingsStore>()(
       if (patch.max_results !== undefined) {
         set({ maxResults: patch.max_results });
       }
-      if (patch.bookmarks_dock) {
-        set({ bookmarksDock: patch.bookmarks_dock });
-      }
       if (patch.file_sort_key) {
         set({ fileSortKey: patch.file_sort_key });
       }
@@ -464,11 +456,6 @@ export const useSettingsStore = create<SettingsStore>()(
       if (patch.primary_metadata_source) {
         get().refreshFileList();
       }
-    },
-
-    setBookmarksDock: (dock) => {
-      set({ bookmarksDock: dock });
-      api.updateSettings({ bookmarks_dock: dock }).catch(console.error);
     },
 
     setTopicCloudInputCap: (cap) => {
@@ -524,7 +511,6 @@ export const useSettingsStore = create<SettingsStore>()(
         preferSemantic: settings.search_prefer_semantic,
         theme: settings.theme,
         maxResults: settings.max_results ?? 0,
-        bookmarksDock: settings.bookmarks_dock ?? "Right",
         fileSortKey: settings.file_sort_key ?? "filename",
         fileSortDirection: settings.file_sort_direction ?? "asc",
         fileDisplayFields: settings.file_display_fields ?? ["size"],

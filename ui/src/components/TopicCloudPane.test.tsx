@@ -58,13 +58,11 @@ describe("TopicCloudPane", () => {
     vi.mocked(api.chunkTopics).mockResolvedValue(result);
     useSettingsStore.setState({
       directory: "/library",
-      bookmarksDock: "Right",
       settings: {
         semantic: { topic_cloud_input_cap: 1500 },
         generation: { enabled: true, model: "gemma-3" },
       } as any,
       refreshFileList: vi.fn().mockResolvedValue(undefined),
-      setBookmarksDock: vi.fn(),
     });
     useTopicsStore.setState({
       paneOpen: true,
@@ -298,7 +296,7 @@ describe("TopicCloudPane", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("offers an unnamed topic by its size when no name is coming", async () => {
+  it("names an unnamed topic by its distinctive words when no name is coming", async () => {
     useSettingsStore.setState({
       settings: {
         semantic: { topic_cloud_input_cap: 1500 },
@@ -316,10 +314,12 @@ describe("TopicCloudPane", () => {
       </ToastProvider>,
     );
 
-    const tag = await screen.findByRole("button", {
-      name: "Open unnamed topic of 2 passages across 2 documents",
-    });
-    expect(tag).toHaveTextContent("2 passages");
+    // "graph" is the one word both of its passages use.
+    const tag = await screen.findByRole("button", { name: "graph" });
+    expect(tag).toHaveAttribute(
+      "title",
+      "2 passages across 2 documents, named by its most distinctive words",
+    );
     // Nothing is pending, so nothing claims to be.
     expect(
       screen.queryByRole("button", { name: "Open topic while label loads" }),
@@ -328,6 +328,48 @@ describe("TopicCloudPane", () => {
       "aria-busy",
       "false",
     );
+    expect(
+      screen.getByText(/named by their most distinctive words/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(tag);
+    await waitFor(() =>
+      expect(useSearchStore.getState().results).toHaveLength(2),
+    );
+  });
+
+  it("offers an unnamed topic by its size when no word marks it out", async () => {
+    useSettingsStore.setState({
+      settings: {
+        semantic: { topic_cloud_input_cap: 1500 },
+        generation: { enabled: false, model: "gemma-3" },
+      } as any,
+    });
+    const [first, second] = result.topics[0].chunks;
+    vi.mocked(api.chunkTopics).mockResolvedValue({
+      ...result,
+      topics: [
+        {
+          ...result.topics[0],
+          label: null,
+          chunks: [
+            { ...first, chunk_text: "Indexes speed up traversal." },
+            { ...second, chunk_text: "Edges connect nodes." },
+          ],
+        },
+      ],
+    });
+
+    render(
+      <ToastProvider>
+        <TopicCloudPane />
+      </ToastProvider>,
+    );
+
+    const tag = await screen.findByRole("button", {
+      name: "Open unnamed topic of 2 passages across 2 documents",
+    });
+    expect(tag).toHaveTextContent("2 passages");
     expect(
       screen.getByText(/Enable generation to name topics/),
     ).toBeInTheDocument();

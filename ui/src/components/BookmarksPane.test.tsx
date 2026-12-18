@@ -96,8 +96,6 @@ describe("BookmarksPane", () => {
       openMatch: vi.fn(),
     });
     useSettingsStore.setState({
-      bookmarksDock: "Right",
-      setBookmarksDock: vi.fn(),
       preferSemantic: false,
     });
     useSemanticStore.setState({ readyForCurrentRoot: false, ensureCurrentRootIndexed });
@@ -353,6 +351,44 @@ describe("BookmarksPane", () => {
       expect(screen.queryByText("Around “quantum fields”")).not.toBeInTheDocument();
     });
     expect(api.clusterBookmarks).toHaveBeenCalledTimes(2);
+  });
+
+  it("names a theme by the words its quotes share when no generated name is coming", async () => {
+    const bookmark = (id: string, quote: string) => ({
+      id,
+      path: "/tmp/notes.pdf",
+      origin: { PdfPage: { page: 1, bbox: null } },
+      quote,
+      created_at: "2026-01-01T00:00:00Z",
+      rects: [],
+    });
+    useBookmarksStore.setState({
+      scope: "all",
+      bookmarks: [
+        bookmark("cat-1", "Indoor cats sleep most of the day"),
+        bookmark("cat-2", "Cats groom after eating"),
+        bookmark("physics-1", "Quantum fields fill space"),
+        bookmark("physics-2", "Particles are quantum excitations"),
+      ],
+    } as any);
+    useSemanticStore.setState({
+      readyForCurrentRoot: true,
+      ensureCurrentRootIndexed: vi.fn().mockResolvedValue(true),
+    });
+    useSettingsStore.setState({ preferSemantic: true });
+    vi.mocked(api.clusterBookmarks).mockResolvedValue({
+      clusters: [
+        { cluster_key: "cats", bookmark_ids: ["cat-1", "cat-2"], representative_bookmark_id: "cat-1", cohesion: 0.9 },
+        { cluster_key: "physics", bookmark_ids: ["physics-1", "physics-2"], representative_bookmark_id: "physics-1", cohesion: 0.88 },
+      ],
+      unclustered_bookmark_ids: [],
+    });
+
+    renderPane();
+    fireEvent.click(screen.getByRole("button", { name: "Group bookmarks by theme" }));
+
+    expect(await screen.findByRole("button", { name: "Expand cluster: cats" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand cluster: quantum" })).toBeInTheDocument();
   });
 
   it("automatically groups bookmarks when generation is already ready", async () => {

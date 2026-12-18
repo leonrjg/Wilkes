@@ -81,7 +81,7 @@ use wilkes_core::embed::MockEmbedder;
 use wilkes_core::generate::mock::MockGenerator;
 use wilkes_core::types::EmbeddingEngine;
 use wilkes_core::types::{
-    BookmarkDock, ByteRange, CitationReference, EmbedderModel, IndexStatus, SearchMode,
+    ByteRange, CitationReference, EmbedderModel, IndexStatus, SearchMode,
     SelectedEmbedder, SemanticSettings, Settings, SourceOrigin, Theme,
 };
 

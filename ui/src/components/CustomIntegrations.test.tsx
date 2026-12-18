@@ -61,7 +61,6 @@ function settings(custom: CustomIntegrationConfig[] = []): Settings {
     },
     supported_extensions: ["pdf"],
     max_results: 50,
-    bookmarks_dock: "Right",
   } as Settings;
 }
 
