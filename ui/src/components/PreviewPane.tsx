@@ -7,6 +7,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import { isPagedPath, isPdfPath, servesPagesOnDemand } from "../lib/documentFormats";
 import { readerLinks, readerOutline } from "../lib/surrogate";
@@ -76,33 +77,31 @@ function headerAuthor(metadata: DocumentMetadata | null) {
   return characters.length <= 30 ? author : `${characters.slice(0, 29).join("")}…`;
 }
 
-function actionButtonClassName(compact = false) {
+// Every control in the reader bar is a 24px target that stays quiet until it
+// is hovered, and a toggle that is on says so in the accent colour.
+function toolbarButtonClassName(active = false) {
   return [
-    "inline-flex items-center transition-colors border border-[var(--border-main)]",
-    "bg-[var(--bg-active)] hover:text-[var(--text-main)] hover:border-[var(--border-strong)]",
-    compact ? "gap-1 px-1.5 py-0.5 rounded" : "gap-1 px-2 py-0.5 rounded",
+    "inline-flex h-6 min-w-6 flex-shrink-0 items-center justify-center gap-1 rounded px-1 transition-colors",
+    "hover:bg-[var(--bg-active)] disabled:pointer-events-none disabled:opacity-35",
+    active
+      ? "bg-[var(--bg-active)] text-[var(--accent-blue)]"
+      : "text-[var(--text-muted)] hover:text-[var(--text-main)]",
   ].join(" ");
 }
 
-function groupedActionClassName() {
+// The document's facts and links share one line, so its actions read as text
+// that lights up under the pointer rather than as a row of boxes.
+function metaActionClassName() {
   return [
-    "inline-flex items-stretch overflow-hidden rounded border border-[var(--border-main)]",
-    "bg-[var(--bg-active)]",
+    "inline-flex min-w-0 flex-shrink-0 items-center gap-1 rounded px-1 -mx-0.5 transition-colors",
+    "hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]",
   ].join(" ");
 }
 
-function groupedActionSegmentClassName() {
-  return [
-    "inline-flex items-center gap-1 px-2 py-0.5 transition-colors",
-    "hover:text-[var(--text-main)] hover:bg-[var(--bg-header)]",
-  ].join(" ");
-}
-
-function metadataBadgeClassName() {
-  return [
-    "inline-flex items-center px-1.5 py-0.5 rounded border border-[var(--border-main)]",
-    "bg-[var(--bg-active)] text-[var(--text-main)]",
-  ].join(" ");
+function interleave(items: ReactNode[], separator: (index: number) => ReactNode): ReactNode[] {
+  return items
+    .filter(Boolean)
+    .flatMap((item, index) => (index === 0 ? [item] : [separator(index), item]));
 }
 
 function isReferencedPdfMatch(candidate: Match, selected: MatchRef): boolean {
@@ -727,101 +726,114 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
   return (
     <div className="flex flex-col h-full min-h-0 overflow-hidden">
       <ViewerTabs standalone={standalone} paneId={paneId} />
-      {/* Header */}
-      <div className="@container px-3 py-2 border-b border-[var(--border-main)] flex items-center gap-3 flex-shrink-0 bg-[var(--bg-header)]">
-        <div className="flex items-center gap-1">
+      {/* Header: one quiet row of controls around the document's title, which
+          sits beside its facts when the pane is wide and above them when not. */}
+      <div className="@container flex min-h-8 flex-shrink-0 items-center gap-2 border-b border-[var(--border-main)] bg-[var(--bg-header)] px-2 py-0.5">
+        <div className="flex flex-shrink-0 items-center">
           <Tooltip content="Go back">
             <button
+              type="button"
               onClick={goBack}
               disabled={!canGoBack}
-              className="p-1 hover:bg-[var(--bg-active)] rounded text-[var(--text-dim)] disabled:opacity-30"
+              aria-label="Go back"
+              className={toolbarButtonClassName()}
             >
               <ArrowLeft size={14} />
             </button>
           </Tooltip>
           <Tooltip content="Go forward">
             <button
+              type="button"
               onClick={goForward}
               disabled={!canGoForward}
-              className="p-1 hover:bg-[var(--bg-active)] rounded text-[var(--text-dim)] disabled:opacity-30"
+              aria-label="Go forward"
+              className={toolbarButtonClassName()}
             >
               <ArrowRight size={14} />
             </button>
           </Tooltip>
         </div>
 
-        <div className="flex flex-col min-w-0 flex-1 selectable">
+        <div className="flex min-w-0 flex-1 flex-col justify-center gap-px selectable @4xl:flex-row @4xl:items-center @4xl:justify-start @4xl:gap-3">
           {title && (
-            <div className="flex items-center gap-1 min-w-0">
-              <span className="text-xs font-medium text-[var(--text-main)] truncate leading-tight">
-                {title}
-              </span>
+            <div className="group/title flex min-w-0 items-center gap-0.5 @4xl:flex-shrink">
+              <Tooltip content={title} className="min-w-0">
+                <span className="block truncate text-xs font-medium leading-4 text-[var(--text-main)]">
+                  {title}
+                </span>
+              </Tooltip>
               <Tooltip content="Copy title">
                 <CopyButton
                   copy={() => api.writeClipboard(title)}
-                  copiedChildren={<Check size={10} />}
-                  className="p-0.5 hover:bg-[var(--bg-active)] rounded text-[var(--text-dim)] hover:text-[var(--text-main)] flex-shrink-0"
+                  aria-label="Copy title"
+                  copiedChildren={<Check size={11} />}
+                  className="inline-flex flex-shrink-0 rounded p-0.5 text-[var(--text-dim)] opacity-0 transition-opacity hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] focus-visible:opacity-100 group-hover/title:opacity-100"
                 >
-                  <Copy size={10} />
+                  <Copy size={11} />
                 </CopyButton>
               </Tooltip>
             </div>
           )}
-          <div className="flex items-center gap-1 min-w-0 text-[10px] text-[var(--text-dim)] leading-tight">
-            {createdAt && <span className={metadataBadgeClassName()}>{createdAt}</span>}
-            {author && <span className="truncate">{author}</span>}
-            {!createdAt && !author && viewerMetadataStatus === "loading" && <span>Loading metadata…</span>}
-            {(createdAt || author || viewerMetadataStatus === "loading") && <span aria-hidden="true">·</span>}
-            {doi && (
-              <div className={groupedActionClassName()}>
-                <Tooltip content={`Open DOI ${doi}`}>
-                  <button
-                    onClick={handleOpenDoi}
-                    aria-label={`Open DOI ${doi}`}
-                    className={groupedActionSegmentClassName()}
-                  >
-                    <span className="truncate max-w-[140px]">DOI: {doi}</span>
-                    <ExternalLink size={10} />
-                  </button>
-                </Tooltip>
-                <Tooltip content={`Copy DOI ${doi}`}>
+          <div className="flex min-w-0 items-center gap-1.5 text-[10px] leading-[14px] text-[var(--text-muted)] @4xl:flex-shrink-0 @4xl:text-[11px]">
+            {interleave(
+              [
+                createdAt && <span key="date" className="flex-shrink-0 tabular-nums">{createdAt}</span>,
+                author && <span key="author" className="min-w-0 truncate">{author}</span>,
+                !createdAt && !author && viewerMetadataStatus === "loading" && (
+                  <span key="loading" className="flex-shrink-0 text-[var(--text-dim)]">Loading metadata…</span>
+                ),
+                doi && (
+                  <span key="doi" className="inline-flex min-w-0 items-center">
+                    <Tooltip content={`Open DOI ${doi}`} className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={handleOpenDoi}
+                        aria-label={`Open DOI ${doi}`}
+                        className={metaActionClassName()}
+                      >
+                        <span className="max-w-[160px] truncate">DOI: {doi}</span>
+                        <ExternalLink size={9} className="flex-shrink-0" />
+                      </button>
+                    </Tooltip>
+                    <Tooltip content={`Copy DOI ${doi}`}>
+                      <CopyButton
+                        copy={() => api.writeClipboard(doi)}
+                        aria-label={`Copy DOI ${doi}`}
+                        copiedChildren={<Check size={10} />}
+                        className={metaActionClassName()}
+                      >
+                        <Copy size={10} />
+                      </CopyButton>
+                    </Tooltip>
+                  </span>
+                ),
+                links && (
+                  <Tooltip key="scholar" content="Open Google Scholar">
+                    <button
+                      type="button"
+                      onClick={handleOpenScholar}
+                      aria-label="Open Google Scholar"
+                      className={metaActionClassName()}
+                    >
+                      <span>Scholar</span>
+                      <ExternalLink size={9} />
+                    </button>
+                  </Tooltip>
+                ),
+                <Tooltip key="path" content={`Copy path: ${selectedMatch.path}`}>
                   <CopyButton
-                    copy={() => api.writeClipboard(doi)}
-                    aria-label={`Copy DOI ${doi}`}
-                    copiedChildren={<Check size={10} />}
-                    className={`${groupedActionSegmentClassName()} border-l border-[var(--border-main)]`}
+                    copy={() => api.writeClipboard(selectedMatch.path)}
+                    aria-label="Copy path"
+                    copiedChildren={<><Check size={10} /><span>Copied</span></>}
+                    className={metaActionClassName()}
                   >
                     <Copy size={10} />
+                    <span>Path</span>
                   </CopyButton>
-                </Tooltip>
-              </div>
+                </Tooltip>,
+              ],
+              (index) => <span key={`dot-${index}`} aria-hidden="true" className="flex-shrink-0 text-[var(--text-dim)]">·</span>,
             )}
-            {links && (
-              <>
-                <Tooltip content="Open Google Scholar">
-                  <button
-                    onClick={handleOpenScholar}
-                    aria-label="Open Google Scholar"
-                    className={actionButtonClassName()}
-                  >
-                    <span>Scholar</span>
-                    <ExternalLink size={10} />
-                  </button>
-                </Tooltip>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
-            <Tooltip content="Copy path">
-              <CopyButton
-                copy={() => api.writeClipboard(selectedMatch.path)}
-                aria-label="Copy path"
-                copiedChildren={<><Check size={10} /><span>Copied</span></>}
-                className={actionButtonClassName(true)}
-              >
-                <Copy size={10} />
-                <span>Path</span>
-              </CopyButton>
-            </Tooltip>
           </div>
         </div>
 
@@ -852,11 +864,9 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
                   });
                   openPanelMenuAt({ position: { x: bounds.right, y: bounds.bottom + 4 }, target: null, items, align: "end" });
                 }}
-                className={`inline-flex rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] ${
-                  sidePanel ? "bg-[var(--bg-active)] text-[var(--text-main)]" : ""
-                }`}
+                className={toolbarButtonClassName(sidePanel !== null)}
               >
-                <Sidebar size={16} />
+                <Sidebar size={14} />
               </button>
             </Tooltip>
             <ContextMenu menu={panelMenu} onClose={closePanelMenu} />
@@ -864,32 +874,30 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
         )}
 
         {!standalone && (
-        <div className="hidden @xl:flex items-center gap-3">
+        <div role="group" aria-label="Side panels" className="hidden flex-shrink-0 items-center gap-0.5 @xl:flex">
         {generationReady && (
           <Tooltip content={sidePanel === "summary" ? "Hide summary" : "Summarize document"}>
             <button
+              type="button"
               onClick={() => toggleSidePanel("summary")}
               aria-label={sidePanel === "summary" ? "Hide summary" : "Summarize document"}
-              className={`inline-flex p-1 rounded text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] ${
-                sidePanel === "summary"
-                  ? "bg-[var(--bg-active)] text-[var(--text-main)]"
-                  : ""
-              }`}
+              aria-pressed={sidePanel === "summary"}
+              className={toolbarButtonClassName(sidePanel === "summary")}
             >
-              <FileText size={16} />
+              <FileText size={14} />
             </button>
           </Tooltip>
         )}
 
         <Tooltip content={sidePanel === "related" ? "Hide related documents" : "Show related documents"}>
           <button
+            type="button"
             onClick={() => toggleSidePanel("related")}
             aria-label={sidePanel === "related" ? "Hide related documents" : "Show related documents"}
-            className={`inline-flex p-1 rounded text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] ${
-              sidePanel === "related" ? "bg-[var(--bg-active)] text-[var(--text-main)]" : ""
-            }`}
+            aria-pressed={sidePanel === "related"}
+            className={toolbarButtonClassName(sidePanel === "related")}
           >
-            <Link2 size={16} />
+            <Link2 size={14} />
           </button>
         </Tooltip>
 
@@ -899,11 +907,10 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
               type="button"
               onClick={() => toggleSidePanel("citations")}
               aria-label={sidePanel === "citations" ? "Hide citation graph" : "Show citation graph"}
-              className={`inline-flex rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] ${
-                sidePanel === "citations" ? "bg-[var(--bg-active)] text-[var(--text-main)]" : ""
-              }`}
+              aria-pressed={sidePanel === "citations"}
+              className={toolbarButtonClassName(sidePanel === "citations")}
             >
-              <Share2 size={16} />
+              <Share2 size={14} />
             </button>
           </Tooltip>
         )}
@@ -926,16 +933,17 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
                 ? "Hide document topics"
                 : "Show document topics"
             }
-            className={`inline-flex rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] disabled:opacity-40 ${
-              sidePanel === "topics"
-                ? "bg-[var(--bg-active)] text-[var(--text-main)]"
-                : ""
-            }`}
+            aria-pressed={sidePanel === "topics"}
+            className={toolbarButtonClassName(sidePanel === "topics")}
           >
-            <Cloud size={16} />
+            <Cloud size={14} />
           </button>
         </Tooltip>
         </div>
+        )}
+
+        {((isRenderableFile || canEdit) || (!standalone && isEditablePdf)) && (
+          <span aria-hidden="true" className="h-4 w-px flex-shrink-0 bg-[var(--border-main)]" />
         )}
 
         {(isRenderableFile || canEdit) && (
@@ -945,60 +953,79 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
               onClick={() => setRememberedTextView(textView === "rendered" ? "source" : "rendered")}
               aria-label={viewToggleLabel}
               aria-pressed={canEdit ? editingSource : undefined}
-              className={`inline-flex p-1 rounded border border-[var(--border-main)] text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-header)] hover:text-[var(--text-main)] ${
-                editingSource ? "bg-[var(--bg-active)] text-[var(--text-main)]" : "bg-[var(--bg-active)]"
-              }`}
+              className={toolbarButtonClassName(editingSource)}
             >
-              {textView === "source" ? <Eye size={16} /> : canEdit ? <Edit3 size={16} /> : <Code size={16} />}
+              {textView === "source" ? <Eye size={14} /> : canEdit ? <Edit3 size={14} /> : <Code size={14} />}
+              <span className="hidden pr-0.5 text-[11px] leading-none @lg:inline">
+                {textView === "source" ? "Preview" : canEdit ? "Edit" : "Source"}
+              </span>
             </button>
           </Tooltip>
         )}
 
-        {!standalone && isEditablePdf && (
-          <Tooltip content={editingPdf ? "Return to document viewer" : "Edit document"}>
+        {!standalone && isEditablePdf && !editingPdf && (
+          <Tooltip content="Edit document">
             <button
               type="button"
-              onClick={() => setEditingPdf((current) => !current)}
-              aria-label={editingPdf ? "Finish editing document" : "Edit document"}
-              aria-pressed={editingPdf}
-              className={`inline-flex rounded border border-[var(--border-main)] p-1 text-[var(--text-dim)] ${editingPdf ? "bg-[var(--bg-active)] text-[var(--text-main)]" : ""}`}
+              onClick={() => setEditingPdf(true)}
+              aria-label="Edit document"
+              aria-pressed={false}
+              className={toolbarButtonClassName()}
             >
-              <Edit3 size={16} />
+              <Edit3 size={14} />
+              <span className="hidden pr-0.5 text-[11px] leading-none @lg:inline">Edit</span>
             </button>
           </Tooltip>
         )}
 
-        {!standalone && editingPdf && isEditablePdf && (
-          <Tooltip content="Save a copy with your changes">
-            <button
-              type="button"
-              onClick={() => void saveEditedCopy()}
-              disabled={savingEdits}
-              aria-label="Save an edited copy"
-              className="inline-flex rounded border border-[var(--border-main)] p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-header)] hover:text-[var(--text-main)] disabled:opacity-50"
-            >
-              <Save size={16} />
-            </button>
-          </Tooltip>
-        )}
-
-        {!standalone && editingPdf && isEditablePdf && (
-          <Tooltip content="Discard your changes">
-            <button
-              type="button"
-              onClick={() => {
-                void confirmDialog(
-                  "Discard every change made to this document? The document itself has not been altered.",
-                ).then((confirmed) => {
-                  if (confirmed) pdfReaderRef.current?.discardEdits();
-                });
-              }}
-              aria-label="Discard changes"
-              className="inline-flex rounded border border-[var(--border-main)] p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-header)] hover:text-[var(--text-main)]"
-            >
-              <RotateCcw size={16} />
-            </button>
-          </Tooltip>
+        {!standalone && isEditablePdf && editingPdf && (
+          <div
+            role="group"
+            aria-label="Editing document"
+            className="flex flex-shrink-0 items-center gap-0.5 rounded bg-[var(--accent-blue-muted)]/40 pl-0.5 ring-1 ring-[var(--accent-blue)]/40"
+          >
+            <Tooltip content="Discard your changes">
+              <button
+                type="button"
+                onClick={() => {
+                  void confirmDialog(
+                    "Discard every change made to this document? The document itself has not been altered.",
+                  ).then((confirmed) => {
+                    if (confirmed) pdfReaderRef.current?.discardEdits();
+                  });
+                }}
+                aria-label="Discard changes"
+                className={toolbarButtonClassName()}
+              >
+                <RotateCcw size={13} />
+                <span className="hidden pr-0.5 text-[11px] leading-none @2xl:inline">Discard</span>
+              </button>
+            </Tooltip>
+            <Tooltip content="Save a copy with your changes">
+              <button
+                type="button"
+                onClick={() => void saveEditedCopy()}
+                disabled={savingEdits}
+                aria-label="Save an edited copy"
+                className={toolbarButtonClassName()}
+              >
+                <Save size={13} />
+                <span className="hidden pr-0.5 text-[11px] leading-none @2xl:inline">{savingEdits ? "Saving…" : "Save copy"}</span>
+              </button>
+            </Tooltip>
+            <Tooltip content="Return to document viewer">
+              <button
+                type="button"
+                onClick={() => setEditingPdf(false)}
+                aria-label="Finish editing document"
+                aria-pressed={true}
+                className="inline-flex h-6 flex-shrink-0 items-center gap-1 rounded bg-[var(--accent-blue)] px-2 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-blue-hover)]"
+              >
+                <Check size={13} />
+                <span>Done</span>
+              </button>
+            </Tooltip>
+          </div>
         )}
 
       </div>
