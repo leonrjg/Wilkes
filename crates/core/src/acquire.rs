@@ -474,10 +474,16 @@ pub async fn download_to_root(
     // Read the body a chunk at a time rather than in one `bytes()` call. Two
     // reasons, and only one of them is the progress bar: a body that lied about
     // its length, or never declared one, is now refused at the moment it
-    // crosses the limit instead of after it has all been buffered.
+    // crosses the limit instead of after it has all arrived. Each chunk goes
+    // to a file of its own outside the root, so no download is ever held
+    // whole in memory; the file is gone however this ends.
     let saved_as = safe;
     let mut response = response;
-    let mut bytes: Vec<u8> = Vec::with_capacity(total_bytes.unwrap_or(0).min(1024 * 1024) as usize);
+    let staged = tempfile::NamedTempFile::new().map_err(|error| {
+        tracing::warn!(url = %url, "download could not be staged: {error}");
+        format!("Cannot prepare a file for the download: {error}")
+    })?;
+    let mut staged_file = staged.as_file();
     let mut received: u64 = 0;
     let mut next_report: u64 = PROGRESS_STRIDE;
     report(
@@ -514,7 +520,10 @@ pub async fn download_to_root(
                 max_download_bytes as f64 / 1_000_000.0
             )));
         }
-        bytes.extend_from_slice(&chunk);
+        std::io::Write::write_all(&mut staged_file, &chunk).map_err(|error| {
+            tracing::warn!(url = %url, received, "download could not be staged: {error}");
+            format!("Failed to write the download: {error}")
+        })?;
         if received >= next_report {
             report(
                 progress.as_ref(),
@@ -541,10 +550,11 @@ pub async fn download_to_root(
             done: true,
         },
     );
-    store_in_root(root, &target, &bytes, url.as_str()).map_err(DownloadError::from)
+    store_in_root(root, &target, staged.path(), url.as_str()).map_err(DownloadError::from)
 }
 
-/// Write `bytes` to `target` under `root`, unless they are already there.
+/// Copy the file at `file` to `target` under `root`, unless its content is
+/// already there.
 ///
 /// The rules every file that reaches a root keeps, fetched, written by a
 /// program, or downloaded in the browser: the user's file is never
@@ -553,57 +563,123 @@ pub async fn download_to_root(
 /// the name leaves this one to the first free numbered name beside it —
 /// `paper (2).pdf` — as a browser does. `source` says in the log where the
 /// bytes came from.
+///
+/// The file is read a buffer at a time, never whole: what reaches a root can
+/// be larger than there is memory to hold it.
 pub fn store_in_root(
     root: &Path,
     target: &Path,
-    bytes: &[u8],
+    file: &Path,
     source: &str,
 ) -> Result<DownloadResponse, String> {
+    let mut content = Content::of(file)?;
+    let bytes = usize::try_from(content.len)
+        .map_err(|_| format!("{} is too large to store", file.display()))?;
     // Same content under the same name is a no-op, not a clash: a caller that
     // fetches the same record twice — an acquisition retried after the import
     // failed, say — would otherwise leave a numbered copy per attempt.
     if target.exists() {
-        let existing = std::fs::read(target)
-            .map_err(|error| format!("Failed to read {}: {error}", target.display()))?;
-        if Sha256::digest(&existing) == Sha256::digest(bytes) {
+        let existing_len = std::fs::metadata(target)
+            .map_err(|error| format!("Failed to inspect {}: {error}", target.display()))?
+            .len();
+        if content.is_in(target, existing_len)? {
             tracing::info!(
                 source = %source,
                 path = %target.display(),
-                bytes = bytes.len(),
+                bytes,
                 "download already present under the same name; nothing written"
             );
             return Ok(DownloadResponse {
                 path: display_path(target),
-                bytes: bytes.len(),
+                bytes,
                 already_present: true,
             });
         }
     }
-    if let Some(existing) = find_file_with_content(root, target, bytes)? {
+    if let Some(existing) = find_file_with_content(root, target, &mut content)? {
         tracing::info!(
             source = %source,
             path = %existing.display(),
-            bytes = bytes.len(),
+            bytes,
             "download already present under another name; nothing written"
         );
         return Ok(DownloadResponse {
             path: display_path(&existing),
-            bytes: bytes.len(),
+            bytes,
             already_present: true,
         });
     }
-    let target = write_new(target, bytes)?;
+    let target = write_new(target, file)?;
     tracing::info!(
         source = %source,
         path = %target.display(),
-        bytes = bytes.len(),
+        bytes,
         "download saved"
     );
     Ok(DownloadResponse {
         path: display_path(&target),
-        bytes: bytes.len(),
+        bytes,
         already_present: false,
     })
+}
+
+/// How much of a file is read at a time to hash it or copy it.
+const BUFFER_BYTES: usize = 1024 * 1024;
+
+/// A file on its way into a root. Its size is known at once; its SHA-256 is
+/// computed the first time a file of the same size turns up, and then kept,
+/// so a file with nothing of its size in the root is never hashed at all.
+pub(crate) struct Content<'a> {
+    path: &'a Path,
+    len: u64,
+    digest: Option<[u8; 32]>,
+}
+
+impl<'a> Content<'a> {
+    pub(crate) fn of(path: &'a Path) -> Result<Self, String> {
+        let len = std::fs::metadata(path)
+            .map_err(|error| format!("Failed to inspect {}: {error}", path.display()))?
+            .len();
+        Ok(Self {
+            path,
+            len,
+            digest: None,
+        })
+    }
+
+    fn digest(&mut self) -> Result<[u8; 32], String> {
+        if let Some(digest) = self.digest {
+            return Ok(digest);
+        }
+        let digest = file_digest(self.path)?;
+        self.digest = Some(digest);
+        Ok(digest)
+    }
+
+    /// Whether `other`, which is `other_len` bytes long, holds exactly this
+    /// content.
+    fn is_in(&mut self, other: &Path, other_len: u64) -> Result<bool, String> {
+        Ok(other_len == self.len && file_digest(other)? == self.digest()?)
+    }
+}
+
+/// The SHA-256 of the file at `path`, read a buffer at a time.
+fn file_digest(path: &Path) -> Result<[u8; 32], String> {
+    use std::io::Read;
+    let read_error = |error: std::io::Error| format!("Failed to read {}: {error}", path.display());
+    let mut file = std::fs::File::open(path).map_err(read_error)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; BUFFER_BYTES];
+    loop {
+        let read = match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(read_error(error)),
+        };
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().into())
 }
 
 /// The `n`th name for `target`: itself, then `name (2)`, `name (3)`…
@@ -621,18 +697,19 @@ fn numbered(target: &Path, n: u32) -> PathBuf {
     target.with_file_name(format!("{stem} ({n}){extension}"))
 }
 
-/// Write `bytes` under the first of `target`'s numbered names that is free,
-/// and return it.
+/// Copy the file at `file` under the first of `target`'s numbered names that
+/// is free, a buffer at a time, and return the name.
 ///
 /// Free is decided by creating the file, not by looking first: two downloads
 /// finishing at once that both looked would both see the same name free, and
 /// the second write would replace the first's file. Creating it exclusively
 /// gives the name to exactly one of them, and the other moves on.
-fn write_new(target: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    use std::io::Write;
+fn write_new(target: &Path, file: &Path) -> Result<PathBuf, String> {
+    let source = std::fs::File::open(file)
+        .map_err(|error| format!("Failed to read {}: {error}", file.display()))?;
     for n in 1.. {
         let candidate = numbered(target, n);
-        let mut file = match std::fs::OpenOptions::new()
+        let mut destination = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&candidate)
@@ -644,9 +721,10 @@ fn write_new(target: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
                 return Err(format!("Failed to save {}: {error}", candidate.display()));
             }
         };
-        if let Err(error) = file.write_all(bytes) {
+        let mut reader = std::io::BufReader::with_capacity(BUFFER_BYTES, &source);
+        if let Err(error) = std::io::copy(&mut reader, &mut destination) {
             tracing::warn!(path = %candidate.display(), "download could not be saved: {error}");
-            drop(file);
+            drop(destination);
             // A partial file is no file: it would be found by name later, and
             // its name would no longer be free.
             if let Err(removal) = std::fs::remove_file(&candidate) {
@@ -691,9 +769,7 @@ pub fn store_file_in_root(
     }
     let named = wilkes_path::sanitize_file_name(&strip_source_markers(name))
         .map_err(|error| format!("Download filename is unusable: {error}"))?;
-    let bytes =
-        std::fs::read(file).map_err(|error| format!("Failed to read the download: {error}"))?;
-    store_in_root(root, &root.join(named), &bytes, source)
+    store_in_root(root, &root.join(named), file, source)
 }
 
 /// Find an existing regular file with exactly the downloaded content. Size is
@@ -702,10 +778,8 @@ pub fn store_file_in_root(
 pub(crate) fn find_file_with_content(
     root: &Path,
     target: &Path,
-    downloaded: &[u8],
+    content: &mut Content,
 ) -> Result<Option<PathBuf>, String> {
-    let expected_len = u64::try_from(downloaded.len()).unwrap_or(u64::MAX);
-    let expected_digest = Sha256::digest(downloaded);
     let mut directories = vec![root.to_path_buf()];
 
     while let Some(directory) = directories.pop() {
@@ -732,12 +806,7 @@ pub(crate) fn find_file_with_content(
             let metadata = entry
                 .metadata()
                 .map_err(|error| format!("Failed to inspect {}: {error}", path.display()))?;
-            if metadata.len() != expected_len {
-                continue;
-            }
-            let candidate = std::fs::read(&path)
-                .map_err(|error| format!("Failed to read {}: {error}", path.display()))?;
-            if Sha256::digest(&candidate) == expected_digest {
+            if content.is_in(&path, metadata.len())? {
                 return Ok(Some(path));
             }
         }
@@ -886,12 +955,10 @@ async fn run_into_root(
     };
     let mut files = Vec::with_capacity(named.len());
     for (path, safe) in named {
-        let bytes = std::fs::read(path)
-            .map_err(|error| format!("Failed to read {}: {error}", path.display()))?;
         files.push(store_in_root(
             root,
             &destination.join(safe),
-            &bytes,
+            path,
             &run.program,
         )?);
     }
@@ -939,6 +1006,13 @@ fn files_under(directory: &Path) -> Result<Vec<PathBuf>, String> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    /// A file holding `bytes`, outside any root, as a finished download is.
+    fn staged(bytes: &[u8]) -> tempfile::NamedTempFile {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), bytes).unwrap();
+        file
+    }
 
     #[cfg(unix)]
     fn shell_run(script: &str) -> DownloadPlan {
@@ -1714,20 +1788,20 @@ mod tests {
     fn a_taken_name_is_numbered_before_its_extension() {
         let root = tempdir().unwrap();
         let paper = root.path().join("paper.epub");
-        assert_eq!(write_new(&paper, b"1").unwrap(), paper);
+        assert_eq!(write_new(&paper, staged(b"1").path()).unwrap(), paper);
         assert_eq!(
-            write_new(&paper, b"2").unwrap(),
+            write_new(&paper, staged(b"2").path()).unwrap(),
             root.path().join("paper (2).epub")
         );
         assert_eq!(
-            write_new(&paper, b"3").unwrap(),
+            write_new(&paper, staged(b"3").path()).unwrap(),
             root.path().join("paper (3).epub")
         );
         assert_eq!(std::fs::read(&paper).unwrap(), b"1");
         let readme = root.path().join("README");
         std::fs::write(&readme, b"").unwrap();
         assert_eq!(
-            write_new(&readme, b"x").unwrap(),
+            write_new(&readme, staged(b"x").path()).unwrap(),
             root.path().join("README (2)")
         );
     }
@@ -1744,7 +1818,8 @@ mod tests {
                 let barrier = std::sync::Arc::clone(&barrier);
                 std::thread::spawn(move || {
                     barrier.wait();
-                    store_in_root(&root, &root.join("paper.pdf"), &[i; 64], "test").unwrap()
+                    let file = staged(&[i; 64]);
+                    store_in_root(&root, &root.join("paper.pdf"), file.path(), "test").unwrap()
                 })
             })
             .collect();
@@ -1804,8 +1879,10 @@ mod tests {
         std::fs::write(&existing, b"same paper").unwrap();
         std::fs::write(dir.path().join("same-size.pdf"), b"other text").unwrap();
 
+        let file = staged(b"same paper");
+        let mut content = Content::of(file.path()).unwrap();
         let found =
-            find_file_with_content(dir.path(), &dir.path().join("new-name.pdf"), b"same paper")
+            find_file_with_content(dir.path(), &dir.path().join("new-name.pdf"), &mut content)
                 .unwrap();
 
         assert_eq!(found, Some(existing));
@@ -1818,8 +1895,55 @@ mod tests {
         std::fs::write(&target, b"same paper").unwrap();
         std::fs::write(dir.path().join("other.pdf"), b"other text").unwrap();
 
-        let found = find_file_with_content(dir.path(), &target, b"same paper").unwrap();
+        let file = staged(b"same paper");
+        let mut content = Content::of(file.path()).unwrap();
+        let found = find_file_with_content(dir.path(), &target, &mut content).unwrap();
 
         assert_eq!(found, None);
+    }
+
+    /// A file is hashed only once something in the root is its size: a large
+    /// download with no file of its size beside it is read once, to copy it.
+    #[test]
+    fn download_content_check_hashes_only_for_a_file_of_equal_size() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("shorter.pdf"), b"short").unwrap();
+        let file = staged(b"same paper");
+        let mut content = Content::of(file.path()).unwrap();
+
+        let found =
+            find_file_with_content(dir.path(), &dir.path().join("new.pdf"), &mut content).unwrap();
+
+        assert_eq!(found, None);
+        assert_eq!(content.digest, None);
+    }
+
+    /// A file larger than one copy buffer arrives whole, byte for byte.
+    #[test]
+    fn a_file_larger_than_the_buffer_is_stored_whole() {
+        let root = tempdir().unwrap();
+        let bytes: Vec<u8> = (0..BUFFER_BYTES * 2 + 17)
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let file = staged(&bytes);
+
+        let saved = store_in_root(
+            root.path(),
+            &root.path().join("large.cbz"),
+            file.path(),
+            "test",
+        )
+        .unwrap();
+
+        assert_eq!(saved.bytes, bytes.len());
+        assert_eq!(std::fs::read(&saved.path).unwrap(), bytes);
+        let again = store_in_root(
+            root.path(),
+            &root.path().join("large.cbz"),
+            file.path(),
+            "test",
+        )
+        .unwrap();
+        assert!(again.already_present);
     }
 }
