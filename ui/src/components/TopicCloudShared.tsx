@@ -227,13 +227,13 @@ export function TopicCloudTags({
   const unnamed = tags.some(({ label }) => !label);
   const labelsPending = namesExpected && unnamed;
   const titleFor = (topic: ChunkTopic) => {
-    const chunkNoun = topic.chunk_count === 1 ? "chunk" : "chunks";
+    const passageNoun = topic.chunk_count === 1 ? "passage" : "passages";
     if (!documentScoped) {
       const documentNoun =
         topic.distinct_document_count === 1 ? "document" : "documents";
-      return `${topic.chunk_count} ${chunkNoun} across ${topic.distinct_document_count} ${documentNoun}`;
+      return `${topic.chunk_count} ${passageNoun} across ${topic.distinct_document_count} ${documentNoun}`;
     }
-    return `${topic.chunk_count} ${chunkNoun}`;
+    return `${topic.chunk_count} ${passageNoun}`;
   };
   const coverageTitleFor = (topic: ChunkTopic) => {
     const coverage = topic.library_coverage;
@@ -266,7 +266,7 @@ export function TopicCloudTags({
       )}
       <div
         aria-label={
-          documentScoped ? "Document topic cloud" : "Chunk topic cloud"
+          documentScoped ? "Document topic cloud" : "Topic cloud"
         }
         aria-busy={loading || labelsPending}
         className={`flex flex-wrap items-center justify-center gap-x-3 gap-y-2 py-2 transition-opacity ${loading ? "opacity-50" : ""}`}

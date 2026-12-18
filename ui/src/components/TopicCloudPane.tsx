@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Loader, Sidebar, X } from "react-feather";
+import { Loader, X } from "react-feather";
 import type { ChunkTopic } from "../lib/types";
 import { useSearchStore } from "../stores/useSearchStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
@@ -16,8 +16,6 @@ import { useToasts } from "./Toast";
 export default function TopicCloudPane() {
   const { addToast } = useToasts();
   const directory = useSettingsStore((state) => state.directory);
-  const dock = useSettingsStore((state) => state.bookmarksDock);
-  const setDock = useSettingsStore((state) => state.setBookmarksDock);
   const inputCap = useSettingsStore(
     (state) =>
       state.settings?.semantic.topic_cloud_input_cap ??
@@ -64,25 +62,11 @@ export default function TopicCloudPane() {
             </h2>
             <p className="text-[10px] text-[var(--text-dim)]">
               {result
-                ? `${result.sampled_chunk_count.toLocaleString()} of ${result.total_chunk_count.toLocaleString()} chunks`
+                ? `${result.sampled_chunk_count.toLocaleString()} of ${result.total_chunk_count.toLocaleString()} passages`
                 : "Indexed passages"}
             </p>
           </div>
           <div className="flex items-center gap-1">
-            <Tooltip content={dock === "Left" ? "Dock right" : "Dock left"}>
-              <button
-                type="button"
-                aria-label={
-                  dock === "Left"
-                    ? "Dock topic cloud right"
-                    : "Dock topic cloud left"
-                }
-                onClick={() => setDock(dock === "Left" ? "Right" : "Left")}
-                className="flex h-7 w-7 items-center justify-center rounded border border-[var(--border-main)] bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--text-main)]"
-              >
-                <Sidebar size={13} />
-              </button>
-            </Tooltip>
             <Tooltip content="Close topic cloud">
               <button
                 type="button"

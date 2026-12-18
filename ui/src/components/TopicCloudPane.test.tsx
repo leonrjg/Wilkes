@@ -105,7 +105,7 @@ describe("TopicCloudPane", () => {
     );
 
     expect(await screen.findByText("Graph Database Indexes")).toBeInTheDocument();
-    expect(screen.getByText("1,500 of 2,400 chunks")).toBeInTheDocument();
+    expect(screen.getByText("1,500 of 2,400 passages")).toBeInTheDocument();
     expect(api.chunkTopics).toHaveBeenCalledWith(
       expect.any(String),
       { root: "/library", granularity: "much_fewer" },
@@ -212,7 +212,7 @@ describe("TopicCloudPane", () => {
     );
     expect(screen.getByText("Adjusting…")).toBeInTheDocument();
     expect(granularity).toBeDisabled();
-    expect(screen.getByLabelText("Chunk topic cloud")).toHaveAttribute(
+    expect(screen.getByLabelText("Topic cloud")).toHaveAttribute(
       "aria-busy",
       "true",
     );
@@ -289,7 +289,7 @@ describe("TopicCloudPane", () => {
       }),
     ).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByText(/Topic 1/i)).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Chunk topic cloud")).toHaveAttribute(
+    expect(screen.getByLabelText("Topic cloud")).toHaveAttribute(
       "aria-busy",
       "true",
     );
@@ -317,14 +317,14 @@ describe("TopicCloudPane", () => {
     );
 
     const tag = await screen.findByRole("button", {
-      name: "Open unnamed topic of 2 chunks across 2 documents",
+      name: "Open unnamed topic of 2 passages across 2 documents",
     });
     expect(tag).toHaveTextContent("2 passages");
     // Nothing is pending, so nothing claims to be.
     expect(
       screen.queryByRole("button", { name: "Open topic while label loads" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Chunk topic cloud")).toHaveAttribute(
+    expect(screen.getByLabelText("Topic cloud")).toHaveAttribute(
       "aria-busy",
       "false",
     );

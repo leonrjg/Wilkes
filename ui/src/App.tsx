@@ -826,10 +826,10 @@ export default function App() {
       <ToolButton
         tooltip={
           preferSemantic && semanticReadyForRoot
-            ? "Chunk topic cloud"
+            ? "Topic cloud"
             : "Build the semantic index to view the topic cloud"
         }
-        label="Chunk topic cloud"
+        label="Topic cloud"
         active={topicsPaneOpen}
         aria-pressed={topicsPaneOpen}
         disabled={!directory || !preferSemantic || !semanticReadyForRoot}
