@@ -24,7 +24,7 @@ import { api } from "../services";
 import { useAgentBrowserStore, useBrowserStore } from "../stores/useBrowserStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import type { Settings } from "../lib/types";
-import BrowserPane, { addressFrom } from "./BrowserPane";
+import BrowserPane, { addressFrom, addressParts } from "./BrowserPane";
 
 describe("BrowserPane", () => {
   beforeAll(() => {
@@ -141,6 +141,51 @@ describe("BrowserPane", () => {
     expect(api.browserPaneShow).toHaveBeenCalledWith("user", "https://arxiv.org", expect.anything(), expect.anything());
   });
 
+  it("shows the address as its site and the rest, and the whole of it while typing", async () => {
+    const page = "https://www.example.org/papers/1?x=2";
+    useBrowserStore.setState({ request: { url: page }, url: page });
+    await act(async () => {
+      render(<BrowserPane />);
+    });
+    const address = screen.getByLabelText("Address");
+    expect(address).toHaveValue(page);
+    expect(screen.getByText("example.org")).toBeInTheDocument();
+    expect(screen.getByText("/papers/1?x=2")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.focus(address);
+    });
+    expect(screen.queryByText("example.org")).toBeNull();
+  });
+
+  it("puts the page's address back on Escape", async () => {
+    const page = "https://example.org/a";
+    useBrowserStore.setState({ request: { url: page }, url: page });
+    await act(async () => {
+      render(<BrowserPane />);
+    });
+    const address = screen.getByLabelText("Address");
+    await act(async () => {
+      fireEvent.focus(address);
+      fireEvent.change(address, { target: { value: "something else" } });
+      fireEvent.keyDown(address, { key: "Escape" });
+    });
+    expect(address).toHaveValue(page);
+  });
+
+  it("opens the sign-ins strip from the bar", async () => {
+    useBrowserStore.setState({ request: { url: "https://example.org/" }, url: "https://example.org/" });
+    await act(async () => {
+      render(<BrowserPane />);
+    });
+    const button = screen.getByLabelText("Sign-ins and site data");
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Clear cookies and site data")).toBeInTheDocument();
+  });
+
   it("steps aside while the page holds the pointer or a modal is open, once the webview exists", async () => {
     useBrowserStore.setState({ request: { url: "https://example.org/" } });
     await act(async () => {
@@ -222,6 +267,17 @@ describe("BrowserPane", () => {
     });
     fireEvent.click(screen.getByLabelText("Save to library"));
     expect(api.browserPaneSavePage).toHaveBeenCalled();
+  });
+
+  it("splits a web address into its site and the rest", () => {
+    expect(addressParts("https://www.sciencedirect.com/science/article/1?via=x#s2")).toEqual({
+      secure: true,
+      site: "sciencedirect.com",
+      rest: "/science/article/1?via=x#s2",
+    });
+    expect(addressParts("http://localhost:5173/")).toEqual({ secure: false, site: "localhost:5173", rest: "" });
+    expect(addressParts("about:blank")).toBeNull();
+    expect(addressParts("arxiv")).toBeNull();
   });
 
   it("reads a bare host as its https site", () => {

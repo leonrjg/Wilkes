@@ -11,10 +11,13 @@ vi.mock("../services", () => ({
       ]),
     ),
     browserPaneImportCookies: vi.fn(() => Promise.resolve(3)),
+    browserPaneClearData: vi.fn(() => Promise.resolve()),
   },
 }));
+vi.mock("../lib/utils/dialog", () => ({ confirmDialog: vi.fn(() => Promise.resolve(true)) }));
 
 import { api } from "../services";
+import { confirmDialog } from "../lib/utils/dialog";
 import CookieImportStrip, { siteOf } from "./CookieImportStrip";
 
 async function renderStrip(onImported = vi.fn()) {
@@ -64,6 +67,25 @@ describe("CookieImportStrip", () => {
       fireEvent.click(screen.getByText("Import"));
     });
     expect(screen.getByRole("alert")).toHaveTextContent("Could not read Chrome's cookies: denied");
+  });
+
+  it("clears the pane's cookies and site data once confirmed", async () => {
+    await renderStrip();
+    await act(async () => {
+      fireEvent.click(screen.getByText("Clear cookies and site data"));
+    });
+    expect(confirmDialog).toHaveBeenCalled();
+    expect(api.browserPaneClearData).toHaveBeenCalledWith("user");
+    expect(screen.getByRole("status")).toHaveTextContent("Cleared the pane's cookies and site data.");
+  });
+
+  it("leaves the data alone when the clearing is not confirmed", async () => {
+    vi.mocked(confirmDialog).mockResolvedValueOnce(false);
+    await renderStrip();
+    await act(async () => {
+      fireEvent.click(screen.getByText("Clear cookies and site data"));
+    });
+    expect(api.browserPaneClearData).not.toHaveBeenCalled();
   });
 
   it("reads a page's site from its address", () => {

@@ -10,14 +10,13 @@
 // also the integration maker's browser (`kind="maker"`), where a site's
 // elements are picked; closing it there closes the maker.
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Cpu, Download, ExternalLink, Globe, Loader, LogIn, Moon, RotateCw, Trash2, X } from "react-feather";
+import { ArrowLeft, ArrowRight, Cpu, Download, ExternalLink, Globe, Key, Loader, Lock, Moon, RotateCw, Unlock, X } from "react-feather";
 import { Tooltip } from "@leonrjg/wilkes-reader";
 import { api } from "../services";
 import type { BrowserPaneKind, BrowserStep, PaneBounds, RgbColor } from "../services/api";
 import { browserStoreFor, useBrowserStore } from "../stores/useBrowserStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { darkPageFilter } from "../lib/darkPages";
-import { confirmDialog } from "../lib/utils/dialog";
 import CookieImportStrip from "./CookieImportStrip";
 import BrowserDownloads from "./BrowserDownloads";
 import BrowserFindStrip from "./BrowserFindStrip";
@@ -70,8 +69,32 @@ export function addressFrom(input: string): string {
   return `${SEARCH}${encodeURIComponent(trimmed)}`;
 }
 
-const iconButton =
-  "inline-flex shrink-0 rounded p-1 text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] disabled:opacity-40 disabled:hover:bg-transparent";
+/** An address as the bar shows it while nobody is typing in it: the site,
+ *  without `www.`, which says where the page is, then the rest of the address
+ *  quieter. Only web addresses are shown so; anything else shows as it is. */
+export function addressParts(address: string): { secure: boolean; site: string; rest: string } | null {
+  if (!URL.canParse(address)) return null;
+  const parsed = new URL(address);
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  const path = parsed.pathname === "/" ? "" : parsed.pathname;
+  return {
+    secure: parsed.protocol === "https:",
+    site: parsed.host.replace(/^www\./, ""),
+    rest: `${path}${parsed.search}${parsed.hash}`,
+  };
+}
+
+// The bar's controls are the reader bar's: 24px targets that stay quiet until
+// hovered, and a toggle that is on says so in the accent colour.
+function toolbarButton(active = false) {
+  return [
+    "inline-flex h-6 min-w-6 shrink-0 items-center justify-center gap-1 rounded px-1 transition-colors",
+    "hover:bg-[var(--bg-active)] disabled:pointer-events-none disabled:opacity-35",
+    active
+      ? "bg-[var(--bg-active)] text-[var(--accent-blue)]"
+      : "text-[var(--text-muted)] hover:text-[var(--text-main)]",
+  ].join(" ");
+}
 
 export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind }) {
   const agent = kind === "agent";
@@ -178,14 +201,6 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
   const step = (to: BrowserStep) =>
     api.browserPaneStep?.(kind, to).catch((e) => console.error(`browser pane: ${to} failed`, e));
 
-  const clearData = async () => {
-    const confirmed = await confirmDialog(
-      "Clear the browser pane's cookies and site data? This signs you out of every site you signed in to there.",
-    );
-    if (!confirmed) return;
-    await api.browserPaneClearData?.(kind).catch((e) => console.error("browser pane: clearing data failed", e));
-  };
-
   const endFind = () => {
     useStore.getState().closeFind();
     api.browserPaneEndFind?.(kind).catch((e) => console.error("browser pane: could not end find", e));
@@ -194,10 +209,22 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
   // The agent's pane shows whatever the agent opened, with no request of its own.
   const hasPage = url !== null && (agent || request !== null);
 
+  const shown = editing ? null : addressParts(draft);
+  const SiteIcon = loading ? Loader : shown === null ? Globe : shown.secure ? Lock : Unlock;
+  const siteLabel = loading
+    ? "Loading"
+    : shown === null
+      ? undefined
+      : shown.secure
+        ? "Encrypted connection (HTTPS)"
+        : "Unencrypted connection (HTTP)";
+
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col bg-[var(--bg-sidebar)]">
+      {/* One row in three groups: moving about, where the pane is, and what to
+          do with the page there. The address takes whatever room is left. */}
       <form
-        className="flex items-center gap-1 border-b border-[var(--border-main)] p-2"
+        className="@container flex min-h-8 shrink-0 items-center gap-1.5 border-b border-[var(--border-main)] bg-[var(--bg-header)] px-1.5 py-1"
         onSubmit={(event) => {
           event.preventDefault();
           if (draft.trim() === "") return;
@@ -209,115 +236,142 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
           <Tooltip content="The agent's browser. Sign-ins are shared with yours.">
             <span
               aria-label="Agent browser"
-              className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--bg-active)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-blue)]"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded bg-[var(--bg-active)] px-1.5 text-[10px] font-medium text-[var(--accent-blue)]"
             >
-              <Cpu size={10} />
-              Agent
+              <Cpu size={12} />
+              <span className="hidden @md:inline">Agent</span>
             </span>
           </Tooltip>
         )}
-        <Tooltip content="Back">
-          <button type="button" aria-label="Back" disabled={!hasPage} onClick={() => step("back")} className={iconButton}>
-            <ArrowLeft size={12} />
-          </button>
-        </Tooltip>
-        <Tooltip content="Forward">
-          <button type="button" aria-label="Forward" disabled={!hasPage} onClick={() => step("forward")} className={iconButton}>
-            <ArrowRight size={12} />
-          </button>
-        </Tooltip>
-        <Tooltip content="Reload">
-          <button type="button" aria-label="Reload" disabled={!hasPage} onClick={() => step("reload")} className={iconButton}>
-            {loading ? <Loader size={12} className="animate-spin" /> : <RotateCw size={12} />}
-          </button>
-        </Tooltip>
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded border border-[var(--border-main)] bg-[var(--bg-app)] pl-2 pr-1">
-          <Globe size={12} className="shrink-0 text-[var(--text-dim)]" />
-          <input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onFocus={(e) => {
-              setEditing(true);
-              e.target.select();
-            }}
-            onBlur={() => setEditing(false)}
-            placeholder="Enter an address"
-            aria-label="Address"
-            title={title ?? undefined}
-            spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent py-1.5 text-[11px] text-[var(--text-main)] outline-none placeholder:text-[var(--text-dim)]"
-          />
-        </div>
-        <Tooltip content="Save to library">
-          <button
-            type="button"
-            aria-label="Save to library"
-            disabled={!hasPage}
-            onClick={() => {
-              api.browserPaneSavePage?.(kind).catch((e) => console.error("browser pane: save to library failed", e));
-            }}
-            className={iconButton}
-          >
-            <Download size={12} />
-          </button>
-        </Tooltip>
-        <Tooltip content="Open in your browser">
-          <button
-            type="button"
-            aria-label="Open in your browser"
-            disabled={!url}
-            onClick={() => {
-              if (url) api.openPath(url).catch((e) => console.error("browser pane: open in browser failed", e));
-            }}
-            className={iconButton}
-          >
-            <ExternalLink size={12} />
-          </button>
-        </Tooltip>
-        {dark && (
-          <Tooltip content={darkenLightPages ? "Stop darkening light pages" : "Darken light pages"}>
-            <button
-              type="button"
-              aria-label="Darken light pages"
-              aria-pressed={darkenLightPages}
-              onClick={toggleDarkening}
-              className={`${iconButton} ${darkenLightPages ? "text-[var(--accent-blue)]" : ""}`}
-            >
-              <Moon size={12} />
+        <div role="group" aria-label="Navigation" className="flex shrink-0 items-center">
+          <Tooltip content="Back">
+            <button type="button" aria-label="Back" disabled={!hasPage} onClick={() => step("back")} className={toolbarButton()}>
+              <ArrowLeft size={14} />
             </button>
           </Tooltip>
-        )}
-        <Tooltip content="Sign in with cookies from your browser">
-          <button
-            type="button"
-            aria-label="Import cookies from your browser"
-            aria-pressed={importingCookies}
-            disabled={!hasPage}
-            onClick={() => setImportingCookies((open) => !open)}
-            className={`${iconButton} ${importingCookies ? "text-[var(--accent-blue)]" : ""}`}
-          >
-            <LogIn size={12} />
-          </button>
-        </Tooltip>
-        <Tooltip content="Clear cookies and site data">
-          <button
-            type="button"
-            aria-label="Clear cookies and site data"
-            disabled={!hasPage}
-            onClick={() => void clearData()}
-            className={iconButton}
-          >
-            <Trash2 size={12} />
-          </button>
-        </Tooltip>
+          <Tooltip content="Forward">
+            <button
+              type="button"
+              aria-label="Forward"
+              disabled={!hasPage}
+              onClick={() => step("forward")}
+              className={toolbarButton()}
+            >
+              <ArrowRight size={14} />
+            </button>
+          </Tooltip>
+          <Tooltip content="Reload">
+            <button type="button" aria-label="Reload" disabled={!hasPage} onClick={() => step("reload")} className={toolbarButton()}>
+              <RotateCw size={13} />
+            </button>
+          </Tooltip>
+        </div>
+        <div className="flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] pl-2 pr-0.5 transition-colors focus-within:border-[var(--accent-blue)]">
+          <span title={siteLabel} className="inline-flex shrink-0 text-[var(--text-dim)]">
+            <SiteIcon size={11} aria-hidden="true" className={loading ? "animate-spin" : undefined} />
+          </span>
+          {/* While nobody types here, the address shows as its site and, quieter,
+              the rest of it, drawn over the field's own text. */}
+          <div className="relative flex min-w-0 flex-1 items-center self-stretch">
+            <input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onFocus={(e) => {
+                setEditing(true);
+                e.target.select();
+              }}
+              onBlur={() => setEditing(false)}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                e.preventDefault();
+                setDraft(url ?? request?.url ?? "");
+                e.currentTarget.blur();
+              }}
+              placeholder="Search or enter an address"
+              aria-label="Address"
+              title={title ?? undefined}
+              spellCheck={false}
+              className={`h-full w-full min-w-0 bg-transparent text-[11px] outline-none placeholder:text-[var(--text-dim)] ${
+                shown ? "text-transparent" : "text-[var(--text-main)]"
+              }`}
+            />
+            {shown && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 flex min-w-0 items-center overflow-hidden whitespace-nowrap text-[11px]"
+              >
+                {/* The rest gives way first; the site only once the rest is gone. */}
+                <span className="max-w-full shrink-0 truncate text-[var(--text-main)]">{shown.site}</span>
+                <span className="min-w-0 truncate text-[var(--text-dim)]">{shown.rest}</span>
+              </span>
+            )}
+          </div>
+          {dark && (
+            <Tooltip content={darkenLightPages ? "Stop darkening light pages" : "Darken light pages"}>
+              <button
+                type="button"
+                aria-label="Darken light pages"
+                aria-pressed={darkenLightPages}
+                onClick={toggleDarkening}
+                className={`inline-flex size-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-active)] ${
+                  darkenLightPages ? "text-[var(--accent-blue)]" : "text-[var(--text-dim)] hover:text-[var(--text-main)]"
+                }`}
+              >
+                <Moon size={11} />
+              </button>
+            </Tooltip>
+          )}
+        </div>
+        <div role="group" aria-label="Page" className="flex shrink-0 items-center gap-0.5">
+          <Tooltip content="Save this page to the library">
+            <button
+              type="button"
+              aria-label="Save to library"
+              disabled={!hasPage}
+              onClick={() => {
+                api.browserPaneSavePage?.(kind).catch((e) => console.error("browser pane: save to library failed", e));
+              }}
+              className={toolbarButton()}
+            >
+              <Download size={13} />
+              <span className="hidden pr-0.5 text-[11px] leading-none @lg:inline">Save</span>
+            </button>
+          </Tooltip>
+          <Tooltip content="Open in your browser">
+            <button
+              type="button"
+              aria-label="Open in your browser"
+              disabled={!url}
+              onClick={() => {
+                if (url) api.openPath(url).catch((e) => console.error("browser pane: open in browser failed", e));
+              }}
+              className={toolbarButton()}
+            >
+              <ExternalLink size={13} />
+            </button>
+          </Tooltip>
+          <Tooltip content="Sign-ins and site data">
+            <button
+              type="button"
+              aria-label="Sign-ins and site data"
+              aria-pressed={importingCookies}
+              disabled={!hasPage}
+              onClick={() => setImportingCookies((open) => !open)}
+              className={toolbarButton(importingCookies)}
+            >
+              <Key size={13} />
+            </button>
+          </Tooltip>
+        </div>
+        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--border-main)]" />
         <Tooltip content="Close">
           <button
             type="button"
             aria-label={agent ? "Close agent browser" : kind === "maker" ? "Close integration maker" : "Close browser pane"}
             onClick={closePane}
-            className={iconButton}
+            className={toolbarButton()}
           >
-            <X size={12} />
+            <X size={14} />
           </button>
         </Tooltip>
       </form>
