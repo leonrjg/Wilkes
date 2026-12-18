@@ -410,13 +410,9 @@ async fn finish_download(
                 .map_err(|e| format!("Its article could not be saved: {e:#}"));
         }
         let name = file_name(&staged);
-        let (file, source) = (staged.clone(), url.clone());
-        tauri::async_runtime::spawn_blocking(move || {
-            wilkes_core::acquire::store_file_in_root(&root, &file, &name, None, &source)
-        })
-        .await
-        .map_err(|e| e.to_string())?
-        .map(|saved| PathBuf::from(saved.path))
+        wilkes_core::acquire::store_file_in_root(&root, &staged, &name, None, &url)
+            .await
+            .map(|saved| PathBuf::from(saved.path))
     }
     .await;
     clear_staging(&staged);

@@ -661,6 +661,7 @@ impl WilkesMcp {
             Some(max_download_bytes),
             "agent browser",
         )
+        .await
     }
 
     /// The service custom integrations are read and written through, the

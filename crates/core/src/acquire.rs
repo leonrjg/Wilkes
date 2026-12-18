@@ -550,7 +550,9 @@ pub async fn download_to_root(
             done: true,
         },
     );
-    store_in_root(root, &target, staged.path(), url.as_str()).map_err(DownloadError::from)
+    store_in_root(root, &target, staged.path(), url.as_str())
+        .await
+        .map_err(DownloadError::from)
 }
 
 /// Copy the file at `file` to `target` under `root`, unless its content is
@@ -565,24 +567,28 @@ pub async fn download_to_root(
 /// bytes came from.
 ///
 /// The file is read a buffer at a time, never whole: what reaches a root can
-/// be larger than there is memory to hold it.
-pub fn store_in_root(
+/// be larger than there is memory to hold it. Every buffer is awaited, so
+/// dropping the returned future stops a copy within one buffer, and a copy
+/// stopped partway leaves nothing behind.
+pub async fn store_in_root(
     root: &Path,
     target: &Path,
     file: &Path,
     source: &str,
 ) -> Result<DownloadResponse, String> {
-    let mut content = Content::of(file)?;
+    let mut content = Content::of(file).await?;
     let bytes = usize::try_from(content.len)
         .map_err(|_| format!("{} is too large to store", file.display()))?;
     // Same content under the same name is a no-op, not a clash: a caller that
     // fetches the same record twice — an acquisition retried after the import
     // failed, say — would otherwise leave a numbered copy per attempt.
-    if target.exists() {
-        let existing_len = std::fs::metadata(target)
-            .map_err(|error| format!("Failed to inspect {}: {error}", target.display()))?
-            .len();
-        if content.is_in(target, existing_len)? {
+    let existing_len = match tokio::fs::metadata(target).await {
+        Ok(metadata) => Some(metadata.len()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("Failed to inspect {}: {error}", target.display())),
+    };
+    if let Some(existing_len) = existing_len {
+        if content.is_in(target, existing_len).await? {
             tracing::info!(
                 source = %source,
                 path = %target.display(),
@@ -596,7 +602,7 @@ pub fn store_in_root(
             });
         }
     }
-    if let Some(existing) = find_file_with_content(root, target, &mut content)? {
+    if let Some(existing) = find_file_with_content(root, target, &mut content).await? {
         tracing::info!(
             source = %source,
             path = %existing.display(),
@@ -609,7 +615,7 @@ pub fn store_in_root(
             already_present: true,
         });
     }
-    let target = write_new(target, file)?;
+    let target = write_new(target, file).await?;
     tracing::info!(
         source = %source,
         path = %target.display(),
@@ -636,8 +642,9 @@ pub(crate) struct Content<'a> {
 }
 
 impl<'a> Content<'a> {
-    pub(crate) fn of(path: &'a Path) -> Result<Self, String> {
-        let len = std::fs::metadata(path)
+    pub(crate) async fn of(path: &'a Path) -> Result<Self, String> {
+        let len = tokio::fs::metadata(path)
+            .await
             .map_err(|error| format!("Failed to inspect {}: {error}", path.display()))?
             .len();
         Ok(Self {
@@ -647,31 +654,31 @@ impl<'a> Content<'a> {
         })
     }
 
-    fn digest(&mut self) -> Result<[u8; 32], String> {
+    async fn digest(&mut self) -> Result<[u8; 32], String> {
         if let Some(digest) = self.digest {
             return Ok(digest);
         }
-        let digest = file_digest(self.path)?;
+        let digest = file_digest(self.path).await?;
         self.digest = Some(digest);
         Ok(digest)
     }
 
     /// Whether `other`, which is `other_len` bytes long, holds exactly this
     /// content.
-    fn is_in(&mut self, other: &Path, other_len: u64) -> Result<bool, String> {
-        Ok(other_len == self.len && file_digest(other)? == self.digest()?)
+    async fn is_in(&mut self, other: &Path, other_len: u64) -> Result<bool, String> {
+        Ok(other_len == self.len && file_digest(other).await? == self.digest().await?)
     }
 }
 
 /// The SHA-256 of the file at `path`, read a buffer at a time.
-fn file_digest(path: &Path) -> Result<[u8; 32], String> {
-    use std::io::Read;
+async fn file_digest(path: &Path) -> Result<[u8; 32], String> {
+    use tokio::io::AsyncReadExt;
     let read_error = |error: std::io::Error| format!("Failed to read {}: {error}", path.display());
-    let mut file = std::fs::File::open(path).map_err(read_error)?;
+    let mut file = tokio::fs::File::open(path).await.map_err(read_error)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; BUFFER_BYTES];
     loop {
-        let read = match file.read(&mut buffer) {
+        let read = match file.read(&mut buffer).await {
             Ok(0) => break,
             Ok(read) => read,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -697,6 +704,44 @@ fn numbered(target: &Path, n: u32) -> PathBuf {
     target.with_file_name(format!("{stem} ({n}){extension}"))
 }
 
+/// A file being written into a root, removed when dropped unless it was
+/// finished. A partial file is no file: it would be found by name later, and
+/// its name would no longer be free. Dropping is how a cancelled copy ends,
+/// so this is the one place that cleans up after one, however it stopped.
+struct PartialFile {
+    path: PathBuf,
+    file: Option<tokio::fs::File>,
+}
+
+impl PartialFile {
+    fn file(&mut self) -> &mut tokio::fs::File {
+        self.file
+            .as_mut()
+            .expect("a partial file holds its handle until it is finished")
+    }
+
+    /// Keep the file: everything is written and flushed.
+    fn finish(mut self) -> PathBuf {
+        self.file = None;
+        std::mem::take(&mut self.path)
+    }
+}
+
+impl Drop for PartialFile {
+    fn drop(&mut self) {
+        // A finished file has given its handle and its path away.
+        if self.file.take().is_none() {
+            return;
+        }
+        if let Err(error) = std::fs::remove_file(&self.path) {
+            tracing::warn!(
+                path = %self.path.display(),
+                "a partly saved download could not be removed: {error}"
+            );
+        }
+    }
+}
+
 /// Copy the file at `file` under the first of `target`'s numbered names that
 /// is free, a buffer at a time, and return the name.
 ///
@@ -704,38 +749,54 @@ fn numbered(target: &Path, n: u32) -> PathBuf {
 /// finishing at once that both looked would both see the same name free, and
 /// the second write would replace the first's file. Creating it exclusively
 /// gives the name to exactly one of them, and the other moves on.
-fn write_new(target: &Path, file: &Path) -> Result<PathBuf, String> {
-    let source = std::fs::File::open(file)
-        .map_err(|error| format!("Failed to read {}: {error}", file.display()))?;
+async fn write_new(target: &Path, file: &Path) -> Result<PathBuf, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let read_error = |error: std::io::Error| format!("Failed to read {}: {error}", file.display());
+    let mut source = tokio::fs::File::open(file).await.map_err(read_error)?;
     for n in 1.. {
         let candidate = numbered(target, n);
-        let mut destination = match std::fs::OpenOptions::new()
+        // Created here rather than through tokio: a cancellation between the
+        // file appearing and its handle arriving would leave a file no guard
+        // knows about. Creating one is a single quick call; the copy is what
+        // takes time, and every buffer of it is awaited.
+        let destination = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&candidate)
         {
-            Ok(file) => file,
+            Ok(file) => tokio::fs::File::from_std(file),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
                 tracing::warn!(path = %candidate.display(), "download could not be saved: {error}");
                 return Err(format!("Failed to save {}: {error}", candidate.display()));
             }
         };
-        let mut reader = std::io::BufReader::with_capacity(BUFFER_BYTES, &source);
-        if let Err(error) = std::io::copy(&mut reader, &mut destination) {
-            tracing::warn!(path = %candidate.display(), "download could not be saved: {error}");
-            drop(destination);
-            // A partial file is no file: it would be found by name later, and
-            // its name would no longer be free.
-            if let Err(removal) = std::fs::remove_file(&candidate) {
-                tracing::warn!(
-                    path = %candidate.display(),
-                    "a partly saved download could not be removed: {removal}"
-                );
+        let mut partial = PartialFile {
+            path: candidate,
+            file: Some(destination),
+        };
+        let save_error = |path: &Path, error: std::io::Error| {
+            tracing::warn!(path = %path.display(), "download could not be saved: {error}");
+            format!("Failed to save {}: {error}", path.display())
+        };
+        let mut buffer = vec![0u8; BUFFER_BYTES];
+        loop {
+            let read = match source.read(&mut buffer).await {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(read_error(error)),
+            };
+            if let Err(error) = partial.file().write_all(&buffer[..read]).await {
+                return Err(save_error(&partial.path, error));
             }
-            return Err(format!("Failed to save {}: {error}", candidate.display()));
         }
-        return Ok(candidate);
+        // A tokio file writes in the background; this is where the last
+        // write either lands or reports why it did not.
+        if let Err(error) = partial.file().flush().await {
+            return Err(save_error(&partial.path, error));
+        }
+        return Ok(partial.finish());
     }
     unreachable!("some numbered name is free")
 }
@@ -745,7 +806,7 @@ fn write_new(target: &Path, file: &Path) -> Result<PathBuf, String> {
 /// keeps. The name is made fit for the library as a fetched one is: the
 /// mirrors' provenance markers come off and it is cut to what the filesystem
 /// allows. `max_bytes` is the caller's size limit, if it has one.
-pub fn store_file_in_root(
+pub async fn store_file_in_root(
     root: &Path,
     file: &Path,
     name: &str,
@@ -758,7 +819,8 @@ pub fn store_file_in_root(
             root.display()
         ));
     }
-    let size = std::fs::metadata(file)
+    let size = tokio::fs::metadata(file)
+        .await
         .map_err(|error| format!("Failed to inspect the download: {error}"))?
         .len();
     if let Some(max) = max_bytes.filter(|max| size > *max) {
@@ -769,30 +831,30 @@ pub fn store_file_in_root(
     }
     let named = wilkes_path::sanitize_file_name(&strip_source_markers(name))
         .map_err(|error| format!("Download filename is unusable: {error}"))?;
-    store_in_root(root, &root.join(named), file, source)
+    store_in_root(root, &root.join(named), file, source).await
 }
 
 /// Find an existing regular file with exactly the downloaded content. Size is
 /// the cheap prefilter; SHA-256 is only computed for equal-size candidates.
 /// Symlinked directories are not followed, keeping the search inside `root`.
-pub(crate) fn find_file_with_content(
+pub(crate) async fn find_file_with_content(
     root: &Path,
     target: &Path,
-    content: &mut Content,
+    content: &mut Content<'_>,
 ) -> Result<Option<PathBuf>, String> {
     let mut directories = vec![root.to_path_buf()];
 
     while let Some(directory) = directories.pop() {
-        let entries = std::fs::read_dir(&directory)
+        let mut entries = tokio::fs::read_dir(&directory)
+            .await
             .map_err(|error| format!("Failed to inspect {}: {error}", directory.display()))?;
-        for entry in entries {
-            let entry = entry.map_err(|error| {
-                format!(
-                    "Failed to inspect an entry in {}: {error}",
-                    directory.display()
-                )
-            })?;
-            let file_type = entry.file_type().map_err(|error| {
+        while let Some(entry) = entries.next_entry().await.map_err(|error| {
+            format!(
+                "Failed to inspect an entry in {}: {error}",
+                directory.display()
+            )
+        })? {
+            let file_type = entry.file_type().await.map_err(|error| {
                 format!("Failed to inspect {}: {error}", entry.path().display())
             })?;
             if file_type.is_dir() {
@@ -805,8 +867,9 @@ pub(crate) fn find_file_with_content(
             let path = entry.path();
             let metadata = entry
                 .metadata()
+                .await
                 .map_err(|error| format!("Failed to inspect {}: {error}", path.display()))?;
-            if content.is_in(&path, metadata.len())? {
+            if content.is_in(&path, metadata.len()).await? {
                 return Ok(Some(path));
             }
         }
@@ -881,7 +944,8 @@ pub(crate) async fn acquire_plan(
                 &name,
                 Some(max_download_bytes),
                 &download.url,
-            )?;
+            )
+            .await?;
             Ok(AcquiredFiles {
                 folder: None,
                 files: vec![file],
@@ -955,12 +1019,7 @@ async fn run_into_root(
     };
     let mut files = Vec::with_capacity(named.len());
     for (path, safe) in named {
-        files.push(store_in_root(
-            root,
-            &destination.join(safe),
-            path,
-            &run.program,
-        )?);
+        files.push(store_in_root(root, &destination.join(safe), path, &run.program).await?);
     }
     tracing::info!(program = %run.program, files = files.len(), "manifest program finished");
     Ok(AcquiredFiles { folder, files })
@@ -1784,24 +1843,24 @@ mod tests {
         assert!(Path::new(&saved.path).exists());
     }
 
-    #[test]
-    fn a_taken_name_is_numbered_before_its_extension() {
+    #[tokio::test]
+    async fn a_taken_name_is_numbered_before_its_extension() {
         let root = tempdir().unwrap();
         let paper = root.path().join("paper.epub");
-        assert_eq!(write_new(&paper, staged(b"1").path()).unwrap(), paper);
+        assert_eq!(write_new(&paper, staged(b"1").path()).await.unwrap(), paper);
         assert_eq!(
-            write_new(&paper, staged(b"2").path()).unwrap(),
+            write_new(&paper, staged(b"2").path()).await.unwrap(),
             root.path().join("paper (2).epub")
         );
         assert_eq!(
-            write_new(&paper, staged(b"3").path()).unwrap(),
+            write_new(&paper, staged(b"3").path()).await.unwrap(),
             root.path().join("paper (3).epub")
         );
         assert_eq!(std::fs::read(&paper).unwrap(), b"1");
         let readme = root.path().join("README");
         std::fs::write(&readme, b"").unwrap();
         assert_eq!(
-            write_new(&readme, staged(b"x").path()).unwrap(),
+            write_new(&readme, staged(b"x").path()).await.unwrap(),
             root.path().join("README (2)")
         );
     }
@@ -1819,7 +1878,17 @@ mod tests {
                 std::thread::spawn(move || {
                     barrier.wait();
                     let file = staged(&[i; 64]);
-                    store_in_root(&root, &root.join("paper.pdf"), file.path(), "test").unwrap()
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(store_in_root(
+                            &root,
+                            &root.join("paper.pdf"),
+                            file.path(),
+                            "test",
+                        ))
+                        .unwrap()
                 })
             })
             .collect();
@@ -1840,8 +1909,8 @@ mod tests {
 
     /// What the browser downloaded is stored by the same rules as a fetch:
     /// a library name, the size limit, and no second copy.
-    #[test]
-    fn a_file_the_browser_downloaded_is_stored_like_a_fetch() {
+    #[tokio::test]
+    async fn a_file_the_browser_downloaded_is_stored_like_a_fetch() {
         let root = tempdir().unwrap();
         let staging = tempdir().unwrap();
         let file = staging.path().join("download");
@@ -1854,6 +1923,7 @@ mod tests {
             Some(1024),
             "test",
         )
+        .await
         .unwrap();
         assert_eq!(
             saved.path,
@@ -1861,17 +1931,21 @@ mod tests {
         );
         assert!(!saved.already_present);
 
-        let again = store_file_in_root(root.path(), &file, "other.pdf", None, "test").unwrap();
+        let again = store_file_in_root(root.path(), &file, "other.pdf", None, "test")
+            .await
+            .unwrap();
         assert!(again.already_present);
         assert_eq!(again.path, saved.path);
 
-        let error = store_file_in_root(root.path(), &file, "big.pdf", Some(4), "test").unwrap_err();
+        let error = store_file_in_root(root.path(), &file, "big.pdf", Some(4), "test")
+            .await
+            .unwrap_err();
         assert!(error.contains("exceeds"), "{error}");
         assert!(!root.path().join("big.pdf").exists());
     }
 
-    #[test]
-    fn download_content_check_finds_equal_file_under_a_different_name() {
+    #[tokio::test]
+    async fn download_content_check_finds_equal_file_under_a_different_name() {
         let dir = tempdir().unwrap();
         let nested = dir.path().join("papers");
         std::fs::create_dir(&nested).unwrap();
@@ -1880,47 +1954,111 @@ mod tests {
         std::fs::write(dir.path().join("same-size.pdf"), b"other text").unwrap();
 
         let file = staged(b"same paper");
-        let mut content = Content::of(file.path()).unwrap();
+        let mut content = Content::of(file.path()).await.unwrap();
         let found =
             find_file_with_content(dir.path(), &dir.path().join("new-name.pdf"), &mut content)
+                .await
                 .unwrap();
 
         assert_eq!(found, Some(existing));
     }
 
-    #[test]
-    fn download_content_check_ignores_target_and_different_content() {
+    #[tokio::test]
+    async fn download_content_check_ignores_target_and_different_content() {
         let dir = tempdir().unwrap();
         let target = dir.path().join("new-name.pdf");
         std::fs::write(&target, b"same paper").unwrap();
         std::fs::write(dir.path().join("other.pdf"), b"other text").unwrap();
 
         let file = staged(b"same paper");
-        let mut content = Content::of(file.path()).unwrap();
-        let found = find_file_with_content(dir.path(), &target, &mut content).unwrap();
+        let mut content = Content::of(file.path()).await.unwrap();
+        let found = find_file_with_content(dir.path(), &target, &mut content)
+            .await
+            .unwrap();
 
         assert_eq!(found, None);
     }
 
     /// A file is hashed only once something in the root is its size: a large
     /// download with no file of its size beside it is read once, to copy it.
-    #[test]
-    fn download_content_check_hashes_only_for_a_file_of_equal_size() {
+    #[tokio::test]
+    async fn download_content_check_hashes_only_for_a_file_of_equal_size() {
         let dir = tempdir().unwrap();
         std::fs::write(dir.path().join("shorter.pdf"), b"short").unwrap();
         let file = staged(b"same paper");
-        let mut content = Content::of(file.path()).unwrap();
+        let mut content = Content::of(file.path()).await.unwrap();
 
-        let found =
-            find_file_with_content(dir.path(), &dir.path().join("new.pdf"), &mut content).unwrap();
+        let found = find_file_with_content(dir.path(), &dir.path().join("new.pdf"), &mut content)
+            .await
+            .unwrap();
 
         assert_eq!(found, None);
         assert_eq!(content.digest, None);
     }
 
+    /// A copy dropped partway takes its partial file with it.
+    #[tokio::test]
+    async fn a_dropped_copy_leaves_no_partial_file() {
+        let root = tempdir().unwrap();
+        let target = root.path().join("large.cbz");
+        let file = staged(&vec![7u8; BUFFER_BYTES * 4]);
+        let mut copy = Box::pin(write_new(&target, file.path()));
+        // Poll until the destination exists, which is mid-copy: a copy that
+        // has created its file but not yet returned it.
+        let mut started = false;
+        for _ in 0..10_000 {
+            let polled = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(std::future::Future::poll(copy.as_mut(), cx))
+            })
+            .await;
+            if polled.is_ready() {
+                break;
+            }
+            if target.exists() {
+                started = true;
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(started, "the copy finished before it could be dropped");
+        drop(copy);
+        assert!(!target.exists());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    /// Cancelling a store of a file far larger than one buffer ends well
+    /// inside the time a cancellation may take.
+    #[tokio::test]
+    async fn cancelling_a_large_store_ends_at_once_and_leaves_nothing() {
+        let root = tempdir().unwrap();
+        let target = root.path().join("large.cbz");
+        let file = staged(&vec![7u8; BUFFER_BYTES * 64]);
+        let path = file.path().to_path_buf();
+        let store = {
+            let root = root.path().to_path_buf();
+            let target = target.clone();
+            tokio::spawn(async move { store_in_root(&root, &target, &path, "test").await })
+        };
+        // The test's runtime has one thread, so the store moves only while
+        // this yields: once its file exists, it is mid-copy.
+        while !target.exists() {
+            assert!(
+                !store.is_finished(),
+                "the store ended before it began copying"
+            );
+            tokio::task::yield_now().await;
+        }
+        let cancelled = std::time::Instant::now();
+        store.abort();
+        let outcome = store.await;
+        assert!(cancelled.elapsed() < std::time::Duration::from_secs(1));
+        assert!(outcome.unwrap_err().is_cancelled());
+        assert!(!target.exists());
+    }
+
     /// A file larger than one copy buffer arrives whole, byte for byte.
-    #[test]
-    fn a_file_larger_than_the_buffer_is_stored_whole() {
+    #[tokio::test]
+    async fn a_file_larger_than_the_buffer_is_stored_whole() {
         let root = tempdir().unwrap();
         let bytes: Vec<u8> = (0..BUFFER_BYTES * 2 + 17)
             .map(|i| (i % 251) as u8)
@@ -1933,6 +2071,7 @@ mod tests {
             file.path(),
             "test",
         )
+        .await
         .unwrap();
 
         assert_eq!(saved.bytes, bytes.len());
@@ -1943,6 +2082,7 @@ mod tests {
             file.path(),
             "test",
         )
+        .await
         .unwrap();
         assert!(again.already_present);
     }
