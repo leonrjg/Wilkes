@@ -818,9 +818,7 @@ pub(crate) async fn acquire_plan(
                 files: vec![file],
             })
         }
-        DownloadPlan::Run(run) => {
-            run_into_root(root, &run, name, saved_as, allowed).await
-        }
+        DownloadPlan::Run(run) => run_into_root(root, &run, name, saved_as, allowed).await,
     }
 }
 
