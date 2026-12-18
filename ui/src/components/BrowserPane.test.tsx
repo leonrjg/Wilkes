@@ -8,6 +8,7 @@ vi.mock("../services", () => ({
     browserPaneSetBounds: vi.fn(() => Promise.resolve()),
     browserPaneSetVisible: vi.fn(() => Promise.resolve()),
     browserPaneSetDarkFilter: vi.fn(() => Promise.resolve()),
+    browserPaneSetZoom: vi.fn(() => Promise.resolve()),
     browserPaneStep: vi.fn(() => Promise.resolve()),
     browserPaneClearData: vi.fn(() => Promise.resolve()),
     browserPaneSavePage: vi.fn(() => Promise.resolve()),
@@ -21,10 +22,10 @@ vi.mock("../services", () => ({
 vi.mock("../lib/utils/dialog", () => ({ confirmDialog: vi.fn(() => Promise.resolve(true)) }));
 
 import { api } from "../services";
-import { useAgentBrowserStore, useBrowserStore } from "../stores/useBrowserStore";
+import { steppedZoom, useAgentBrowserStore, useBrowserStore } from "../stores/useBrowserStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import type { Settings } from "../lib/types";
-import BrowserPane, { addressFrom, addressParts } from "./BrowserPane";
+import BrowserPane, { addressFrom, addressParts, zoomFactor } from "./BrowserPane";
 
 describe("BrowserPane", () => {
   beforeAll(() => {
@@ -45,6 +46,7 @@ describe("BrowserPane", () => {
       holdCount: 0,
       held: false,
       darkenLightPages: true,
+      zoom: "fit",
       finding: false,
       findRequests: 0,
       hoveredLink: null,
@@ -267,6 +269,56 @@ describe("BrowserPane", () => {
     });
     fireEvent.click(screen.getByLabelText("Save to library"));
     expect(api.browserPaneSavePage).toHaveBeenCalled();
+  });
+
+  it("fits a full-size page into the pane by default, and switches to actual size and zooms", async () => {
+    const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      { x: 0, y: 0, left: 0, top: 0, width: 640, height: 480, right: 640, bottom: 480, toJSON: () => ({}) } as DOMRect,
+    );
+    useBrowserStore.setState({ request: { url: "https://example.org/" }, url: "https://example.org/" });
+    await act(async () => {
+      render(<BrowserPane />);
+    });
+    // A browser window's 1280 pixels, in a pane half as wide.
+    expect(api.browserPaneSetZoom).toHaveBeenLastCalledWith("user", 0.5);
+    const fit = screen.getByLabelText("Fit page width");
+    expect(fit.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      fireEvent.click(fit);
+    });
+    expect(api.browserPaneSetZoom).toHaveBeenLastCalledWith("user", 1);
+    expect(fit.textContent).toBe("100%");
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Zoom in"));
+    });
+    expect(api.browserPaneSetZoom).toHaveBeenLastCalledWith("user", 1.1);
+    await act(async () => {
+      fireEvent.click(fit);
+    });
+    expect(api.browserPaneSetZoom).toHaveBeenLastCalledWith("user", 0.5);
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Zoom out"));
+    });
+    // Out from where fitting left it.
+    expect(api.browserPaneSetZoom).toHaveBeenLastCalledWith("user", 0.33);
+    measure.mockRestore();
+  });
+
+  it("fits a browser window's width, never above a page's own size or below the least zoom", () => {
+    expect(zoomFactor("fit", 640)).toBe(0.5);
+    expect(zoomFactor("fit", 2000)).toBe(1);
+    expect(zoomFactor("fit", 100)).toBe(0.25);
+    expect(zoomFactor("fit", 0)).toBeNull();
+    expect(zoomFactor(1.25, 640)).toBe(1.25);
+  });
+
+  it("steps the zoom through a browser's steps, staying put at either end", () => {
+    expect(steppedZoom(1, "in")).toBe(1.1);
+    expect(steppedZoom(1, "out")).toBe(0.9);
+    expect(steppedZoom(0.42, "in")).toBe(0.5);
+    expect(steppedZoom(0.42, "out")).toBe(0.33);
+    expect(steppedZoom(3, "in")).toBe(3);
+    expect(steppedZoom(0.25, "out")).toBe(0.25);
   });
 
   it("splits a web address into its site and the rest", () => {

@@ -10,11 +10,11 @@
 // also the integration maker's browser (`kind="maker"`), where a site's
 // elements are picked; closing it there closes the maker.
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Cpu, Download, ExternalLink, Globe, Key, Loader, Lock, Moon, RotateCw, Unlock, X } from "react-feather";
+import { ArrowLeft, ArrowRight, Cpu, Download, ExternalLink, Globe, Key, Loader, Lock, Moon, RotateCw, Unlock, X, ZoomIn, ZoomOut } from "react-feather";
 import { Tooltip } from "@leonrjg/wilkes-reader";
 import { api } from "../services";
 import type { BrowserPaneKind, BrowserStep, PaneBounds, RgbColor } from "../services/api";
-import { browserStoreFor, useBrowserStore } from "../stores/useBrowserStore";
+import { browserStoreFor, steppedZoom, useBrowserStore, ZOOM_STEPS, type BrowserZoom } from "../stores/useBrowserStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { darkPageFilter } from "../lib/darkPages";
 import CookieImportStrip from "./CookieImportStrip";
@@ -40,6 +40,22 @@ function sameBounds(a: PaneBounds, b: PaneBounds) {
 }
 
 const SEARCH = "https://www.google.com/search?q=";
+
+/** The width a fitted page is laid out at: a browser window's, the width the
+ *  agent's pane browses at unwatched (`UNSEEN_SIZE` in the shell). */
+const FIT_WIDTH = 1280;
+/** The least zoom: the pane's first step, which the shell accepts. */
+const MIN_ZOOM = ZOOM_STEPS[0];
+
+/** The zoom a pane `width` pixels wide shows pages at: a number as it is,
+ *  `"fit"` whatever scales a browser window's width into the pane -- never
+ *  above a page's own size, so a wide pane does not blow pages up. Null until
+ *  the pane has a width to fit. */
+export function zoomFactor(zoom: BrowserZoom, width: number): number | null {
+  if (zoom !== "fit") return zoom;
+  if (width <= 0) return null;
+  return Math.max(MIN_ZOOM, Math.min(1, Math.floor((width / FIT_WIDTH) * 100) / 100));
+}
 
 /** Whether `input`, which has no scheme, starts with a host: a name with a
  *  dot and a top-level domain (`arxiv.org`, `en.wikipedia.org/wiki/EDSAC`),
@@ -125,6 +141,10 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
   const [draft, setDraft] = useState(request?.url ?? "");
   const [editing, setEditing] = useState(false);
   const [importingCookies, setImportingCookies] = useState(false);
+  const zoom = useStore((s) => s.zoom);
+  const setZoom = useStore((s) => s.setZoom);
+  const [stageWidth, setStageWidth] = useState(0);
+  const factor = zoomFactor(zoom, stageWidth);
 
   useEffect(() => {
     if (!editing && url) setDraft(url);
@@ -137,10 +157,12 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
     const element = stage.current;
     if (!element) return;
     let last = boundsOf(element);
+    setStageWidth(last.width);
     let frame = requestAnimationFrame(function follow() {
       const next = boundsOf(element);
       if (!sameBounds(last, next)) {
         last = next;
+        setStageWidth(next.width);
         api.browserPaneSetBounds?.(kind, next).catch((e) => console.error("browser pane: move failed", e));
       }
       frame = requestAnimationFrame(follow);
@@ -193,10 +215,20 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
     api.browserPaneSetDarkFilter?.(kind, darkFilter).catch((e) => console.error("browser pane: could not set the dark filter", e));
   }, [darkFilter, kind]);
 
+  // Held by the shell too, for a webview yet to be made. A fitted page
+  // follows the pane's width as it is resized.
+  useEffect(() => {
+    if (factor === null) return;
+    api.browserPaneSetZoom?.(kind, factor).catch((e) => console.error("browser pane: could not zoom", e));
+  }, [factor, kind]);
+
   useEffect(() => {
     if (!created.current) return;
     api.browserPaneSetVisible?.(kind, !held).catch((e) => console.error("browser pane: could not step aside", e));
   }, [held, kind]);
+
+  const zoomBy = (direction: "in" | "out") => setZoom(steppedZoom(factor ?? 1, direction));
+  const percent = `${Math.round((factor ?? 1) * 100)}%`;
 
   const step = (to: BrowserStep) =>
     api.browserPaneStep?.(kind, to).catch((e) => console.error(`browser pane: ${to} failed`, e));
@@ -321,6 +353,51 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
               </button>
             </Tooltip>
           )}
+        </div>
+        {/* Fitted, a page is laid out as a full-size browser window shows it
+            and scaled into the pane; at actual size or a zoom of the user's,
+            a page wider than the pane scrolls sideways. */}
+        <div role="group" aria-label="Zoom" className="flex shrink-0 items-center">
+          <Tooltip content="Zoom out">
+            <button
+              type="button"
+              aria-label="Zoom out"
+              disabled={!hasPage || (factor ?? 1) <= MIN_ZOOM}
+              onClick={() => zoomBy("out")}
+              className={toolbarButton()}
+            >
+              <ZoomOut size={13} />
+            </button>
+          </Tooltip>
+          <Tooltip
+            content={
+              zoom === "fit"
+                ? `Fitting the page's full width, at ${percent}. Click for actual size.`
+                : "Fit the page's full width into the pane"
+            }
+          >
+            <button
+              type="button"
+              aria-label="Fit page width"
+              aria-pressed={zoom === "fit"}
+              disabled={!hasPage}
+              onClick={() => setZoom(zoom === "fit" ? 1 : "fit")}
+              className={`${toolbarButton(zoom === "fit")} min-w-9 text-[10px] font-medium tabular-nums leading-none`}
+            >
+              {zoom === "fit" ? "Fit" : percent}
+            </button>
+          </Tooltip>
+          <Tooltip content="Zoom in">
+            <button
+              type="button"
+              aria-label="Zoom in"
+              disabled={!hasPage || (factor ?? 1) >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+              onClick={() => zoomBy("in")}
+              className={toolbarButton()}
+            >
+              <ZoomIn size={13} />
+            </button>
+          </Tooltip>
         </div>
         <div role="group" aria-label="Page" className="flex shrink-0 items-center gap-0.5">
           <Tooltip content="Save this page to the library">

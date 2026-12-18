@@ -194,6 +194,40 @@ impl DarkFilters {
     }
 }
 
+/// The zoom each pane shows its pages at, keyed by the pane's label; a pane
+/// without an entry is at 1, a page's own size. The page decides it -- fitting
+/// a browser window's width into the pane, or a size the user chose -- and the
+/// shell holds it, so a pane made or shown again is put back at it.
+#[derive(Default)]
+pub struct Zooms(Mutex<HashMap<String, f64>>);
+
+impl Zooms {
+    fn get(&self, pane: &PaneId) -> f64 {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&pane.label())
+            .copied()
+            .unwrap_or(1.0)
+    }
+
+    fn set(&self, pane: &PaneId, factor: f64) {
+        self.0.lock().unwrap().insert(pane.label(), factor);
+    }
+}
+
+/// The zooms a pane may be set to: a quarter of a page's size to five times it.
+const ZOOM_RANGE: std::ops::RangeInclusive<f64> = 0.25..=5.0;
+
+fn zoom(webview: &Webview, factor: f64) -> Result<(), String> {
+    webview.set_zoom(factor).map_err(|e| e.to_string())
+}
+
+/// Put `pane` back at the zoom held for it.
+fn restore_zoom(app: &AppHandle, webview: &Webview, pane: &PaneId) -> Result<(), String> {
+    zoom(webview, app.state::<Zooms>().get(pane))
+}
+
 /// The script that darkens the page in view, or stops darkening it. It judges
 /// the page once its markup is in: a page whose own background is dark is
 /// already in dark mode. The filter is the one the reader's pages are drawn
@@ -599,8 +633,11 @@ pub(crate) fn create_pane(
     let webview = window
         .add_child(builder, position, size)
         .map_err(|e| e.to_string())?;
-    if bounds.is_none() {
-        webview.hide().map_err(|e| e.to_string())?;
+    match bounds {
+        // Shown: at the zoom the page asked for. Unseen, the agent's is at a
+        // page's own size, so it lays pages out at a browser window's width.
+        Some(_) => restore_zoom(&app, &webview, pane)?,
+        None => webview.hide().map_err(|e| e.to_string())?,
     }
     crate::browser_find::listen_for_find_key(&webview, &app, pane);
     crate::browser_hover::listen_for_hover(&webview, &app, pane);
@@ -639,6 +676,9 @@ pub async fn browser_pane_show(
             webview.navigate(url).map_err(|e| e.to_string())?;
         }
         place(&webview, &bounds)?;
+        // The agent's may have been put back at a page's own size to browse
+        // unwatched.
+        restore_zoom(window.app_handle(), &webview, &PaneId::of(&window, kind)?)?;
         return webview.show().map_err(|e| e.to_string());
     }
     let Some(url) = url else {
@@ -682,6 +722,29 @@ pub async fn browser_pane_set_dark_filter(
     }
     window.app_handle().state::<DarkFilters>().set(&id, filter);
     Ok(())
+}
+
+/// The zoom the calling window's pane shows pages at. Held for a pane yet to
+/// be made, and applied to the one in view.
+#[tauri::command]
+pub async fn browser_pane_set_zoom(
+    window: Window,
+    kind: PaneKind,
+    factor: f64,
+) -> Result<(), String> {
+    if !ZOOM_RANGE.contains(&factor) {
+        return Err(format!(
+            "A zoom of {factor} is outside {} to {}",
+            ZOOM_RANGE.start(),
+            ZOOM_RANGE.end()
+        ));
+    }
+    let id = PaneId::of(&window, kind)?;
+    window.app_handle().state::<Zooms>().set(&id, factor);
+    match pane(&window, kind) {
+        Ok(webview) => zoom(&webview, factor),
+        Err(_) => Ok(()),
+    }
 }
 
 /// Step aside while the page needs the pointer: a native view takes every
@@ -848,6 +911,16 @@ mod tests {
         assert_eq!(filters.get(&PaneId::agent()), None);
         filters.set(&user("main"), None);
         assert_eq!(filters.get(&user("main")), None);
+    }
+
+    #[test]
+    fn the_zoom_is_held_per_pane_and_a_page_s_own_size_until_set() {
+        let zooms = Zooms::default();
+        assert_eq!(zooms.get(&user("main")), 1.0);
+        zooms.set(&user("main"), 0.5);
+        assert_eq!(zooms.get(&user("main")), 0.5);
+        assert_eq!(zooms.get(&user("document")), 1.0);
+        assert_eq!(zooms.get(&PaneId::agent()), 1.0);
     }
 
     #[test]

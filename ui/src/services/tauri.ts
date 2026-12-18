@@ -622,6 +622,10 @@ export class TauriSearchApi implements SearchApi {
     return invoke("browser_pane_set_dark_filter", { kind, filter });
   }
 
+  async browserPaneSetZoom(kind: BrowserPaneKind, factor: number): Promise<void> {
+    return invoke("browser_pane_set_zoom", { kind, factor });
+  }
+
   async browserPaneStep(kind: BrowserPaneKind, step: BrowserStep): Promise<void> {
     return invoke("browser_pane_step", { kind, step });
   }

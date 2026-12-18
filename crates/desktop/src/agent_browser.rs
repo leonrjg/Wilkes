@@ -549,11 +549,13 @@ impl DesktopAgentBrowser {
         // narrow dock: a site lays out for that, and its narrow layout can
         // leave out what its wide one shows (Substack drops its posts'
         // subtitles below 600 pixels). Nobody watching, it is a browser
-        // window's size again.
+        // window's size again, at a page's own size: zoomed out to fit a
+        // narrow dock, it would lay pages out wider than a browser window.
         if !self.state().watched.load(Ordering::Relaxed) {
             webview
                 .set_size(crate::browser_pane::UNSEEN_SIZE)
                 .map_err(|e| e.to_string())?;
+            webview.set_zoom(1.0).map_err(|e| e.to_string())?;
         }
         *self.state().page.lock().unwrap() = PageState::default();
         *self.state().opened.lock().unwrap() = Some(url.clone());

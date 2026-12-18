@@ -12,6 +12,24 @@ export interface BrowserDownload {
   reason?: string;
 }
 
+/** How big the pane shows pages: `"fit"` lays them out at a browser window's
+ *  width and scales that into the pane, so a page looks as it does full size;
+ *  a number is a zoom the user chose, 1 being a page's own size, where a page
+ *  wider than the pane scrolls sideways. */
+export type BrowserZoom = "fit" | number;
+
+/** The zooms the pane steps through, as a browser's do. */
+export const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+/** The zoom a step in or out of `current` lands on, or `current` at either end. */
+export function steppedZoom(current: number, direction: "in" | "out"): number {
+  const next =
+    direction === "in"
+      ? ZOOM_STEPS.find((step) => step > current + 0.005)
+      : [...ZOOM_STEPS].reverse().find((step) => step < current - 0.005);
+  return next ?? current;
+}
+
 /** An address the app asked the pane to show. A new object per request, so
  *  following the same link twice navigates twice. */
 export interface BrowserRequest {
@@ -36,6 +54,8 @@ interface BrowserStore {
    *  own. On by default; the pane's own switch, for a page the lightness check
    *  misjudges. */
   darkenLightPages: boolean;
+  /** How big pages show: fitted to the pane by default. */
+  zoom: BrowserZoom;
   /** This session's downloads, newest first, until cleared. */
   downloads: BrowserDownload[];
   /** The link the pointer is over in the page, for the pane's status line. */
@@ -55,6 +75,7 @@ interface BrowserStore {
    *  release callback is called (idempotent). */
   acquireHold: () => () => void;
   toggleDarkening: () => void;
+  setZoom: (zoom: BrowserZoom) => void;
   clearDownloads: () => void;
   closeFind: () => void;
 }
@@ -74,6 +95,7 @@ const createBrowserStore = () => create<BrowserStore>((set, get) => ({
   holdCount: 0,
   held: false,
   darkenLightPages: true,
+  zoom: "fit",
   downloads: [],
   hoveredLink: null,
   finding: false,
@@ -150,6 +172,7 @@ const createBrowserStore = () => create<BrowserStore>((set, get) => ({
     };
   },
   toggleDarkening: () => set((state) => ({ darkenLightPages: !state.darkenLightPages })),
+  setZoom: (zoom) => set({ zoom }),
   clearDownloads: () => set({ downloads: [] }),
   closeFind: () => set({ finding: false }),
 }));

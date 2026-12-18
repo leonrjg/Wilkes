@@ -264,6 +264,9 @@ export interface SearchApi {
   browserPaneSetVisible?(kind: BrowserPaneKind, visible: boolean): Promise<void>;
   /** The CSS filter light pages in the pane are darkened with; null stops. */
   browserPaneSetDarkFilter?(kind: BrowserPaneKind, filter: string | null): Promise<void>;
+  /** The zoom the pane shows pages at: 1 is a page's own size. Held for a
+   *  pane yet to be made. */
+  browserPaneSetZoom?(kind: BrowserPaneKind, factor: number): Promise<void>;
   browserPaneStep?(kind: BrowserPaneKind, step: BrowserStep): Promise<void>;
   browserPaneClearData?(kind: BrowserPaneKind): Promise<void>;
   /** Save what the pane is showing into the library root, as a download. */

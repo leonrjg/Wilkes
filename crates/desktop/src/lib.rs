@@ -364,6 +364,7 @@ pub fn run() {
         .on_menu_event(menu::dispatch)
         .manage(NativeOpenState::default())
         .manage(browser_pane::DarkFilters::default())
+        .manage(browser_pane::Zooms::default())
         .manage(browser_pane::Downloads::default())
         .manage(browser_pane::PageSaves::default())
         .manage(agent_browser::AgentState::default())
@@ -638,6 +639,7 @@ pub fn run() {
             browser_pane::browser_pane_set_bounds,
             browser_pane::browser_pane_set_visible,
             browser_pane::browser_pane_set_dark_filter,
+            browser_pane::browser_pane_set_zoom,
             browser_pane::browser_pane_step,
             browser_pane::browser_pane_clear_data,
             browser_pane::browser_pane_save_page,
