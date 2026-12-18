@@ -141,6 +141,7 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
   const [draft, setDraft] = useState(request?.url ?? "");
   const [editing, setEditing] = useState(false);
   const [importingCookies, setImportingCookies] = useState(false);
+  const [zooming, setZooming] = useState(false);
   const zoom = useStore((s) => s.zoom);
   const setZoom = useStore((s) => s.setZoom);
   const [stageWidth, setStageWidth] = useState(0);
@@ -338,6 +339,24 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
               </span>
             )}
           </div>
+          {/* How the page is shown -- its zoom and, in dark mode, darkening --
+              sits in the field, as a browser's zoom indicator does; the zoom's
+              controls open in a strip under the bar. */}
+          {hasPage && (
+            <Tooltip content={zoom === "fit" ? `Fitting the page's full width, at ${percent}` : `Zoom: ${percent}`}>
+              <button
+                type="button"
+                aria-label="Page zoom"
+                aria-expanded={zooming}
+                onClick={() => setZooming((open) => !open)}
+                className={`inline-flex h-5 shrink-0 items-center rounded px-1 text-[10px] font-medium tabular-nums leading-none transition-colors hover:bg-[var(--bg-active)] ${
+                  zooming ? "text-[var(--accent-blue)]" : "text-[var(--text-dim)] hover:text-[var(--text-main)]"
+                }`}
+              >
+                {zoom === "fit" ? "Fit" : percent}
+              </button>
+            </Tooltip>
+          )}
           {dark && (
             <Tooltip content={darkenLightPages ? "Stop darkening light pages" : "Darken light pages"}>
               <button
@@ -353,51 +372,6 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
               </button>
             </Tooltip>
           )}
-        </div>
-        {/* Fitted, a page is laid out as a full-size browser window shows it
-            and scaled into the pane; at actual size or a zoom of the user's,
-            a page wider than the pane scrolls sideways. */}
-        <div role="group" aria-label="Zoom" className="flex shrink-0 items-center">
-          <Tooltip content="Zoom out">
-            <button
-              type="button"
-              aria-label="Zoom out"
-              disabled={!hasPage || (factor ?? 1) <= MIN_ZOOM}
-              onClick={() => zoomBy("out")}
-              className={toolbarButton()}
-            >
-              <ZoomOut size={13} />
-            </button>
-          </Tooltip>
-          <Tooltip
-            content={
-              zoom === "fit"
-                ? `Fitting the page's full width, at ${percent}. Click for actual size.`
-                : "Fit the page's full width into the pane"
-            }
-          >
-            <button
-              type="button"
-              aria-label="Fit page width"
-              aria-pressed={zoom === "fit"}
-              disabled={!hasPage}
-              onClick={() => setZoom(zoom === "fit" ? 1 : "fit")}
-              className={`${toolbarButton(zoom === "fit")} min-w-9 text-[10px] font-medium tabular-nums leading-none`}
-            >
-              {zoom === "fit" ? "Fit" : percent}
-            </button>
-          </Tooltip>
-          <Tooltip content="Zoom in">
-            <button
-              type="button"
-              aria-label="Zoom in"
-              disabled={!hasPage || (factor ?? 1) >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
-              onClick={() => zoomBy("in")}
-              className={toolbarButton()}
-            >
-              <ZoomIn size={13} />
-            </button>
-          </Tooltip>
         </div>
         <div role="group" aria-label="Page" className="flex shrink-0 items-center gap-0.5">
           <Tooltip content="Save this page to the library">
@@ -461,6 +435,69 @@ export default function BrowserPane({ kind = "user" }: { kind?: BrowserPaneKind 
           onImported={() => void step("reload")}
           onClose={() => setImportingCookies(false)}
         />
+      )}
+      {/* Fitted, a page is laid out as a full-size browser window shows it
+          and scaled into the pane; at actual size or a zoom of the user's, a
+          page wider than the pane scrolls sideways. */}
+      {zooming && hasPage && (
+        <div
+          role="group"
+          aria-label="Zoom"
+          className="@container flex items-center gap-1.5 border-b border-[var(--border-main)] px-1.5 py-1 text-[11px] text-[var(--text-muted)]"
+        >
+          <div className="flex shrink-0 items-center">
+            <Tooltip content="Zoom out">
+              <button
+                type="button"
+                aria-label="Zoom out"
+                disabled={(factor ?? 1) <= MIN_ZOOM}
+                onClick={() => zoomBy("out")}
+                className={toolbarButton()}
+              >
+                <ZoomOut size={13} />
+              </button>
+            </Tooltip>
+            <span className="min-w-9 text-center tabular-nums text-[var(--text-main)]">{percent}</span>
+            <Tooltip content="Zoom in">
+              <button
+                type="button"
+                aria-label="Zoom in"
+                disabled={(factor ?? 1) >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+                onClick={() => zoomBy("in")}
+                className={toolbarButton()}
+              >
+                <ZoomIn size={13} />
+              </button>
+            </Tooltip>
+          </div>
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--border-main)]" />
+          <button
+            type="button"
+            aria-pressed={zoom === "fit"}
+            onClick={() => setZoom("fit")}
+            className={`${toolbarButton(zoom === "fit")} px-1.5 text-[11px]`}
+          >
+            Fit width
+          </button>
+          <button
+            type="button"
+            aria-pressed={zoom === 1}
+            onClick={() => setZoom(1)}
+            className={`${toolbarButton(zoom === 1)} px-1.5 text-[11px]`}
+          >
+            Actual size
+          </button>
+          {/* Said only where there is room for it whole. */}
+          <span className="hidden min-w-0 flex-1 truncate text-[var(--text-dim)] @md:block">
+            {zoom === "fit" ? "Laid out as a browser window, scaled into the pane" : "Pages wider than the pane scroll sideways"}
+          </span>
+          <span className="flex-1 @md:hidden" />
+          <Tooltip content="Close">
+            <button type="button" aria-label="Close zoom" onClick={() => setZooming(false)} className={toolbarButton()}>
+              <X size={13} />
+            </button>
+          </Tooltip>
+        </div>
       )}
       <div ref={stage} className="relative min-h-0 flex-1">
         {!request && !agent && (

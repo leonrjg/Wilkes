@@ -281,13 +281,19 @@ describe("BrowserPane", () => {
     });
     // A browser window's 1280 pixels, in a pane half as wide.
     expect(api.browserPaneSetZoom).toHaveBeenLastCalledWith("user", 0.5);
-    const fit = screen.getByLabelText("Fit page width");
+    const chip = screen.getByLabelText("Page zoom");
+    expect(chip.textContent).toBe("Fit");
+    expect(screen.queryByRole("group", { name: "Zoom" })).toBeNull();
+    fireEvent.click(chip);
+    expect(chip.getAttribute("aria-expanded")).toBe("true");
+    const fit = screen.getByRole("button", { name: "Fit width" });
     expect(fit.getAttribute("aria-pressed")).toBe("true");
     await act(async () => {
-      fireEvent.click(fit);
+      fireEvent.click(screen.getByRole("button", { name: "Actual size" }));
     });
     expect(api.browserPaneSetZoom).toHaveBeenLastCalledWith("user", 1);
-    expect(fit.textContent).toBe("100%");
+    expect(chip.textContent).toBe("100%");
+    expect(fit.getAttribute("aria-pressed")).toBe("false");
     await act(async () => {
       fireEvent.click(screen.getByLabelText("Zoom in"));
     });
@@ -301,6 +307,8 @@ describe("BrowserPane", () => {
     });
     // Out from where fitting left it.
     expect(api.browserPaneSetZoom).toHaveBeenLastCalledWith("user", 0.33);
+    fireEvent.click(screen.getByLabelText("Close zoom"));
+    expect(screen.queryByRole("group", { name: "Zoom" })).toBeNull();
     measure.mockRestore();
   });
 
