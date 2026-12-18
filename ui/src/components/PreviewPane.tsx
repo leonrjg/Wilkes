@@ -1266,7 +1266,7 @@ function EmptyPreviewState({
         <img
           src="/logo.transparent.png"
           alt="Wilkes"
-          className="mb-5 h-auto w-[clamp(5.5rem,11vw,8.5rem)] max-w-[60vw] opacity-25 -translate-x-1"
+          className="mb-5 h-auto w-[clamp(6.25rem,12.5vw,9.75rem)] max-w-[60vw] opacity-25 -translate-x-[6%]"
         />
 
         <h2 className="text-sm font-semibold text-[var(--text-main)]">
