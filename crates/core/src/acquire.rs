@@ -819,7 +819,7 @@ pub(crate) async fn acquire_plan(
             })
         }
         DownloadPlan::Run(run) => {
-            run_into_root(root, &run, name, saved_as, allowed, max_download_bytes).await
+            run_into_root(root, &run, name, saved_as, allowed).await
         }
     }
 }
@@ -830,7 +830,6 @@ async fn run_into_root(
     name: &str,
     saved_as: Option<String>,
     allowed: &[String],
-    max_download_bytes: u64,
 ) -> Result<AcquiredFiles, String> {
     if !root.is_dir() {
         let message = format!("Current Wilkes root does not exist: {}", root.display());
@@ -853,19 +852,6 @@ async fn run_into_root(
     if written.is_empty() {
         return Err(format!("'{}' finished without writing a file", run.program));
     }
-    for path in &written {
-        let bytes = std::fs::metadata(path)
-            .map_err(|error| format!("Failed to inspect {}: {error}", path.display()))?
-            .len();
-        if bytes > max_download_bytes {
-            return Err(format!(
-                "'{}' wrote {}, which is {bytes} bytes; the limit is {max_download_bytes}",
-                run.program,
-                path.display()
-            ));
-        }
-    }
-
     // Every name is settled before anything is stored, so a run is refused
     // whole rather than after some of its files are in the root.
     let mut named = Vec::with_capacity(written.len());
@@ -978,8 +964,17 @@ mod tests {
     }
 
     #[cfg(unix)]
-    async fn acquire_run(root: &Path, script: &str, max: u64) -> Result<AcquiredFiles, String> {
-        acquire_plan(root, shell_run(script), "Book", None, &allowed(), None, max).await
+    async fn acquire_run(root: &Path, script: &str) -> Result<AcquiredFiles, String> {
+        acquire_plan(
+            root,
+            shell_run(script),
+            "Book",
+            None,
+            &allowed(),
+            None,
+            crate::types::DEFAULT_MAX_DOWNLOAD_BYTES,
+        )
+        .await
     }
 
     #[cfg(unix)]
@@ -989,7 +984,6 @@ mod tests {
         let output = acquire_run(
             root.path(),
             r#"/bin/mkdir -p "$1/vol" && printf a > "$1/vol/1.pdf" && printf b > "$1/2.pdf""#,
-            1024,
         )
         .await
         .unwrap();
@@ -1018,7 +1012,7 @@ mod tests {
         std::fs::write(root.path().join("taken.pdf"), b"theirs").unwrap();
 
         // Content already in the root is reported where it is.
-        let output = acquire_run(root.path(), r#"printf same > "$1/new.pdf""#, 1024)
+        let output = acquire_run(root.path(), r#"printf same > "$1/new.pdf""#)
             .await
             .unwrap();
         assert_eq!(output.folder, None);
@@ -1030,7 +1024,7 @@ mod tests {
         assert!(!root.path().join("new.pdf").exists());
 
         // And the user's file is never overwritten: the new one is numbered.
-        let output = acquire_run(root.path(), r#"printf mine > "$1/taken.pdf""#, 1024)
+        let output = acquire_run(root.path(), r#"printf mine > "$1/taken.pdf""#)
             .await
             .unwrap();
         assert_eq!(
@@ -1149,7 +1143,6 @@ mod tests {
         let error = acquire_run(
             root.path(),
             r#"printf a > "$1/x.pdf"; echo "no such work" >&2; exit 3"#,
-            1024,
         )
         .await
         .unwrap_err();
@@ -1161,24 +1154,43 @@ mod tests {
     #[tokio::test]
     async fn a_run_is_refused_whole_before_any_file_is_stored() {
         let root = tempdir().unwrap();
-        for (script, max, expected) in [
-            (r#"printf 0123456789 > "$1/x.pdf""#, 9, "the limit is 9"),
-            ("true", 9, "without writing a file"),
-            (
-                r#"/bin/ln -s /etc/hosts "$1/hosts""#,
-                1024,
-                "not a regular file",
-            ),
+        for (script, expected) in [
+            ("true", "without writing a file"),
+            (r#"/bin/ln -s /etc/hosts "$1/hosts""#, "not a regular file"),
             (
                 r#"/bin/mkdir "$1/a" "$1/b" && printf 1 > "$1/a/x.pdf" && printf 2 > "$1/b/x.pdf""#,
-                1024,
                 "two files named 'x.pdf'",
             ),
         ] {
-            let error = acquire_run(root.path(), script, max).await.unwrap_err();
+            let error = acquire_run(root.path(), script).await.unwrap_err();
             assert!(error.contains(expected), "{script}: {error}");
         }
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    /// The download size setting limits what Wilkes fetches itself. A
+    /// program has already written its file by the time Wilkes sees it, so
+    /// refusing it then would only throw the finished file away.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_s_file_is_stored_whatever_its_size() {
+        let root = tempdir().unwrap();
+        let output = acquire_plan(
+            root.path(),
+            shell_run(r#"printf 0123456789 > "$1/x.pdf""#),
+            "Book",
+            None,
+            &allowed(),
+            None,
+            9,
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.files.len(), 1);
+        assert_eq!(
+            std::fs::read(root.path().join("x.pdf")).unwrap(),
+            b"0123456789"
+        );
     }
 
     /// What the server refused is reported; where the request went is not.
