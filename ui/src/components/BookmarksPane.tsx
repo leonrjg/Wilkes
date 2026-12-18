@@ -9,7 +9,6 @@ import {
   FileText,
   Layers,
   Loader,
-  Sidebar,
   Trash2,
   X,
 } from "react-feather";
@@ -106,8 +105,6 @@ export default function BookmarksPane() {
     useState<BookmarkClusterGranularity>("balanced");
   const selectedPath = useViewerStore((state) => activeViewerTab(state)?.path ?? null);
   const openMatch = useViewerStore((state) => state.openMatch);
-  const dock = useSettingsStore((s) => s.bookmarksDock);
-  const setDock = useSettingsStore((s) => s.setBookmarksDock);
   const preferSemantic = useSettingsStore((s) => s.preferSemantic);
   const closePane = useBookmarksStore((s) => s.closePane);
   const generationReady = useGenerationStore((s) => s.ready);
@@ -460,15 +457,6 @@ export default function BookmarksPane() {
                 }`}
               >
                 <Layers size={13} />
-              </button>
-            </Tooltip>
-            <Tooltip content={dock === "Left" ? "Dock right" : "Dock left"}>
-              <button
-                type="button"
-                onClick={() => setDock(dock === "Left" ? "Right" : "Left")}
-                className="w-7 h-7 flex-shrink-0 flex items-center justify-center rounded border border-[var(--border-main)] bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--text-main)]"
-              >
-                <Sidebar size={13} />
               </button>
             </Tooltip>
           </div>

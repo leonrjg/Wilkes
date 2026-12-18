@@ -1187,10 +1187,27 @@ function EmptyPreviewState({
   const fileList = useSettingsStore((state) => state.fileList);
   const recentDocuments = useViewerStore((state) => state.recentDocuments);
   const openFile = useViewerStore((state) => state.openFile);
-  const semanticReadyForRoot = useSemanticStore((state) => state.readyForCurrentRoot);
-  const semanticReadyGlobally = useSemanticStore((state) => state.readyGlobally);
+  const workspaceHasIndex = useSemanticStore((state) => state.readyGlobally);
+  const refreshGlobalStatus = useSemanticStore((state) => state.refreshGlobalStatus);
   const semanticStatus = useSemanticStore((state) => state.status);
   const readOnly = useActiveWorkspaceReadOnly();
+  // Setting up semantic search is onboarding: it is offered only while the
+  // workspace's index holds no file at all. Whether it does is asked here
+  // rather than trusted from the store, which a workspace switch resets to
+  // "not ready" until something re-asks; until the answer arrives the offer
+  // stays hidden so it does not flash up for an indexed workspace.
+  const [workspaceIndexKnown, setWorkspaceIndexKnown] = useState(false);
+  useEffect(() => {
+    if (standalone) return;
+    let live = true;
+    setWorkspaceIndexKnown(false);
+    refreshGlobalStatus().then(() => {
+      if (live) setWorkspaceIndexKnown(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [standalone, directory, refreshGlobalStatus]);
 
   const fileListByPath = useMemo(
     () => new Map(fileList.map((entry) => [entry.path, entry])),
@@ -1213,7 +1230,6 @@ function EmptyPreviewState({
 
   const hasRoot = Boolean(directory);
   const canOpenFolder = Boolean(onOpenFolder) && !readOnly;
-  const semanticReady = hasRoot ? semanticReadyForRoot : semanticReadyGlobally;
   const visibleRecents = recentDocuments.slice(0, VISIBLE_RECENT_DOCUMENTS);
   const supportsWindowDrop = canOpenFolder || isTauri;
 
@@ -1293,7 +1309,7 @@ function EmptyPreviewState({
           </section>
         )}
 
-        {onOpenSemanticSettings && !semanticReady && (
+        {onOpenSemanticSettings && workspaceIndexKnown && !workspaceHasIndex && (
           <div className="mt-6 flex items-center justify-center">
             <button
               type="button"

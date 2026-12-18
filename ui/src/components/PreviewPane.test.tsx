@@ -9,6 +9,7 @@ import { useSettingsStore } from "../stores/useSettingsStore";
 import { useTopicsStore } from "../stores/useTopicsStore";
 import { useSearchStore } from "../stores/useSearchStore";
 import { api } from "../services";
+import type { IndexStatus } from "../lib/types";
 import { useReaderHost, type ReaderHostServices } from "@leonrjg/wilkes-reader";
 import { readerPositionStore, saveTextViewMode } from "../stores/readerPositions";
 
@@ -62,6 +63,7 @@ vi.mock("../services", () => ({
       return Promise.resolve();
     }),
     resolveAssetUrl: vi.fn((path: string) => path),
+    getIndexStatus: vi.fn(),
     comicPage: vi.fn(),
     surrogateBytes: vi.fn(() => Promise.resolve(new Uint8Array([1, 2, 3]).buffer)),
     resolvePdfFont: vi.fn(),
@@ -129,9 +131,29 @@ function setViewerState(state: {
   });
 }
 
+function indexStatusWith(indexedFiles: number): IndexStatus {
+  return {
+    indexed_files: indexedFiles,
+    total_chunks: indexedFiles * 10,
+    built_at: 1,
+    build_duration_ms: 1,
+    engine: "SBERT",
+    model_id: "test-model",
+    dimension: 384,
+    root_path: null,
+    db_size_bytes: 1,
+  } as IndexStatus;
+}
+
 describe("PreviewPane", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The semantic store re-reads the index whenever the root changes. Left
+    // unstubbed it fails at once, as it did before the empty state asked for
+    // the workspace's index; a test that cares stubs an answer.
+    vi.mocked(api.getIndexStatus).mockImplementation(() => {
+      throw new Error("getIndexStatus is not stubbed in this test");
+    });
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: vi.fn() },
       configurable: true,
@@ -178,10 +200,11 @@ describe("PreviewPane", () => {
     });
   });
 
-  it("renders guided onboarding empty state when no document is open", () => {
+  it("renders guided onboarding empty state when no document is open", async () => {
     const onOpenFolder = vi.fn();
     const onOpenSemanticSettings = vi.fn();
     useSettingsStore.setState({ directory: "", fileList: [] });
+    vi.mocked(api.getIndexStatus).mockResolvedValue(indexStatusWith(0));
 
     render(
       <PreviewPane
@@ -199,15 +222,16 @@ describe("PreviewPane", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open folder" }));
     expect(onOpenFolder).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Set up semantic search" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Set up semantic search" }));
     expect(onOpenSemanticSettings).toHaveBeenCalledTimes(1);
   });
 
-  it("hides the Open folder action once a root is set and hides semantic setup once ready", () => {
+  it("hides the Open folder action once a root is set and hides semantic setup once ready", async () => {
     const onOpenFolder = vi.fn();
     const onOpenSemanticSettings = vi.fn();
     useSettingsStore.setState({ directory: "/docs", fileList: [] });
     useSemanticStore.setState({ readyForCurrentRoot: true, readyGlobally: true } as any);
+    vi.mocked(api.getIndexStatus).mockResolvedValue(indexStatusWith(12));
 
     render(
       <PreviewPane
@@ -218,8 +242,22 @@ describe("PreviewPane", () => {
 
     expect(screen.getByText("No document open")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open folder" })).not.toBeInTheDocument();
+    await waitFor(() => expect(api.getIndexStatus).toHaveBeenCalledWith());
     expect(screen.queryByRole("button", { name: "Set up semantic search" })).not.toBeInTheDocument();
     expect(screen.getByText(/drag and drop files or folders/i)).toBeInTheDocument();
+  });
+
+  it("does not offer semantic setup when the current root is unindexed but the workspace has indexed files", async () => {
+    useSettingsStore.setState({ directory: "/new-folder", fileList: [] });
+    // A workspace switch leaves the store at "not ready" until something asks.
+    useSemanticStore.setState({ readyForCurrentRoot: false, readyGlobally: false, status: "missing" } as any);
+    vi.mocked(api.getIndexStatus).mockResolvedValue(indexStatusWith(1));
+
+    render(<PreviewPane onOpenSemanticSettings={vi.fn()} />);
+
+    await waitFor(() => expect(useSemanticStore.getState().readyGlobally).toBe(true));
+    expect(screen.queryByRole("button", { name: "Set up semantic search" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Semantic search indexing…")).not.toBeInTheDocument();
   });
 
   it("lists recent documents in the empty state and opens one when clicked", () => {

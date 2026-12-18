@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, FileText, Loader, Search, Sidebar, X } from "react-feather";
+import { ChevronDown, ChevronRight, FileText, Loader, Search, X } from "react-feather";
 import { Tooltip } from "@leonrjg/wilkes-reader";
 import type {
   CitationGraph,
@@ -35,8 +35,6 @@ import { useToasts } from "./Toast";
 export default function LibraryCitationsPane() {
   const { addToast } = useToasts();
   const directory = useSettingsStore((state) => state.directory);
-  const dock = useSettingsStore((state) => state.bookmarksDock);
-  const setDock = useSettingsStore((state) => state.setBookmarksDock);
   const scope = useCitationsStore((state) => state.scope);
   const view = useCitationsStore((state) => state.view);
   const minExternal = useCitationsStore((state) => state.minExternalCitations);
@@ -133,16 +131,6 @@ export default function LibraryCitationsPane() {
             </p>
           </div>
           <div className="flex items-center gap-1">
-            <Tooltip content={dock === "Left" ? "Dock right" : "Dock left"}>
-              <button
-                type="button"
-                aria-label={dock === "Left" ? "Dock citations right" : "Dock citations left"}
-                onClick={() => setDock(dock === "Left" ? "Right" : "Left")}
-                className="flex h-7 w-7 items-center justify-center rounded border border-[var(--border-main)] bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--text-main)]"
-              >
-                <Sidebar size={13} />
-              </button>
-            </Tooltip>
             <Tooltip content="Close citations">
               <button
                 type="button"

@@ -98,7 +98,8 @@ export const useSemanticStore = create<SemanticStore>((set, get) => ({
       const ready = isUsableSemanticIndex(indexStatus);
       set({ readyGlobally: ready });
       return ready;
-    } catch {
+    } catch (e) {
+      console.error("getIndexStatus for the workspace failed:", e);
       set({ readyGlobally: false });
       return false;
     }

@@ -1122,7 +1122,7 @@ describe("App", () => {
         );
       });
 
-      fireEvent.click(screen.getByRole("button", { name: "Set up semantic search" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Set up semantic search" }));
 
       const modal = screen.getByTestId("settings-modal");
       expect(modal).toBeInTheDocument();

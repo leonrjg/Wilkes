@@ -104,19 +104,15 @@ describe("BookmarksPane", () => {
     useGenerationStore.setState({ ready: false, clusterLabels: {} });
   });
 
-  it("closes the pane from the header close button and keeps the dock toggle", () => {
+  it("closes the pane from the header close button and offers no dock toggle", () => {
     const closePane = vi.fn();
-    const setBookmarksDock = vi.fn();
     useBookmarksStore.setState({ closePane });
-    useSettingsStore.setState({ bookmarksDock: "Right", setBookmarksDock });
     renderPane();
 
     fireEvent.click(screen.getByRole("button", { name: "Close bookmarks" }));
     expect(closePane).toHaveBeenCalledTimes(1);
 
-    // Dock toggle still available (moved next to the scope selector).
-    fireEvent.click(screen.getByRole("button", { name: "Dock left" }));
-    expect(setBookmarksDock).toHaveBeenCalledWith("Left");
+    expect(screen.queryByRole("button", { name: /dock (left|right)/i })).not.toBeInTheDocument();
   });
 
   it("scopes to the current file and navigates through the viewer", () => {
