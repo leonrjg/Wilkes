@@ -8,21 +8,21 @@ import type {
   ChunkTopicsResult,
   FileMatches,
 } from "../lib/types";
+import { useGenerationStore } from "../stores/useGenerationStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 
 export const DEFAULT_TOPIC_INPUT_CAP = 1500;
 
 /** Whether a topic that has no name yet is still waiting for one.
  *
- *  Names are written by the text generator. With generation switched off or no
- *  model chosen, the backend attaches whatever names it already has cached and
- *  generates nothing further — so a topic still unnamed at that point will stay
+ *  Names are written by the text generator, and only while one is ready: a
+ *  model chosen and loaded, which is what `useGenerationStore.ready` says.
+ *  Generation switched on in settings is not enough — with the model missing or
+ *  its server down, the backend attaches whatever names it already has cached
+ *  and generates nothing further, so a topic still unnamed at that point stays
  *  unnamed, and animating it as though it were loading claims otherwise. */
 export function useTopicNamesExpected() {
-  return useSettingsStore((state) => {
-    const generation = state.settings?.generation;
-    return Boolean(generation?.enabled && generation.model);
-  });
+  return useGenerationStore((state) => state.ready);
 }
 
 const GRANULARITIES: readonly BookmarkClusterGranularity[] = [
@@ -281,8 +281,8 @@ export function TopicCloudTags({
       {!namesExpected && unnamed && (
         <p className="mb-2 text-[10px] leading-snug text-[var(--text-dim)]">
           {tags.some(({ fromKeywords }) => fromKeywords)
-            ? "Topics are named by their most distinctive words. Enable generation for descriptive names."
-            : "Enable generation to name topics."}
+            ? "Topics are named by their most distinctive words. A ready model under Settings → LLMs gives them descriptive names."
+            : "A ready model under Settings → LLMs names topics."}
         </p>
       )}
       <div

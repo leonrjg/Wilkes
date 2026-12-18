@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useGenerationStore } from "../stores/useGenerationStore";
 import { useSearchStore } from "../stores/useSearchStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useTopicsStore } from "../stores/useTopicsStore";
@@ -56,6 +57,7 @@ describe("TopicCloudPane", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.chunkTopics).mockResolvedValue(result);
+    useGenerationStore.setState({ ready: true });
     useSettingsStore.setState({
       directory: "/library",
       settings: {
@@ -297,6 +299,7 @@ describe("TopicCloudPane", () => {
   });
 
   it("names an unnamed topic by its distinctive words when no name is coming", async () => {
+    useGenerationStore.setState({ ready: false });
     useSettingsStore.setState({
       settings: {
         semantic: { topic_cloud_input_cap: 1500 },
@@ -338,7 +341,44 @@ describe("TopicCloudPane", () => {
     );
   });
 
+  it("names topics by their words when generation is on but its model is not ready", async () => {
+    // Switched on, a model chosen, but nothing loaded: an Ollama server that is
+    // down or no longer has the model. No name is coming.
+    useGenerationStore.setState({ ready: false });
+    vi.mocked(api.chunkTopics).mockResolvedValue({
+      ...result,
+      topics: [{ ...result.topics[0], label: null }],
+    });
+
+    render(
+      <ToastProvider>
+        <TopicCloudPane />
+      </ToastProvider>,
+    );
+
+    expect(await screen.findByRole("button", { name: "graph" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Open topic while label loads" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reloads the topics when a model becomes ready, so they get named", async () => {
+    useGenerationStore.setState({ ready: false });
+    render(
+      <ToastProvider>
+        <TopicCloudPane />
+      </ToastProvider>,
+    );
+    await waitFor(() => expect(api.chunkTopics).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      useGenerationStore.setState({ ready: true });
+    });
+    await waitFor(() => expect(api.chunkTopics).toHaveBeenCalledTimes(2));
+  });
+
   it("offers an unnamed topic by its size when no word marks it out", async () => {
+    useGenerationStore.setState({ ready: false });
     useSettingsStore.setState({
       settings: {
         semantic: { topic_cloud_input_cap: 1500 },
@@ -371,7 +411,7 @@ describe("TopicCloudPane", () => {
     });
     expect(tag).toHaveTextContent("2 passages");
     expect(
-      screen.getByText(/Enable generation to name topics/),
+      screen.getByText(/A ready model under Settings → LLMs names topics/),
     ).toBeInTheDocument();
 
     // The tag is still a handle on the passages it groups.

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Loader, X } from "react-feather";
 import type { ChunkTopic } from "../lib/types";
+import { useGenerationStore } from "../stores/useGenerationStore";
 import { useSearchStore } from "../stores/useSearchStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useTopicsStore } from "../stores/useTopicsStore";
@@ -36,6 +37,9 @@ export default function DocumentTopicCloudPane({ currentPath, onClose }: Props) 
   );
   const selectTopic = useTopicsStore((state) => state.selectDocumentTopic);
   const showResultSet = useSearchStore((state) => state.showResultSet);
+  // Names are only generated for a load made while a model is ready, so a
+  // model that becomes ready later reloads the topics to have them named.
+  const generationReady = useGenerationStore((state) => state.ready);
 
   useEffect(() => {
     if (!directory) return;
@@ -51,6 +55,7 @@ export default function DocumentTopicCloudPane({ currentPath, onClose }: Props) 
     currentPath,
     directory,
     document.granularity,
+    generationReady,
     inputCap,
     loadDocument,
   ]);
