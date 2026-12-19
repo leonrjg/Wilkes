@@ -1,3 +1,7 @@
+# The Tauri CLI that ui/package.json pins, as CI uses; `ui-install` installs it.
+# Relative to crates/desktop, where the recipes run it.
+tauri := "../../ui/node_modules/.bin/tauri"
+
 default:
     just --list
 
@@ -11,23 +15,18 @@ ui-install:
 
 # Run an optimized Tauri shell and inference sidecar with frontend HMR.
 # --no-watch disables Rust rebuild-on-save; the frontend still hot-reloads via Vite.
-# Requires: cargo install tauri-cli --locked
 dev: ui-install
-    cd crates/desktop && cargo tauri dev --release --no-watch
-
-# Same as `dev` but uses the npm-bundled Tauri CLI (no cargo install needed)
-dev-npm: ui-install
-    cd crates/desktop && ../../ui/node_modules/.bin/tauri dev --release --no-watch
+    cd crates/desktop && {{tauri}} dev --release --no-watch
 
 # Build for release
 build: ui-install
-    cd crates/desktop && cargo tauri build
+    cd crates/desktop && {{tauri}} build
 
 # Build only Wilkes.app for this Mac: no DMG. Ad-hoc signed like CI's unsigned builds
 # unless APPLE_SIGNING_IDENTITY names a real identity.
 # Output: target/release/bundle/macos/Wilkes.app
 build-app: ui-install
-    cd crates/desktop && APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" cargo tauri build --bundles app -- --locked
+    cd crates/desktop && APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" {{tauri}} build --bundles app -- --locked
 
 # Run all Rust tests
 test:
