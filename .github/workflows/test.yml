@@ -30,6 +30,8 @@ jobs:
           "$RUNNER_TEMP/actionlint" -color
       - name: Test release publication rules
         run: python3 -m unittest discover -s scripts -p 'test_release*.py' -v
+      - name: Test how the Python worker loads models
+        run: python3 -m unittest discover -s crates/worker/tests -v
       - name: Check container smoke-test syntax
         run: bash -n scripts/smoke-container.sh
 

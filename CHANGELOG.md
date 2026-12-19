@@ -68,6 +68,7 @@
 - OBLIQ-IR models use the `query: ` and `passage: ` prefixes their card requires.
 - SBERT models in their own environment load at the precision they ship in, instead of being expanded to 32-bit. This halves the memory of a `bfloat16` model, which is what lets ReasonIR-8B run on a 24 GB machine.
 - SBERT models the worker has already downloaded show as cached in the model list.
+- nomic-embed-text-v1 and nomic-embed-text-v1.5 load on SBERT. Both were listed and downloaded, then failed on every embedding, because the code in their repositories does not run on Transformers 5; they now load through the implementation Transformers has of its own, which gives the same vectors. nomic-embed-text-v1 is listed with 768 dimensions, which is what it has, instead of 384.
 - ModernBERT models load on Candle. They were read as plain BERT, because the check looked for a model type Hugging Face does not use, and failed when loading. This covers embedding models such as Granite Embedding r2 and `nomic-ai/modernbert-embed-base`.
 - Cancelling while a Python environment is being set up stops it within the cancellation deadline, instead of leaving it running to the end.
 - An open chat no longer uses more than a full CPU core while it sits idle.

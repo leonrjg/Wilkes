@@ -38,7 +38,7 @@ const PREEXISTING_MODELS: &[ModelInfo] = &[
         model_id: "nomic-ai/nomic-embed-text-v1",
         display_name: "nomic-embed-text-v1",
         description: "Speed: high, accuracy: medium-high (English only)",
-        dimension: 384,
+        dimension: 768,
         is_recommended: false,
     },
     ModelInfo {
@@ -488,6 +488,25 @@ mod tests {
             models.iter().any(|m| m.model_id == default_id),
             "Default model '{default_id}' must exist in the SBERT catalog"
         );
+    }
+
+    /// 768 is `hidden_size` in both models' config.json. Nothing checks a
+    /// built-in model's width when it is installed, so a wrong number here is
+    /// only met once the model embeds.
+    #[test]
+    fn both_nomic_models_are_listed_at_the_width_of_their_vectors() {
+        let dir = tempdir().unwrap();
+        let models = list_supported_models(dir.path());
+        for model_id in [
+            "nomic-ai/nomic-embed-text-v1",
+            "nomic-ai/nomic-embed-text-v1.5",
+        ] {
+            let listed = models
+                .iter()
+                .find(|m| m.model_id == model_id)
+                .unwrap_or_else(|| panic!("'{model_id}' is not in the SBERT catalog"));
+            assert_eq!(listed.dimension, 768, "{model_id}");
+        }
     }
 
     #[test]
