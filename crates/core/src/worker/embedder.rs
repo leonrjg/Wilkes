@@ -20,6 +20,8 @@ pub struct WorkerEmbedderConfig {
     /// The Python environment the model needs, `None` being the base one or an
     /// engine that has no such thing.
     pub python_env: Option<EnvNeeds>,
+    /// See `WorkerRequest::ignore_repo_code`.
+    pub ignore_repo_code: bool,
 }
 
 /// Implements `Embedder` by dispatching to a worker subprocess via `WorkerManager`.
@@ -39,6 +41,7 @@ pub struct WorkerEmbedder {
     embedding_space_identity: EmbeddingSpaceIdentity,
     batch_size: usize,
     python_env: Option<EnvNeeds>,
+    ignore_repo_code: bool,
 }
 
 impl WorkerEmbedder {
@@ -56,6 +59,7 @@ impl WorkerEmbedder {
             embedding_space_identity: config.embedding_space_identity,
             batch_size: config.batch_size,
             python_env: config.python_env,
+            ignore_repo_code: config.ignore_repo_code,
         }
     }
 
@@ -73,6 +77,7 @@ impl WorkerEmbedder {
             layout: None,
             table: None,
             python_env: self.python_env.clone(),
+            ignore_repo_code: self.ignore_repo_code,
         };
 
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
@@ -181,6 +186,7 @@ mod tests {
         let config = WorkerEmbedderConfig {
             batch_size: crate::worker::ipc::default_embed_batch_size(),
             python_env: None,
+            ignore_repo_code: false,
             model_id: "test-model".to_string(),
             dimension: 384,
             device: "cpu".to_string(),
@@ -219,6 +225,7 @@ mod tests {
         let config = WorkerEmbedderConfig {
             batch_size: crate::worker::ipc::default_embed_batch_size(),
             python_env: None,
+            ignore_repo_code: false,
             model_id: "test-model".to_string(),
             dimension: 384,
             device: "cpu".to_string(),
@@ -293,6 +300,7 @@ mod tests {
         let config = WorkerEmbedderConfig {
             batch_size: crate::worker::ipc::default_embed_batch_size(),
             python_env: None,
+            ignore_repo_code: false,
             model_id: "m".to_string(),
             dimension: 384,
             device: "cpu".to_string(),

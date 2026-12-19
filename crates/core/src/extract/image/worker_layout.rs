@@ -159,6 +159,7 @@ impl LayoutModel for WorkerLayout {
             layout: Some(LayoutRequest { image_paths }),
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);

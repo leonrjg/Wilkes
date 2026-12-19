@@ -41,7 +41,7 @@ def embed_texts(request: WorkerRequest) -> None:
             f"batch_size must be a positive integer, got {batch_size!r}"
         )
 
-    model = get_model(model_id, device)
+    model = get_model(model_id, device, request["ignore_repo_code"])
     warn_of_truncation(model, texts)
     embeddings = safe_encode(
         model, texts, batch_size=batch_size, show_progress_bar=True
@@ -75,7 +75,7 @@ def info(request: WorkerRequest) -> None:
     model_id = request["model"]
     device = request.get("device", "auto")
     try:
-        model = get_model(model_id, device)
+        model = get_model(model_id, device, request["ignore_repo_code"])
     except Exception as error:
         need = unmet_need(error)
         emit(need if need else event_error(traceback.format_exc()))

@@ -18,6 +18,7 @@ class WorkerRequest(TypedDict):
     device: str                     # "auto" | "cpu" | "mps" | "cuda"
     texts: Optional[List[str]]      # present in "embed" mode
     batch_size: int                 # present in "embed" mode: texts per forward pass
+    ignore_repo_code: bool          # load without the code the model's repository ships
 
 
 # ── Outbound (Python → Rust, emitted as JSON lines on stdout) ─────────────────

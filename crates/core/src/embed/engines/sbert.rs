@@ -24,6 +24,14 @@ struct ModelInfo {
     description: &'static str,
     dimension: usize,
     is_recommended: bool,
+    /// Load through Transformers' own implementation, though the repository
+    /// points at code of its own.
+    ///
+    /// Set for a model whose code no longer runs on the base environment's
+    /// Transformers, where the built-in one gives the same vectors. Stated per
+    /// model, not inferred from Transformers knowing its type: ReasonIR calls
+    /// itself a plain `llama`, and would load as one.
+    ignore_repo_code: bool,
 }
 
 const PREEXISTING_MODELS: &[ModelInfo] = &[
@@ -33,6 +41,7 @@ const PREEXISTING_MODELS: &[ModelInfo] = &[
         description: "Speed: high, accuracy: medium-high (English only)",
         dimension: 384,
         is_recommended: false,
+        ignore_repo_code: false,
     },
     ModelInfo {
         model_id: "nomic-ai/nomic-embed-text-v1",
@@ -40,6 +49,7 @@ const PREEXISTING_MODELS: &[ModelInfo] = &[
         description: "Speed: high, accuracy: medium-high (English only)",
         dimension: 768,
         is_recommended: false,
+        ignore_repo_code: true,
     },
     ModelInfo {
         model_id: "nomic-ai/nomic-embed-text-v1.5",
@@ -47,6 +57,7 @@ const PREEXISTING_MODELS: &[ModelInfo] = &[
         description: "Speed: medium, accuracy: medium-high (English only)",
         dimension: 768,
         is_recommended: false,
+        ignore_repo_code: true,
     },
     ModelInfo {
         model_id: "sentence-transformers/all-MiniLM-L12-v2",
@@ -54,6 +65,7 @@ const PREEXISTING_MODELS: &[ModelInfo] = &[
         description: "Speed: high, accuracy: medium (English)",
         dimension: 384,
         is_recommended: false,
+        ignore_repo_code: false,
     },
     ModelInfo {
         model_id: "jinaai/jina-embeddings-v5-text-small",
@@ -61,6 +73,7 @@ const PREEXISTING_MODELS: &[ModelInfo] = &[
         description: "Speed: slow, accuracy: high (English only)",
         dimension: 1024,
         is_recommended: false,
+        ignore_repo_code: false,
     },
     ModelInfo {
         model_id: "jinaai/jina-embeddings-v5-text-nano",
@@ -68,6 +81,7 @@ const PREEXISTING_MODELS: &[ModelInfo] = &[
         description: "Speed: slow, accuracy: medium (English only)",
         dimension: 768,
         is_recommended: false,
+        ignore_repo_code: false,
     },
     ModelInfo {
         model_id: "sentence-transformers/all-mpnet-base-v2",
@@ -75,6 +89,7 @@ const PREEXISTING_MODELS: &[ModelInfo] = &[
         description: "Speed: medium, accuracy: medium (English only)",
         dimension: 768,
         is_recommended: false,
+        ignore_repo_code: false,
     },
     ModelInfo {
         model_id: "minishlab/potion-multilingual-128M",
@@ -82,6 +97,7 @@ const PREEXISTING_MODELS: &[ModelInfo] = &[
         description: "Speed: highest, accuracy: low",
         dimension: 256,
         is_recommended: false,
+        ignore_repo_code: false,
     },
     ModelInfo {
         model_id: "thenlper/gte-small",
@@ -89,8 +105,19 @@ const PREEXISTING_MODELS: &[ModelInfo] = &[
         description: "Speed: medium, accuracy: low (English only)",
         dimension: 384,
         is_recommended: false,
+        ignore_repo_code: false,
     },
 ];
+
+fn built_in(model_id: &str) -> Option<&'static ModelInfo> {
+    PREEXISTING_MODELS.iter().find(|m| m.model_id == model_id)
+}
+
+/// Whether the worker must leave the code in a model's repository alone. A
+/// model outside the catalogue is always loaded the way it asks to be.
+fn ignores_repo_code(model_id: &str) -> bool {
+    built_in(model_id).is_some_and(|m| m.ignore_repo_code)
+}
 
 /// Check if a model has been downloaded into `data_dir` by looking for the
 /// HF cache snapshot directory (`models--org--repo/snapshots/<hash>/`).
@@ -317,6 +344,7 @@ impl SBERTInstaller {
             layout: None,
             table: None,
             python_env,
+            ignore_repo_code: ignores_repo_code(model_id),
         };
 
         let (reply_tx, reply_rx) = tokio::sync::mpsc::channel(32);
@@ -340,7 +368,7 @@ impl EmbedderInstaller for SBERTInstaller {
         // We consider it available if we have already probed the dimension
         // or if it's in our built-in list.
         let model_id = self.model.model_id();
-        if PREEXISTING_MODELS.iter().any(|m| m.model_id == model_id) {
+        if built_in(model_id).is_some() {
             return true;
         }
         self.dimension.lock().unwrap().is_some()
@@ -350,7 +378,7 @@ impl EmbedderInstaller for SBERTInstaller {
         let model_id = self.model.model_id();
 
         // If it's a built-in model, we already know the dimension.
-        if let Some(m) = PREEXISTING_MODELS.iter().find(|m| m.model_id == model_id) {
+        if let Some(m) = built_in(model_id) {
             *self.dimension.lock().unwrap() = Some(m.dimension);
             return Ok(());
         }
@@ -431,12 +459,7 @@ impl EmbedderInstaller for SBERTInstaller {
             .dimension
             .lock()
             .unwrap()
-            .or_else(|| {
-                PREEXISTING_MODELS
-                    .iter()
-                    .find(|m| m.model_id == model_id)
-                    .map(|m| m.dimension)
-            })
+            .or_else(|| built_in(model_id).map(|m| m.dimension))
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "Dimension unknown for model '{}'. install() must be called before build().",
@@ -467,6 +490,7 @@ impl EmbedderInstaller for SBERTInstaller {
                 embedding_space_identity,
                 batch_size: self.batch_size,
                 python_env: self.python_env.lock().unwrap().clone(),
+                ignore_repo_code: ignores_repo_code(model_id),
             },
         )))
     }
@@ -507,6 +531,94 @@ mod tests {
                 .unwrap_or_else(|| panic!("'{model_id}' is not in the SBERT catalog"));
             assert_eq!(listed.dimension, 768, "{model_id}");
         }
+    }
+
+    /// From the catalogue to the line the worker reads: a Python that answers
+    /// with what it was asked stands in for the real one, in the environment
+    /// a stand-in `uv` makes for it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_worker_is_told_which_models_to_load_without_their_own_code() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().unwrap();
+        let uv = dir.path().join("uv");
+        fs::write(
+            &uv,
+            r#"#!/bin/sh
+case "$1 $2" in
+    "pip compile")
+        while [ $# -gt 0 ]; do
+            if [ "$1" = "--output-file" ]; then
+                printf 'transformers==5.22.1\n' > "$2"
+            fi
+            shift
+        done
+        ;;
+    venv*)
+        mkdir -p "$2/bin"
+        cat > "$2/bin/python3" <<'EOF'
+#!/bin/sh
+[ "$2" = "wilkes_python_worker" ] || exit 0
+while read -r request; do
+    case "$request" in
+        *'"ignore_repo_code":true'*) echo '{"Embeddings":[[1.0]]}' ;;
+        *'"ignore_repo_code":false'*) echo '{"Embeddings":[[0.0]]}' ;;
+        *) echo '{"Error":"the request does not say"}' ;;
+    esac
+    echo '"Done"'
+done
+EOF
+        chmod +x "$2/bin/python3"
+        ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&uv, fs::Permissions::from_mode(0o755)).unwrap();
+        let requirements_path = dir.path().join("requirements.txt");
+        fs::write(&requirements_path, "torch\n").unwrap();
+
+        let (manager, _events, run) = crate::worker::manager::WorkerManager::new(
+            crate::worker::manager::WorkerPaths {
+                python_override: None,
+                python_package_dir: dir.path().to_path_buf(),
+                requirements_path,
+                uv_bin: uv,
+                worker_bin: dir.path().join("unused"),
+                data_dir: dir.path().to_path_buf(),
+            },
+            crate::worker::ipc::WorkerKind::Embed,
+        );
+        tokio::spawn(run);
+
+        for (model_id, ignored) in [
+            ("nomic-ai/nomic-embed-text-v1", true),
+            ("nomic-ai/nomic-embed-text-v1.5", true),
+            ("intfloat/e5-small-v2", false),
+        ] {
+            let installer = SBERTInstaller::new(
+                EmbedderModel(model_id.to_string()),
+                manager.clone(),
+                "cpu".to_string(),
+                16,
+            );
+            let embedder = installer.build(dir.path()).unwrap();
+            let answer = tokio::task::spawn_blocking(move || embedder.embed(&["x"]))
+                .await
+                .unwrap()
+                .unwrap();
+            let expected = if ignored { 1.0 } else { 0.0 };
+            assert_eq!(answer, vec![vec![expected]], "{model_id}");
+        }
+    }
+
+    /// A custom model is never asked to do without its code, however much it
+    /// resembles a built-in one.
+    #[test]
+    fn a_model_outside_the_catalogue_keeps_its_own_code() {
+        assert!(!ignores_repo_code("nomic-ai/nomic-embed-text-v2-moe"));
+        assert!(!ignores_repo_code("reasonir/ReasonIR-8B"));
     }
 
     #[test]

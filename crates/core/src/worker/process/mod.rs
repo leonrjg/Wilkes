@@ -271,6 +271,7 @@ exit 0
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let active_pid = AtomicU32::new(0);
@@ -338,6 +339,7 @@ echo '"Done"'
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
         let req_json = serde_json::to_string(&req).unwrap();
 
@@ -399,6 +401,7 @@ echo '"Done"'
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let active_pid = AtomicU32::new(0);
@@ -447,6 +450,7 @@ echo '"Done"'
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let active_pid = AtomicU32::new(0);
@@ -501,6 +505,7 @@ exit 0
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let active_pid = AtomicU32::new(0);
@@ -546,6 +551,7 @@ exit 0
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let active_pid = AtomicU32::new(0);
@@ -592,6 +598,7 @@ exit 0
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let active_pid = AtomicU32::new(0);
@@ -641,6 +648,7 @@ exit 0
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let active_pid = AtomicU32::new(0);
@@ -716,6 +724,7 @@ exit 0
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let active_pid = AtomicU32::new(0);

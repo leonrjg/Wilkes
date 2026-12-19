@@ -29,23 +29,6 @@ DEFAULT_BATCH_SIZE = 16
 #: old name, which is the only one its predecessors know.
 NATIVE_PRECISION = {"torch_dtype": "auto"}
 
-#: Built-in models loaded through Transformers' own implementation, although
-#: their repositories point at code of their own.
-#:
-#: Both run the same file from nomic-ai/nomic-bert-2048, which stopped working
-#: under Transformers 5: its `from_pretrained` takes `NATIVE_PRECISION`'s "auto"
-#: for a dtype, and past that its forward pass calls a method Transformers
-#: removed. The base environment has the architecture built in and computes the
-#: same vectors from the same weights.
-#:
-#: Named one by one, not inferred from Transformers knowing the model's type: a
-#: type can be shared by a model that only its own code runs correctly.
-#: ReasonIR calls itself a plain `llama`, and would load as one.
-NATIVELY_IMPLEMENTED = frozenset({
-    "nomic-ai/nomic-embed-text-v1",
-    "nomic-ai/nomic-embed-text-v1.5",
-})
-
 #: The most tokens of one text the model is shown; anything after is cut off.
 #:
 #: Without this a model runs at whatever its own configuration says, and for a
@@ -128,7 +111,12 @@ def watch_download(model_id: str, stop: threading.Event) -> None:
         emit(event_download_progress(received, total))
 
 @lru_cache(maxsize=2)
-def get_model(model_id: str, device: str) -> Any:
+def get_model(model_id: str, device: str, ignore_repo_code: bool) -> Any:
+    """The model, loaded.
+
+    `ignore_repo_code` is the host's to decide: which models cannot run on the
+    code in their own repository is in its catalogue, not here.
+    """
     emit({"Progress": {"Build": {
         "files_processed": 0,
         "total_files": 0,
@@ -137,7 +125,6 @@ def get_model(model_id: str, device: str) -> Any:
     }}})
     from sentence_transformers import SentenceTransformer
 
-    trust_remote_code = model_id not in NATIVELY_IMPLEMENTED
     stop_watching = threading.Event()
     watcher = threading.Thread(
         target=watch_download, args=(model_id, stop_watching), daemon=True
@@ -149,7 +136,7 @@ def get_model(model_id: str, device: str) -> Any:
             model = SentenceTransformer(
                 model_id,
                 device=None if device == "auto" else device,
-                trust_remote_code=trust_remote_code,
+                trust_remote_code=not ignore_repo_code,
                 model_kwargs={"attn_implementation": "sdpa", **NATIVE_PRECISION}
             )
         except (ValueError, Exception):
@@ -157,7 +144,7 @@ def get_model(model_id: str, device: str) -> Any:
             model = SentenceTransformer(
                 model_id,
                 device=None if device == "auto" else device,
-                trust_remote_code=trust_remote_code,
+                trust_remote_code=not ignore_repo_code,
                 model_kwargs=NATIVE_PRECISION
             )
     finally:

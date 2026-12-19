@@ -985,6 +985,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         }
     }
 

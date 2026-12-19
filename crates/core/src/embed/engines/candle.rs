@@ -841,6 +841,7 @@ impl EmbedderInstaller for CandleInstaller {
                 embedding_space_identity,
                 batch_size: self.batch_size,
                 python_env: None,
+                ignore_repo_code: false,
             },
         )))
     }

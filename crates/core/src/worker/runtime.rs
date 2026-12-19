@@ -944,6 +944,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
             mode: "embed".to_string(),
             model_dir: std::path::PathBuf::from("data"),
         }
@@ -1503,6 +1504,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
             mode: "generate".to_string(),
             model_dir: std::path::PathBuf::from("data"),
         };
@@ -1642,6 +1644,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
             mode: "embed".to_string(),
             model_dir: std::path::PathBuf::from("data"),
         };
@@ -1689,6 +1692,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
             mode: "embed".to_string(),
             model_dir: std::path::PathBuf::from("data"),
         };
@@ -1738,6 +1742,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
             mode: "embed".to_string(),
             model_dir: std::path::PathBuf::from("data"),
         };
@@ -1834,6 +1839,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
             mode: "embed".to_string(),
             model_dir: std::path::PathBuf::from("data"),
         };
@@ -1862,6 +1868,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
             mode: "embed".to_string(),
             model_dir: std::path::PathBuf::from("data"),
         };
@@ -1891,6 +1898,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
             mode: "embed".to_string(),
             model_dir: std::path::PathBuf::from("data"),
         };
@@ -1926,6 +1934,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
             mode: "embed".to_string(),
             model_dir: std::path::PathBuf::from("data"),
         };
@@ -1991,6 +2000,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
             mode: "embed".to_string(),
             model_dir: std::path::PathBuf::from("data"),
         };

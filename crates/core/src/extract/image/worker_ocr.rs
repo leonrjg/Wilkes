@@ -149,6 +149,7 @@ impl OcrEngine for WorkerOcr {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);

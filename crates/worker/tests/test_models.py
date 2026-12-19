@@ -35,12 +35,12 @@ HAS_LIBRARIES = all(
 class RemoteCodeTests(unittest.TestCase):
     """Whose implementation of a model is asked for."""
 
-    def loads_of(self, model_id, failures=0):
+    def loads_of(self, ignore_repo_code):
         calls = []
 
         def load(requested, **kwargs):
             calls.append((requested, kwargs))
-            if len(calls) <= failures:
+            if len(calls) == 1:
                 raise ValueError("no SDPA here")
             return types.SimpleNamespace(default_prompt_name=None, max_seq_length=512)
 
@@ -56,23 +56,16 @@ class RemoteCodeTests(unittest.TestCase):
             "huggingface_hub": hub,
             "huggingface_hub.constants": constants,
         }), mock.patch.object(models, "emit"):
-            models.get_model(model_id, "cpu")
+            models.get_model("org/model", "cpu", ignore_repo_code)
         return calls
 
-    def test_nomic_models_never_load_their_own_code(self):
-        for model_id in NOMIC_MODELS:
-            with self.subTest(model_id):
-                calls = self.loads_of(model_id, failures=1)
-                self.assertEqual(len(calls), 2)
-                for requested, kwargs in calls:
-                    self.assertEqual(requested, model_id)
-                    self.assertIs(kwargs["trust_remote_code"], False)
-
-    def test_other_models_may_load_their_own_code(self):
-        for model_id in ("reasonir/ReasonIR-8B", "nomic-ai/nomic-embed-text-v2-moe"):
-            with self.subTest(model_id):
-                for _, kwargs in self.loads_of(model_id, failures=1):
-                    self.assertIs(kwargs["trust_remote_code"], True)
+    def test_a_models_own_code_runs_unless_the_host_says_otherwise(self):
+        for ignore_repo_code in (True, False):
+            with self.subTest(ignore_repo_code=ignore_repo_code):
+                calls = self.loads_of(ignore_repo_code)
+                self.assertEqual(len(calls), 2, "the retry was not exercised")
+                for _, kwargs in calls:
+                    self.assertIs(kwargs["trust_remote_code"], not ignore_repo_code)
 
 
 #: The fields of the published config.json that shape the network, with one
@@ -117,7 +110,7 @@ LOAD_AND_EMBED = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from wilkes_python_worker.models import get_model, safe_encode
-model = get_model(sys.argv[2], "cpu")
+model = get_model(sys.argv[2], "cpu", True)
 vectors = safe_encode(model, ["one", "two three four"])
 print("RESULT " + json.dumps({
     "module": type(model[0].auto_model).__module__,

@@ -1055,6 +1055,7 @@ impl TableStructure for WorkerTableStructure {
             layout: None,
             table: Some(TableStructureRequest { image_paths }),
             python_env: None,
+            ignore_repo_code: false,
         };
 
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);

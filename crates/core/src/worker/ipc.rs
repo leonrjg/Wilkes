@@ -214,6 +214,12 @@ pub struct WorkerRequest {
     /// `mode` are.
     #[serde(default = "default_embed_batch_size")]
     pub batch_size: usize,
+    /// Load the model through the library's own implementation, not the code
+    /// its repository ships. Only the Python worker runs such code. Decided by
+    /// the host, whose catalogue is what knows the model; the worker has no
+    /// list of its own. Defaulted as `batch_size` is.
+    #[serde(default)]
+    pub ignore_repo_code: bool,
     /// Used by "generate" mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generate: Option<GenerationRequest>,
@@ -429,6 +435,7 @@ mod tests {
             layout: None,
             table: None,
             python_env: None,
+            ignore_repo_code: false,
         }
     }
 
