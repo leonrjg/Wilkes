@@ -1099,9 +1099,9 @@ export class HttpSearchApi implements SearchApi {
     await this.lovm("run_idle", { path });
   }
 
-  async lovmLens(path: string, lens: Lens): Promise<LensSpan[]> {
+  async lovmLens(path: string, lens: Lens): Promise<LensSpan[] | null> {
     const res = await this.lovm("lens", { path, lens });
-    return res.json() as Promise<LensSpan[]>;
+    return res.json() as Promise<LensSpan[] | null>;
   }
 
   async lovmStateAt(path: string, offset: number): Promise<ReaderState> {

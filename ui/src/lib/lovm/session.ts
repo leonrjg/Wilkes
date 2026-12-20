@@ -41,6 +41,8 @@ export interface LovmSnapshot {
   edited: ReadonlySet<number>;
   lens: Lens | null;
   lensSpans: LensSpan[];
+  /** The lens shows something the reader has yet to read for. */
+  lensWaiting: boolean;
   comparison: DraftComparison | null;
   /** The reader's reactions, by sentence. */
   remarks: ReadonlyMap<number, string>;
@@ -137,6 +139,7 @@ export class LovmSession {
         edited: new Set(),
         lens: null,
         lensSpans: [],
+        lensWaiting: false,
         comparison: null,
         remarks: new Map(),
         regrade: null,
@@ -327,7 +330,7 @@ export class LovmSession {
   }
 
   setLens(lens: Lens | null) {
-    this.set({ lens, lensSpans: [] });
+    this.set({ lens, lensSpans: [], lensWaiting: false });
     this.refreshLens();
   }
 
@@ -342,13 +345,13 @@ export class LovmSession {
     const lens = this.snapshot!.lens;
     this.lensRunning = true;
     this.lensStale = false;
-    this.measure(() => this.api.lovmLens(this.path, lens), fromWire.lens)
-      .then((lensSpans) => {
-        if (this.snapshot!.lens === lens) this.set({ lensSpans });
+    this.measure(() => this.api.lovmLens(this.path, lens), (spans, doc) => spans && fromWire.lens(spans, doc))
+      .then((spans) => {
+        if (this.snapshot!.lens === lens) this.set({ lensSpans: spans ?? [], lensWaiting: spans === null });
       })
       .catch((error) => {
         if (this.snapshot!.lens !== lens) return;
-        this.set({ lens: null, lensSpans: [] });
+        this.set({ lens: null, lensSpans: [], lensWaiting: false });
         this.fail("apply the lens to", error);
       })
       .finally(() => {

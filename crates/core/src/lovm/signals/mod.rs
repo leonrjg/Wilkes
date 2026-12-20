@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::reference::{Axis, StatementKind};
 use super::segment::{content_key, Document};
-use super::types::{Brief, Cadence, EventKind, SignalUnit, Span};
+use super::types::{Brief, Cadence, EventKind, LensAvailability, SignalUnit, Span};
 use super::windows::{budget_characters, local_windows};
 use crate::embed::Embedder;
 use crate::generate::Generator;
@@ -81,6 +81,11 @@ impl Need {
     /// A signal that only lacks one of these is available, just not here.
     pub fn is_from_the_writer(&self) -> bool {
         matches!(self, Need::Thesis | Need::Notes)
+    }
+
+    /// Whether measuring the signals is what provides it.
+    fn is_fitted(&self) -> bool {
+        matches!(self, Need::Readout(_) | Need::Binding(_))
     }
 
     fn describe(&self) -> String {
@@ -486,6 +491,22 @@ impl Signal {
             .filter(|need| !need.is_from_the_writer() && !dependencies.has(need))
             .map(Need::describe)
             .collect()
+    }
+
+    /// What a lens that shows it can do on this configuration.
+    pub fn availability(&self, dependencies: &Dependencies) -> LensAvailability {
+        let mut missing = self
+            .needs
+            .iter()
+            .filter(|need| !need.is_from_the_writer() && !dependencies.has(need))
+            .peekable();
+        if missing.peek().is_none() {
+            LensAvailability::Ready
+        } else if missing.all(Need::is_fitted) {
+            LensAvailability::Unmeasured
+        } else {
+            LensAvailability::Unsupported
+        }
     }
 
     /// Whether it can be computed for this document on this configuration.

@@ -1,4 +1,4 @@
-import type { Badge, Cadence, EventKind, ReaderEngine, ReaderOperation, Tier } from "../lovm";
+import type { Badge, Cadence, EventKind, LensAvailability, ReaderEngine, ReaderOperation, Tier } from "../lovm";
 
 /** Whether a verdict is something to keep, to look at, to fix, or only to know. */
 export type Tone = "good" | "caution" | "problem" | "neutral";
@@ -76,6 +76,13 @@ export const OPERATIONS: Record<ReaderOperation, string> = {
   attribution: "attribution",
   prefix_reuse: "fast re-reading",
 };
+
+/** A lens in the menu, with what keeps it from being chosen. */
+export function lensLabel(label: string, availability: LensAvailability): string {
+  if (availability === "unmeasured") return `${label} (measure the signals in Settings first)`;
+  if (availability === "unsupported") return `${label} (not with this reader)`;
+  return label;
+}
 
 /** What a badge is announced as. */
 export function badgeLabel(badge: Badge, marks: { tentative: boolean; provisional: boolean }): string {

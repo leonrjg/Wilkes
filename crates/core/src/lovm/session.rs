@@ -16,11 +16,13 @@ use super::events::{changes, failure, raise, ranks, Calibrations, Results};
 use super::reference::Axis;
 use super::segment::{Document, IdSource};
 use super::signals::{
-    registry, signal, Cache, Dependencies, Pass, Scored, Unit, AUDIENCE, PREDICTABLE, THESIS,
+    registry, signal, Cache, Dependencies, Pass, Scored, Signal, Unit, AUDIENCE, PREDICTABLE,
+    THESIS,
 };
 use super::types::{
-    Analysis, Badge, Brief, Cadence, Draft, DraftComparison, Expected, Lens, LensSpan, ReaderEvent,
-    ReaderState, SavedDismissal, SignalFailure, Span, Tier, Verdict, VerdictChange,
+    Analysis, Badge, Brief, Cadence, Draft, DraftComparison, Expected, Lens, LensAvailability,
+    LensSpan, Lenses, ReaderEvent, ReaderState, SavedDismissal, SignalFailure, Span, Tier, Verdict,
+    VerdictChange,
 };
 use super::verdicts::{line, state_at, verdicts, Dismissals, Progress};
 use super::windows::budget_characters;
@@ -239,7 +241,11 @@ impl Session {
 
     /// Everything known about this version, and how it differs from the last
     /// analysis made.
-    pub fn analysis(&mut self, calibrations: &Calibrations) -> Analysis {
+    pub fn analysis(
+        &mut self,
+        calibrations: &Calibrations,
+        dependencies: &Dependencies,
+    ) -> Analysis {
         let events = self.events(calibrations);
         let progress = self.progress();
         let (established, revised, withdrawn) = changes(&self.sent, &events);
@@ -270,6 +276,7 @@ impl Session {
             withdrawn,
             running: self.running.iter().copied().collect(),
             failures,
+            lenses: lenses(dependencies),
             events: events.clone(),
         };
         self.sent = events;
@@ -286,40 +293,110 @@ impl Session {
         )
     }
 
-    /// The tone signal to tint by: the best graded of those measured.
-    fn tone_scores(&self, axis: Axis, calibrations: &Calibrations) -> Option<&Vec<Scored>> {
-        let prefix = format!("tone.{}.", axis.id());
-        self.results
-            .iter()
-            .filter(|(id, _)| id.starts_with(&prefix))
-            .max_by_key(|(id, _)| {
-                calibrations
-                    .get(**id)
-                    .map_or(Tier::Uninformative, |c| c.tier)
-            })
-            .map(|(_, scores)| scores)
-    }
-
-    /// The lenses that only need what has been measured already. `None` for the
-    /// one that asks the reader again: see [`dependency_lens`].
+    /// A lens that shows what a signal measured: the best graded of the signals
+    /// behind it. `None` while the reading that measures them is still to come.
+    /// What a sentence rests on is asked of the reader: see [`dependency_lens`].
     pub fn lens(
         &self,
         lens: &Lens,
         calibrations: &Calibrations,
+        dependencies: &Dependencies,
     ) -> anyhow::Result<Option<Vec<LensSpan>>> {
-        let scores = match lens {
-            Lens::Predictability => self.results.get(PREDICTABLE),
-            Lens::Tone { axis } => {
-                let axis =
-                    Axis::parse(axis).ok_or_else(|| anyhow::anyhow!("No tone axis '{axis}'"))?;
-                self.tone_scores(axis, calibrations)
-            }
-            Lens::Dependency { .. } => return Ok(None),
-        };
-        let scores = scores.ok_or_else(|| {
-            anyhow::anyhow!("The draft has not been read for this yet, or the reader cannot")
-        })?;
-        Ok(Some(tint(&self.document, scores)))
+        if self.document.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let able: Vec<&Signal> = lens_signals(lens)?
+            .into_iter()
+            .filter(|signal| signal.applies(dependencies, &self.brief))
+            .collect();
+        let measured = able
+            .iter()
+            .filter_map(|signal| Some((signal.id, self.results.get(signal.id)?)))
+            .max_by_key(|(id, _)| {
+                calibrations
+                    .get(*id)
+                    .map_or(Tier::Uninformative, |c| c.tier)
+            });
+        if let Some((_, scores)) = measured {
+            return Ok(Some(tint(&self.document, scores)));
+        }
+        let failures: Vec<&SignalFailure> = able
+            .iter()
+            .filter_map(|signal| self.failures.get(signal.id))
+            .collect();
+        if let Some(failure) = failures.first().filter(|_| failures.len() == able.len()) {
+            anyhow::bail!("{} failed: {}", failure.signal, failure.message);
+        }
+        Ok(None)
+    }
+}
+
+/// The signals whose scores a lens can show.
+fn lens_signals(lens: &Lens) -> anyhow::Result<Vec<&'static Signal>> {
+    match lens {
+        Lens::Predictability => Ok(signal(PREDICTABLE).into_iter().collect()),
+        Lens::Tone { axis } => {
+            let axis = Axis::parse(axis).ok_or_else(|| anyhow::anyhow!("No tone axis '{axis}'"))?;
+            Ok(tone_signals(axis))
+        }
+        Lens::Dependency { .. } => anyhow::bail!("What a sentence rests on is not a signal"),
+    }
+}
+
+fn tone_signals(axis: Axis) -> Vec<&'static Signal> {
+    let prefix = format!("tone.{}.", axis.id());
+    registry().filter(|s| s.id.starts_with(&prefix)).collect()
+}
+
+/// What each lens can do with these models.
+pub fn lenses(dependencies: &Dependencies) -> Lenses {
+    let of = |signals: Vec<&'static Signal>| {
+        let each: Vec<_> = signals
+            .iter()
+            .map(|s| s.availability(dependencies))
+            .collect();
+        [LensAvailability::Ready, LensAvailability::Unmeasured]
+            .into_iter()
+            .find(|availability| each.contains(availability))
+            .unwrap_or(LensAvailability::Unsupported)
+    };
+    let attends = dependencies
+        .reader
+        .as_ref()
+        .is_some_and(|reader| reader.supports(ReaderOperation::Attention));
+    Lenses {
+        predictability: of(signal(PREDICTABLE).into_iter().collect()),
+        tone: Axis::ALL
+            .into_iter()
+            .map(|axis| (axis.id().to_string(), of(tone_signals(axis))))
+            .collect(),
+        dependency: if attends {
+            LensAvailability::Ready
+        } else {
+            LensAvailability::Unsupported
+        },
+    }
+}
+
+/// Refuse a lens these models cannot show, saying what would make it work.
+pub fn check_lens(lens: &Lens, dependencies: &Dependencies) -> anyhow::Result<()> {
+    let lenses = lenses(dependencies);
+    let availability = match lens {
+        Lens::Predictability => lenses.predictability,
+        Lens::Tone { axis } => *lenses
+            .tone
+            .get(axis)
+            .ok_or_else(|| anyhow::anyhow!("No tone axis '{axis}'"))?,
+        Lens::Dependency { .. } => lenses.dependency,
+    };
+    match availability {
+        LensAvailability::Ready => Ok(()),
+        LensAvailability::Unmeasured => anyhow::bail!(
+            "The signals have not been measured on this reader yet. Measure them in Settings › LOVM"
+        ),
+        LensAvailability::Unsupported => {
+            anyhow::bail!("The reader in use does not provide what this lens shows")
+        }
     }
 }
 
@@ -639,7 +716,53 @@ pub fn compare_draft(
 #[cfg(test)]
 mod tests {
     use super::super::events::Calibration;
+    use super::super::signals::Concept;
     use super::*;
+    use crate::models::progress::ProgressTx;
+    use crate::read::{
+        LinearReadout, ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity,
+        ReaderReport,
+    };
+
+    /// Says what it provides, and is asked for none of it.
+    struct Silent(ReaderReport);
+
+    impl Reader for Silent {
+        fn perform_reporting(
+            &self,
+            operation: ReadOperation,
+            _: Option<&ProgressTx>,
+            _: &CancellationToken,
+        ) -> anyhow::Result<ReadResult> {
+            anyhow::bail!("not asked here: {operation:?}")
+        }
+        fn model_id(&self) -> &str {
+            "silent"
+        }
+        fn report(&self) -> &ReaderReport {
+            &self.0
+        }
+        fn identity(&self) -> ReaderIdentity {
+            ReaderIdentity::of(ReaderEngine::Mlx, "silent", &self.0)
+        }
+    }
+
+    fn report(operations: Vec<ReaderOperation>) -> ReaderReport {
+        ReaderReport {
+            operations,
+            layers: 1,
+            attention_layers: vec![],
+            hidden_size: 1,
+            context_length: 4096,
+            precision: "4-bit".into(),
+            revision: "r1".into(),
+            tokenizer: "T".into(),
+            device: "cpu".into(),
+            resident_bytes: 1,
+            bytes_per_token: 1,
+            available_bytes: 1 << 30,
+        }
+    }
 
     const TEXT: &str =
         "The ferry stops in January. Nobody minds.\n\nThe library opens on Sundays.\n\nThe end is near.";
@@ -673,19 +796,19 @@ mod tests {
         let calibrations = flagged("filler");
         let first = session.document().sentences[0].span;
         assert!(session.commit(0, filler(1, first)));
-        let before = session.analysis(&calibrations);
+        let before = session.analysis(&calibrations, &Dependencies::default());
         assert_eq!(before.events.len(), 1);
         assert_eq!(before.established, [before.events[0].id.clone()]);
 
         assert!(session.edit(&format!("A new opening.\n\n{TEXT}"), 0, 1));
-        let moved = session.analysis(&calibrations);
+        let moved = session.analysis(&calibrations, &Dependencies::default());
         assert_eq!(moved.events[0].id, before.events[0].id);
         assert_eq!(moved.events[0].span, before.events[0].span.shifted(16));
         assert_eq!(moved.events[0].related, Some(first.shifted(16)));
         assert!(moved.established.is_empty() && moved.withdrawn.is_empty());
 
         assert!(session.edit(&TEXT.replace("Nobody minds", "Everybody minds"), 0, 2));
-        let after = session.analysis(&calibrations);
+        let after = session.analysis(&calibrations, &Dependencies::default());
         assert!(after.events.is_empty());
         assert_eq!(after.withdrawn, [before.events[0].id.clone()]);
     }
@@ -712,7 +835,7 @@ mod tests {
                 message: "out of memory".into(),
             }),
         );
-        let analysis = session.analysis(&flagged("filler"));
+        let analysis = session.analysis(&flagged("filler"), &Dependencies::default());
         assert!(analysis.events.is_empty());
         assert_eq!(analysis.failures[0].message, "out of memory");
     }
@@ -737,7 +860,7 @@ mod tests {
         let calibrations = flagged("filler");
         let first = session.document().sentences[0].span;
         session.commit(0, filler(1, first));
-        let analysis = session.analysis(&calibrations);
+        let analysis = session.analysis(&calibrations, &Dependencies::default());
         let draft = Draft {
             id: "1".into(),
             name: "first".into(),
@@ -748,10 +871,63 @@ mod tests {
         assert!(same.appeared.is_empty() && same.cleared.is_empty() && same.changed.is_empty());
 
         session.edit(&TEXT.replace(" Nobody minds.", ""), 0, 1);
-        let analysis = session.analysis(&calibrations);
+        let analysis = session.analysis(&calibrations, &Dependencies::default());
         let after = compare_draft(&saved, session.document(), &analysis.verdicts);
         assert_eq!(after.cleared.len(), 1);
         assert_eq!(after.cleared[0].text, "Nobody minds.");
         assert_eq!(after.cleared[0].span, None);
+    }
+
+    fn tone(score: f64) -> Finding {
+        Finding::Scored("tone.warmth.readout", vec![Scored::new(Unit::Sentence(0), score)])
+    }
+
+    #[test]
+    fn a_lens_waits_for_its_reading_and_says_when_that_failed() {
+        let warmth = Lens::Tone {
+            axis: "warmth".into(),
+        };
+        let none = Calibrations::new();
+        let mut dependencies = Dependencies {
+            reader: Some(Arc::new(Silent(report(vec![
+                ReaderOperation::TokenLogprobs,
+                ReaderOperation::HiddenStates,
+            ])))),
+            ..Dependencies::default()
+        };
+        let before = lenses(&dependencies);
+        assert_eq!(before.predictability, LensAvailability::Ready);
+        assert_eq!(before.tone["warmth"], LensAvailability::Unmeasured);
+        assert_eq!(before.dependency, LensAvailability::Unsupported);
+        let refused = check_lens(&warmth, &dependencies).unwrap_err().to_string();
+        assert!(refused.contains("Settings › LOVM"), "{refused}");
+        assert!(check_lens(&Lens::Dependency { sentence: 0 }, &dependencies).is_err());
+
+        dependencies.fitted.readouts.insert(
+            Concept::Tone(Axis::Warmth),
+            LinearReadout {
+                layer: 0,
+                weights: vec![1.0],
+                bias: 0.0,
+            },
+        );
+        assert_eq!(lenses(&dependencies).tone["warmth"], LensAvailability::Ready);
+        assert_eq!(lenses(&dependencies).tone["hedging"], LensAvailability::Unmeasured);
+        check_lens(&warmth, &dependencies).unwrap();
+
+        let mut session = session();
+        assert_eq!(session.lens(&warmth, &none, &dependencies).unwrap(), None);
+        session.commit(0, tone(0.4));
+        let spans = session.lens(&warmth, &none, &dependencies).unwrap().unwrap();
+        assert_eq!(spans[0].span, session.document().sentences[0].span);
+        session.commit(
+            0,
+            Finding::Failed(SignalFailure {
+                signal: "tone.warmth.readout".into(),
+                message: "out of memory".into(),
+            }),
+        );
+        let failed = session.lens(&warmth, &none, &dependencies).unwrap_err();
+        assert!(failed.to_string().contains("out of memory"));
     }
 }

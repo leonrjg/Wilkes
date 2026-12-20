@@ -86,7 +86,7 @@ pub(crate) async fn lovm_lens(
     path: PathBuf,
     lens: Lens,
     window: tauri::Window,
-) -> Result<Vec<LensSpan>, String> {
+) -> Result<Option<Vec<LensSpan>>, String> {
     window_context(&window).lovm_lens(path, lens).await
 }
 

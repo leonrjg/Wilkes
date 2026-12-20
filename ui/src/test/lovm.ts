@@ -70,6 +70,11 @@ export function analysisOf(
     withdrawn: [],
     running: [],
     failures: [],
+    lenses: {
+      predictability: "ready",
+      tone: { hedging: "ready", concreteness: "ready", formality: "ready", warmth: "ready" },
+      dependency: "ready",
+    },
     ...patch,
   };
 }

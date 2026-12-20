@@ -693,7 +693,8 @@ export interface SearchApi {
   lovmClose(path: string): Promise<void>;
   /** Run the idle-cadence signals now. */
   lovmRunIdle(path: string): Promise<void>;
-  lovmLens(path: string, lens: Lens): Promise<LensSpan[]>;
+  /** Null while the reading the lens shows is still to come. */
+  lovmLens(path: string, lens: Lens): Promise<LensSpan[] | null>;
   lovmStateAt(path: string, offset: number): Promise<ReaderState>;
   lovmSetBrief(path: string, brief: Brief): Promise<void>;
   lovmDismiss(path: string, sentence: number, badge: Badge, reason: string): Promise<void>;

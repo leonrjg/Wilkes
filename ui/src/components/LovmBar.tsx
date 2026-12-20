@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "react-feather";
-import type { Lens } from "../lib/lovm";
-import { TONE_AXES } from "../lib/lovm/labels";
+import type { Lens, LensAvailability } from "../lib/lovm";
+import { lensLabel, TONE_AXES } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
 import type { LovmAssistant, LovmPanelTab } from "../hooks/useLovm";
 import LovmLine from "./LovmLine";
@@ -109,6 +109,7 @@ export default function LovmBar({ assistant }: { assistant: LovmAssistant }) {
             {remarks.waiting === 1 ? "1 remark to write" : `${remarks.waiting} remarks to write`}
           </span>
         )}
+        {snapshot.lensWaiting && <span className="text-[var(--text-dim)]">Tint follows the next reading</span>}
         <span className="flex-1" />
         <label className="relative">
           <select
@@ -119,11 +120,20 @@ export default function LovmBar({ assistant }: { assistant: LovmAssistant }) {
             className="appearance-none rounded border border-[var(--border-main)] bg-[var(--bg-app)] py-0.5 pl-1.5 pr-5 text-[var(--text-muted)]"
           >
             <option value="">No lens</option>
-            <option value="predictability">Predictability</option>
-            {TONE_AXES.map(({ axis, label }) => <option key={axis} value={`tone:${axis}`}>{label}</option>)}
-            <option value="dependency" disabled={!current && lens?.kind !== "dependency"}>
-              What this sentence rests on
-            </option>
+            {analysis && (
+              <>
+                <LensOption value="predictability" label="Predictability" availability={analysis.lenses.predictability} />
+                {TONE_AXES.map(({ axis, label }) => (
+                  <LensOption key={axis} value={`tone:${axis}`} label={label} availability={analysis.lenses.tone[axis]} />
+                ))}
+                <LensOption
+                  value="dependency"
+                  label="What this sentence rests on"
+                  availability={analysis.lenses.dependency}
+                  disabled={!current && lens?.kind !== "dependency"}
+                />
+              </>
+            )}
           </select>
           <ChevronDown size={10} className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2" />
         </label>
@@ -202,6 +212,19 @@ export default function LovmBar({ assistant }: { assistant: LovmAssistant }) {
         />
       )}
     </section>
+  );
+}
+
+function LensOption({ value, label, availability, disabled = false }: {
+  value: string;
+  label: string;
+  availability: LensAvailability;
+  disabled?: boolean;
+}) {
+  return (
+    <option value={value} disabled={disabled || availability !== "ready"}>
+      {lensLabel(label, availability)}
+    </option>
   );
 }
 

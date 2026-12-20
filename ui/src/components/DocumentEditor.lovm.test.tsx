@@ -296,6 +296,19 @@ describe("the draft reader in the document editor", () => {
     expect(document.querySelector(".cm-lovm-lens")).toBeNull();
   });
 
+  it("offers only the lenses the models in use can show, and says what the others lack", async () => {
+    const { view } = await mount();
+    const { lenses } = analysisOf(TEXT, SENTENCES);
+    await analyse(analysisOf(TEXT, SENTENCES, {}, {
+      lenses: { ...lenses, tone: { ...lenses.tone, warmth: "unmeasured" }, dependency: "unsupported" },
+    }));
+    await caretTo(view(), "Three");
+    expect(screen.getByRole("option", { name: "Predictability" })).toBeEnabled();
+    expect(screen.getByRole("option", { name: "Formality" })).toBeEnabled();
+    expect(screen.getByRole("option", { name: "Warmth (measure the signals in Settings first)" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "What this sentence rests on (not with this reader)" })).toBeDisabled();
+  });
+
   it("shows what is expected at the caret until it is switched off", async () => {
     const { view } = await mount();
     await act(async () => view().dispatch({ selection: { anchor: TEXT.length } }));

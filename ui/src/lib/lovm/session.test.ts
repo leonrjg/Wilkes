@@ -240,6 +240,21 @@ describe("LovmSession", () => {
     expect(lensSpans.map(({ span }) => current.sliceString(span.start, span.end))).toEqual([" On"]);
   });
 
+  it("keeps a lens the draft has yet to be read for, and fills it in with the reading", async () => {
+    session.attach(doc, 0);
+    await flush();
+    api.lovmLens.mockResolvedValueOnce(null);
+    session.setLens({ kind: "tone", axis: "warmth" });
+    await flush();
+    expect(session.getSnapshot()).toMatchObject({
+      lens: { kind: "tone", axis: "warmth" }, lensSpans: [], lensWaiting: true, error: null,
+    });
+    api.lovmLens.mockResolvedValueOnce([{ span: { start: 2, end: 5 }, value: 0.5 }]);
+    receive(analysisOf(TEXT, SENTENCES));
+    await flush();
+    expect(session.getSnapshot()).toMatchObject({ lensSpans: [{ value: 0.5 }], lensWaiting: false });
+  });
+
   it("takes a lens away and says why when it cannot be applied", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     session.attach(doc, 0);

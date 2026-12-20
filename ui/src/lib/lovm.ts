@@ -245,7 +245,18 @@ export interface Analysis {
   running: Cadence[];
   /** Signals that failed on this revision, and why. */
   failures: { signal: string; message: string }[];
+  /** What each lens can do with the models in use. */
+  lenses: {
+    predictability: LensAvailability;
+    /** By the id of the tone axis. */
+    tone: Record<string, LensAvailability>;
+    dependency: LensAvailability;
+  };
 }
+
+/** `unmeasured` works once the signals have been measured on the reader;
+ *  `unsupported` does not with this reader at all. */
+export type LensAvailability = "ready" | "unmeasured" | "unsupported";
 
 export type Lens =
   | { kind: "predictability" }

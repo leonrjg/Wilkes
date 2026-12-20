@@ -1,6 +1,7 @@
 //! What LOVM says to the interface, and what the writer gives it. Mirrored by
 //! `ui/src/lib/lovm.ts`; change both together.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -283,6 +284,27 @@ pub struct Analysis {
     /// Cadences still working on this revision.
     pub running: Vec<Cadence>,
     pub failures: Vec<SignalFailure>,
+    pub lenses: Lenses,
+}
+
+/// Whether a lens can be used with the models in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LensAvailability {
+    Ready,
+    /// The models can, once the signals have been measured on them.
+    Unmeasured,
+    /// A model is missing, or the reader does not provide what it takes.
+    Unsupported,
+}
+
+/// What each lens can do on the models in use.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lenses {
+    pub predictability: LensAvailability,
+    /// By the id of the tone axis.
+    pub tone: BTreeMap<String, LensAvailability>,
+    pub dependency: LensAvailability,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

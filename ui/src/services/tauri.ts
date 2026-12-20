@@ -853,8 +853,8 @@ export class TauriSearchApi implements SearchApi {
     await invoke("lovm_run_idle", { path });
   }
 
-  async lovmLens(path: string, lens: Lens): Promise<LensSpan[]> {
-    return invoke<LensSpan[]>("lovm_lens", { path, lens });
+  async lovmLens(path: string, lens: Lens): Promise<LensSpan[] | null> {
+    return invoke<LensSpan[] | null>("lovm_lens", { path, lens });
   }
 
   async lovmStateAt(path: string, offset: number): Promise<ReaderState> {

@@ -10,7 +10,7 @@ use wilkes_core::lovm::events::Calibrations;
 use wilkes_core::lovm::reference::{self, Essay};
 use wilkes_core::lovm::segment::{Document, IdSource};
 use wilkes_core::lovm::session::{
-    self, compare_draft, dependency_lens, save_draft, Finding, Session,
+    self, check_lens, compare_draft, dependency_lens, save_draft, Finding, Session,
 };
 use wilkes_core::lovm::signals::{
     registry, Cache, Concept, Dependencies, Fitted, Library, Near,
@@ -437,7 +437,7 @@ impl AppContext {
                     // The slow signals report one by one; the others are over
                     // before a partial answer would be read.
                     if current && cadence == Cadence::Idle {
-                        let analysis = session.analysis(&calibrations.calibrations);
+                        let analysis = session.analysis(&calibrations.calibrations, &dependencies);
                         drop(session);
                         emit(&analysis);
                     }
@@ -449,7 +449,7 @@ impl AppContext {
             let analysis = {
                 let mut session = held.session.lock();
                 session.finished(snapshot.revision, cadence);
-                session.analysis(&calibrations.calibrations)
+                session.analysis(&calibrations.calibrations, &dependencies)
             };
             emit(&analysis);
         })
@@ -457,35 +457,36 @@ impl AppContext {
         Ok(())
     }
 
-    pub async fn lovm_lens(&self, path: PathBuf, lens: Lens) -> Result<Vec<LensSpan>, String> {
+    /// `None` while the reading the lens shows is still to come: the analysis
+    /// that brings it is the time to ask again.
+    pub async fn lovm_lens(
+        &self,
+        path: PathBuf,
+        lens: Lens,
+    ) -> Result<Option<Vec<LensSpan>>, String> {
         let draft = self.open_draft(&path)?;
         let (dependencies, configured) = self
             .lovm_pass_inputs(&path)
             .await
             .map_err(|e| format!("{e:#}"))?;
-        let (measured, snapshot) = {
-            let session = draft.session.lock();
-            (
-                session
-                    .lens(&lens, &configured.calibrations)
-                    .map_err(|e| format!("{e:#}"))?,
-                session.snapshot(),
-            )
+        check_lens(&lens, &dependencies).map_err(|e| format!("{e:#}"))?;
+        let Lens::Dependency { sentence } = lens else {
+            return draft
+                .session
+                .lock()
+                .lens(&lens, &configured.calibrations, &dependencies)
+                .map_err(|e| format!("{e:#}"));
         };
-        match (measured, lens) {
-            (Some(spans), _) => Ok(spans),
-            (None, Lens::Dependency { sentence }) => {
-                // Withdrawn with the passes: an edit makes it stale too.
-                let cancel = draft.cancel.lock().clone();
-                tokio::task::spawn_blocking(move || {
-                    dependency_lens(&snapshot, &dependencies, sentence, &cancel)
-                })
-                .await
-                .map_err(|e| format!("The lens task panicked: {e}"))?
-                .map_err(|e| format!("{e:#}"))
-            }
-            (None, _) => Err("This lens has nothing to show".to_string()),
-        }
+        let snapshot = draft.session.lock().snapshot();
+        // Withdrawn with the passes: an edit makes it stale too.
+        let cancel = draft.cancel.lock().clone();
+        tokio::task::spawn_blocking(move || {
+            dependency_lens(&snapshot, &dependencies, sentence, &cancel)
+        })
+        .await
+        .map_err(|e| format!("The lens task panicked: {e}"))?
+        .map(Some)
+        .map_err(|e| format!("{e:#}"))
     }
 
     pub async fn lovm_state_at(&self, path: PathBuf, offset: usize) -> Result<ReaderState, String> {
@@ -537,11 +538,14 @@ impl AppContext {
         path: &Path,
         draft: &OpenDraft,
     ) -> Result<Analysis, String> {
-        let (_, configured) = self
+        let (dependencies, configured) = self
             .lovm_pass_inputs(path)
             .await
             .map_err(|e| format!("{e:#}"))?;
-        let analysis = draft.session.lock().analysis(&configured.calibrations);
+        let analysis = draft
+            .session
+            .lock()
+            .analysis(&configured.calibrations, &dependencies);
         Ok(analysis)
     }
 

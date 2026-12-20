@@ -154,6 +154,34 @@ async fn a_draft_is_read_as_it_is_typed_and_an_old_edit_does_not_come_back() {
     assert!(analyses(&events).iter().all(|a| a.revision != 1));
 }
 
+#[tokio::test]
+async fn a_lens_the_reader_cannot_show_yet_is_refused_with_what_to_do() {
+    use wilkes_core::lovm::types::{Lens, LensAvailability};
+    let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
+    let path = library.path().canonicalize().unwrap().join("draft.md");
+    std::fs::write(&path, TEXT).unwrap();
+    let events: Recorded = Default::default();
+    let (ctx, asked) = reading_ctx(dir.path(), path.parent().unwrap(), &events).await;
+    let mut reader = FlatReader::new(asked);
+    reader.report.operations.push(ReaderOperation::HiddenStates);
+    *ctx.reader.lock() = Some(Arc::new(reader));
+    ctx.lovm_open(path.clone(), TEXT.into()).await.unwrap();
+    let analysis = wait_for(&events, |a| a.running.is_empty()).await;
+    assert_eq!(analysis.lenses.predictability, LensAvailability::Ready);
+    assert_eq!(analysis.lenses.tone["warmth"], LensAvailability::Unmeasured);
+    assert_eq!(analysis.lenses.dependency, LensAvailability::Unsupported);
+
+    let spans = ctx.lovm_lens(path.clone(), Lens::Predictability).await.unwrap();
+    assert_eq!(spans.unwrap().len(), 3);
+    let tone = Lens::Tone { axis: "warmth".into() };
+    let refused = ctx.lovm_lens(path.clone(), tone).await.unwrap_err();
+    assert!(refused.contains("Measure them in Settings"), "{refused}");
+    assert!(ctx
+        .lovm_lens(path, Lens::Dependency { sentence: analysis.sentences[0].id })
+        .await
+        .is_err());
+}
+
 /// The editor drops an analysis that is not under the path it opened.
 #[cfg(unix)]
 #[tokio::test]
