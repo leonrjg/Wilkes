@@ -150,6 +150,22 @@ def _labelled(items: List[dict]) -> tuple:
     )
 
 
+def _visit_spans(reader: Reader, items: List[dict], layers: List[int], visit: Any) -> None:
+    """Run `visit(row, {layer: states of the span})` for every item. A text that
+    several items are about is read once."""
+    rows: Dict[str, List[int]] = {}
+    for row, item in enumerate(items):
+        rows.setdefault(item["text"], []).append(row)
+    about = list(rows.values())
+
+    def visit_text(text: int, offsets: list, states: Dict[int, Any]) -> None:
+        for row in about[text]:
+            tokens = span_tokens(offsets, items[row]["span"])
+            visit(row, {layer: states[layer][tokens] for layer in layers})
+
+    reader.span_states([{"text": text} for text in rows], layers, visit_text)
+
+
 def fit_readout(reader: Reader, request: ReadRequest) -> dict:
     items, layers = request["items"], request["layers"]
     vectors = {
@@ -157,15 +173,15 @@ def fit_readout(reader: Reader, request: ReadRequest) -> dict:
         for layer in layers
     }
 
-    def visit(row: int, offsets: list, states: Dict[int, Any]) -> None:
-        tokens = span_tokens(offsets, items[row]["span"])
+    def visit(row: int, states: Dict[int, Any]) -> None:
         for layer in layers:
-            vectors[layer][row] = states[layer][tokens].mean(dim=0).cpu().numpy()
+            vectors[layer][row] = states[layer].mean(dim=0).cpu().numpy()
 
-    reader.span_states(items, layers, visit)
+    _visit_spans(reader, items, layers, visit)
     labels, groups = _labelled(items)
-    cancel_token.check()
-    return {"kind": "readout", **readouts.fit_best_layer(request["probe"], vectors, labels, groups)}
+    return {"kind": "readout", **readouts.fit_best_layer(
+        request["probe"], vectors, labels, groups, cancel_token.check
+    )}
 
 
 def fit_features(reader: Reader, request: ReadRequest) -> dict:
@@ -177,13 +193,12 @@ def fit_features(reader: Reader, request: ReadRequest) -> dict:
         encoder = dictionaries.load(dictionary, layer, reader.device)
         rows = np.zeros((len(items), encoder.encoder.shape[0]), dtype=np.float32)
 
-        def visit(row: int, offsets: list, states: Dict[int, Any]) -> None:
-            tokens = span_tokens(offsets, items[row]["span"])
+        def visit(row: int, states: Dict[int, Any]) -> None:
             rows[row] = dictionaries.encode_rows(
-                encoder, states[layer][tokens]
+                encoder, states[layer]
             ).mean(dim=0).cpu().numpy()
 
-        reader.span_states(items, [layer], visit)
+        _visit_spans(reader, items, [layer], visit)
         activations[layer] = rows
     cancel_token.check()
     return {

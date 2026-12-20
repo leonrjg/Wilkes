@@ -72,7 +72,7 @@ Linear readouts over hidden states, for concepts that do not need a dictionary.
 Versioned data shipped with Wilkes, used to fit readouts, find features and validate signals.
 
 - **Contrast pairs**: hedged and direct, abstract and concrete, and further tone axes.
-- **Labelled sets**: real and invented terms, true and false statements, beginner and expert explanations.
+- **Labelled sets**: real and invented terms with the ordinary words around them and of the contrast pairs, each once, all known (a term signal is asked about every word of a draft, and fitted on terms alone it takes "these" for unknown); true and false statements, beginner and expert explanations.
 - **Control sets**: items that separate a concept from its confounds, such as long direct sentences and sentences that mention hedge words without hedging.
 - **Planters**: procedures that plant one known flaw in a host text and record where: an unrelated paragraph, a same-subject tangent, a paraphrase of an earlier paragraph, a restating sentence, a swapped word pair, a hedged sentence, a register rewrite, a truncated enumeration, a conclusion that argues the opposite. Planters that rewrite text use the `Generator`. Host texts are bundled essays and the writer baseline.
 
@@ -109,6 +109,8 @@ For a configuration (embedder, style embedder, reader, dictionary), each availab
 - A signal graded by how often it ranks the planted unit first is given up on once it has been tried on at least 24 documents, at the end of an essay, and was right on two of them at most. It is listed as uninformative, with the score it had. One that is right two times in five is given up on once in a thousand; one that is right one time in five, once in nine.
 - A signal that has a control set takes the lower of its planted-flaw score and its control score.
 - A run takes one text at a time and puts every signal to it, the texts made of one essay together, so that the reader goes on from what it has read. Scores are kept on disk as they come; a run that was stopped goes on from them, and they are dropped once the tiers are stored.
+
+A signal fires above the score that all but one in fifty units of the host essays stay under, or above its floor when that is higher. The term probe's floor is where it finds a word as likely unknown as known: without it, one word in fifty of any text would be flagged.
 
 Tiers are stored per configuration identity and recomputed when the configuration or the reference-set version changes. Settings lists every signal with its availability, score and tier, so the effect of changing models is visible.
 

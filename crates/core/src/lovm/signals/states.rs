@@ -10,6 +10,11 @@ use super::{Concept, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS};
 use crate::generate::tasks::draft_review::{check_claim, check_stance, Stance, Support};
 use crate::read::{CharSpan, ReaderOperation, SpannedText};
 
+/// Where the term probe finds a word as likely unknown as known. Nearly every
+/// word of a sound text is far below it, so the score all but one in fifty stay
+/// under is too: alone, it would flag that one, however well known.
+const LIKELIER_UNKNOWN: f64 = 0.0;
+
 const STATES: Need = Need::Reader(ReaderOperation::HiddenStates);
 
 macro_rules! tone {
@@ -67,7 +72,7 @@ pub(super) const SIGNALS: &[Signal] = &[
         needs: &[STATES, Need::Readout(Concept::UnfamiliarTerm)],
         source: Source::States,
         event: Some(EventKind::UnfamiliarTerm),
-        floor: ALWAYS,
+        floor: LIKELIER_UNKNOWN,
         trial: Trial::HeldOut(Concept::UnfamiliarTerm),
         compute: |pass| terms(pass, Means::Readout),
     },
@@ -308,9 +313,6 @@ fn cached(
     Ok(scores.into_iter().flatten().collect())
 }
 
-/// Shorter words are not terms anyone has to know.
-const MIN_TERM_CHARS: usize = 5;
-
 /// Whether the text around a term says what it means: a gloss in brackets, or
 /// one of the ways a definition is worded. Same sentence or the next.
 fn is_defined(document: &Document, sentence: usize, term: &str) -> bool {
@@ -354,8 +356,7 @@ fn terms(pass: &Pass<'_>, means: Means) -> anyhow::Result<Vec<Scored>> {
             .words(sentence.span)
             .into_iter()
             .filter(|w| {
-                w.text.chars().count() >= MIN_TERM_CHARS
-                    && w.text.chars().any(char::is_alphabetic)
+                w.may_be_term()
                     && met.insert(w.text.to_lowercase())
                     && !is_defined(document, i, w.text)
             })

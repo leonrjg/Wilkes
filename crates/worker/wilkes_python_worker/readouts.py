@@ -6,7 +6,7 @@ it was not fitted on.
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Sequence, Tuple
 
 import numpy as np
 
@@ -115,9 +115,13 @@ def both_classes(labels: np.ndarray) -> bool:
     return bool(labels.any() and (~labels).any())
 
 
-def cross_validated(kind: str, vectors: np.ndarray, labels: np.ndarray, groups: Sequence[str]) -> float:
+def cross_validated(
+    kind: str, vectors: np.ndarray, labels: np.ndarray, groups: Sequence[str],
+    check: Callable[[], None],
+) -> float:
     scores = np.full(len(labels), np.nan)
     for held in folds(groups, FOLDS, seed=1):
+        check()
         if not both_classes(labels[~held]):
             continue
         fitted = FITTERS[kind](vectors[~held], labels[~held])
@@ -127,19 +131,22 @@ def cross_validated(kind: str, vectors: np.ndarray, labels: np.ndarray, groups: 
 
 
 def fit_best_layer(
-    kind: str, by_layer: Dict[int, np.ndarray], labels: np.ndarray, groups: Sequence[str]
+    kind: str, by_layer: Dict[int, np.ndarray], labels: np.ndarray, groups: Sequence[str],
+    check: Callable[[], None],
 ) -> dict:
-    """Choose the layer on the fitting items alone, then score it on the rest."""
+    """Choose the layer on the fitting items alone, then score it on the rest.
+    `check` runs before every fit, and raises to stop."""
     held = split_groups(groups, HELD_OUT, seed=0)
     if not both_classes(labels[held]) or not both_classes(labels[~held]):
         raise ValueError("Both classes are needed on each side of the held-out split")
     kept = [g for g, out in zip(groups, held) if not out]
     by_score = {
-        layer: cross_validated(kind, vectors[~held], labels[~held], kept)
+        layer: cross_validated(kind, vectors[~held], labels[~held], kept, check)
         for layer, vectors in by_layer.items()
     }
     layer = max(sorted(by_score), key=by_score.__getitem__)
     vectors = by_layer[layer]
+    check()
     fitted = FITTERS[kind](vectors[~held], labels[~held])
     return {
         "layer": layer,

@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::segment::content_key;
+use super::segment::{content_key, Document, IdSource};
+use super::types::Span;
 use crate::read::LabelledSpan;
 
 /// A tone axis with a contrast set.
@@ -346,10 +347,17 @@ impl ReferenceSets {
             .collect()
     }
 
-    /// Real and invented terms in their frames. A real term and the invented
-    /// one after it share their frames, so the two are one group: apart, the
-    /// frame would give the answer away.
+    /// Real and invented terms in their frames, then ordinary words.
     pub fn term_items(&self) -> anyhow::Result<Vec<LabelledSpan>> {
+        let mut items = self.framed_terms()?;
+        let ordinary = self.ordinary_words(&items);
+        items.extend(ordinary);
+        Ok(items)
+    }
+
+    /// A real term and the invented one after it share their frames, so the two
+    /// are one group: apart, the frame would give the answer away.
+    fn framed_terms(&self) -> anyhow::Result<Vec<LabelledSpan>> {
         self.terms
             .iter()
             .enumerate()
@@ -366,6 +374,40 @@ impl ReferenceSets {
                 })
             })
             .collect()
+    }
+
+    /// The words around the `framed` terms and those of the contrast pairs, each
+    /// once, all of them known. The signal asks about every word of a draft:
+    /// fitted on terms alone, the probe takes "these" or "reason" for unknown.
+    /// Not the host essays', which are what the threshold is set on.
+    fn ordinary_words(&self, framed: &[LabelledSpan]) -> Vec<LabelledSpan> {
+        let frames = framed
+            .iter()
+            .map(|item| (item.text.as_str(), item.group.clone(), Some(item.span)));
+        let pairs = self.axes.iter().flat_map(|axis| {
+            axis.pairs.iter().flat_map(move |pair| {
+                [&pair.high, &pair.low]
+                    .map(|text| (text.as_str(), format!("{}-{}", axis.id.id(), pair.id), None))
+            })
+        });
+        let mut met = std::collections::HashSet::new();
+        let mut items = Vec::new();
+        for (text, group, term) in frames.chain(pairs) {
+            let document = Document::parse(text, None, &mut IdSource::default());
+            for word in document.words(Span::new(0, document.len())) {
+                let span = (word.span.start, word.span.end);
+                let is_term = term.is_some_and(|(start, end)| span.0 < end && start < span.1);
+                if word.may_be_term() && !is_term && met.insert(word.text.to_lowercase()) {
+                    items.push(LabelledSpan {
+                        text: text.to_string(),
+                        span,
+                        label: false,
+                        group: group.clone(),
+                    });
+                }
+            }
+        }
+        items
     }
 
     /// True and false statements, the four of a pair together: apart, one
@@ -494,7 +536,6 @@ mod tests {
 
     #[test]
     fn essays_segment_into_the_paragraphs_they_were_written_in() {
-        use super::super::segment::{Document, IdSource};
         for essay in &sets().essays {
             let document = Document::parse(&essay.text(), None, &mut IdSource::default());
             assert_eq!(
@@ -504,6 +545,29 @@ mod tests {
                 essay.id
             );
         }
+    }
+
+    #[test]
+    fn ordinary_words_are_shown_to_the_term_probe_as_known() {
+        let items = sets().term_items().unwrap();
+        let word = |item: &LabelledSpan| -> String {
+            let (start, end) = item.span;
+            let word: String = item.text.chars().skip(start).take(end - start).collect();
+            word.to_lowercase()
+        };
+        let invented: HashSet<String> = items.iter().filter(|i| i.label).map(word).collect();
+        let framed = sets().framed_terms().unwrap().len();
+        let ordinary: Vec<String> = items[framed..].iter().map(word).collect();
+        assert!(ordinary.len() >= 1000, "{}", ordinary.len());
+        for common in ["these", "there", "before", "nobody"] {
+            assert!(ordinary.iter().any(|w| w == common), "{common}");
+        }
+        assert_eq!(
+            ordinary.iter().collect::<HashSet<_>>().len(),
+            ordinary.len()
+        );
+        assert!(items[framed..].iter().all(|i| !i.label));
+        assert!(ordinary.iter().all(|w| !invented.contains(w)));
     }
 
     #[test]

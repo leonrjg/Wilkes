@@ -390,6 +390,34 @@ class SharedReaderTests:
             self.assertGreater(self.held_out_auc(found, items), 0.9)
             self.assertTrue(0 < fit["explained"][0][1] <= 1)
 
+    def test_a_text_several_items_are_about_is_read_once(self):
+        from wilkes_python_worker import read_handlers
+
+        texts = [f"the {word} ice there stop" for word in WORDS[:9]]
+        words = [(text, word, text.index(word)) for text in texts for word in ("ice", "there", "stop")]
+        items = [{"text": text, "span": (at, at + len(word)), "label": word == "ice", "group": text}
+                 for text, word, at in words]
+        for _, reader in self.each():
+            with mock.patch.object(reader, "span_states", wraps=reader.span_states) as read:
+                together = read_handlers.fit_readout(
+                    reader, {"items": items, "layers": [1], "probe": "direction"})
+            self.assertEqual([item["text"] for item in read.call_args.args[0]], texts)
+            apart = self.read_apart(reader, items)
+            for got, expected in zip(together["weights"], apart):
+                self.assertAlmostEqual(got, expected, places=self.places - 2)
+
+    def read_apart(self, reader, items):
+        """The direction of `items`, with every item's text read by itself."""
+        import numpy as np
+        from wilkes_python_worker import readouts
+
+        vectors = np.array([
+            reader.hidden_states([{"text": i["text"], "spans": [i["span"]]}], [1], True)[0]["spans"][0][0][0]
+            for i in items])
+        held = readouts.split_groups([i["group"] for i in items], readouts.HELD_OUT, 0)
+        labels = np.array([i["label"] for i in items])
+        return readouts.fit_direction(vectors[~held], labels[~held]).weights.tolist()
+
     def test_a_cancel_on_stdin_ends_the_request_and_the_next_is_served(self):
         path = self.readers[self.served].model_id
         process = subprocess.Popen(
@@ -519,7 +547,7 @@ class ReadoutTests(unittest.TestCase):
         labels = self.np.arange(200) % 2 == 0
         groups = [str(i // 2) for i in range(200)]
         for kind in ("direction", "probe"):
-            fitted = self.readouts.fit_best_layer(kind, vectors, labels, groups)
+            fitted = self.readouts.fit_best_layer(kind, vectors, labels, groups, lambda: None)
             score = self.readouts.auc(*held_out(fitted, labels))
             self.assertLess(abs(score - 0.5), 0.2)
 
@@ -530,9 +558,21 @@ class ReadoutTests(unittest.TestCase):
         signal[labels, 5] += 4
         groups = [str(i // 2) for i in range(120)]
         for kind in ("direction", "probe"):
-            fitted = self.readouts.fit_best_layer(kind, {3: noise, 7: signal}, labels, groups)
+            fitted = self.readouts.fit_best_layer(
+                kind, {3: noise, 7: signal}, labels, groups, lambda: None)
             self.assertEqual(fitted["layer"], 7)
             self.assertGreater(self.readouts.auc(*held_out(fitted, labels)), 0.9)
+
+    def test_a_fit_can_be_stopped_between_any_two_of_its_fits(self):
+        vectors = {layer: self.np.random.default_rng(5).normal(size=(40, 8)) for layer in (1, 2)}
+        labels = self.np.arange(40) % 2 == 0
+        groups = [str(i // 2) for i in range(40)]
+        checks = mock.Mock()
+        self.readouts.fit_best_layer("probe", vectors, labels, groups, checks)
+        self.assertEqual(checks.call_count, 2 * self.readouts.FOLDS + 1)
+        with self.assertRaises(KeyboardInterrupt):
+            self.readouts.fit_best_layer(
+                "probe", vectors, labels, groups, mock.Mock(side_effect=KeyboardInterrupt))
 
     def test_both_sides_of_a_pair_stay_on_one_side_of_the_split(self):
         groups = [str(i // 2) for i in range(40)]
