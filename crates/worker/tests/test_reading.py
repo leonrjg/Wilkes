@@ -142,6 +142,17 @@ class SharedReaderTests:
             # The last word of the context, which says how likely both are.
             self.assertEqual(predicting, [1])
 
+    def test_single_token_choices_do_not_copy_the_context_for_each_answer(self):
+        for _, reader in self.each():
+            choices = [" ice", " stop"]
+            with mock.patch.object(reader, "saved", wraps=reader.saved) as saved:
+                got = reader.continuations([{"context": TEXT, "candidates": choices}])[0]
+            saved.assert_not_called()
+            for score, choice in zip(got, choices, strict=True):
+                self.assertEqual(score["tokens"], 1)
+                self.assertAlmostEqual(score["logprob"], self.whole(reader, TEXT + choice)[-1],
+                                       places=self.places)
+
     def test_a_reading_made_for_a_question_is_recorded_when_its_text_is_asked_for(self):
         for _, reader in self.each():
             reader.continuations([{"context": TEXT, "candidates": [" ice"]}])

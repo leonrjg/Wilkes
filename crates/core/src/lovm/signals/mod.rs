@@ -448,7 +448,20 @@ impl Pass<'_> {
             let held = held();
             keys.iter().map(|key| held.get(key).cloned()).collect()
         };
-        let missing: Vec<usize> = (0..keys.len()).filter(|&i| found[i].is_none()).collect();
+        // Repeated passages can ask the same question twice within one batch.
+        let mut first = HashMap::new();
+        let mut missing = Vec::new();
+        let mut repeats = Vec::new();
+        for (i, key) in keys.iter().enumerate() {
+            if found[i].is_none() {
+                let at = *first.entry(key).or_insert(i);
+                if at == i {
+                    missing.push(i);
+                } else {
+                    repeats.push((i, at));
+                }
+            }
+        }
         if !missing.is_empty() {
             self.check()?;
             let fresh = compute(&missing)?;
@@ -463,6 +476,9 @@ impl Pass<'_> {
                 remember(&mut held, keys[i].clone(), value.clone());
                 found[i] = Some(value);
             }
+        }
+        for (i, at) in repeats {
+            found[i] = found[at].clone();
         }
         found
             .into_iter()

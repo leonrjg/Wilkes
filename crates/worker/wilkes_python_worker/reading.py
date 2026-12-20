@@ -667,6 +667,7 @@ class Reader:
         results: List[List[Optional[dict]]] = [[None] * len(i["candidates"]) for i in items]
         batched: List[Tuple[Tuple[int, int], List[int], int]] = []
         for row, item in enumerate(items):
+            cancel_token.check()
             context, candidates = item["context"], item["candidates"]
             encoded, cuts = [], []
             for candidate in candidates:
@@ -717,6 +718,11 @@ class Reader:
             self.checkpoints.nearest(prefix, shared), prefix, shared, shared,
             self.chosen, cuts, keep,
         )
+        # A one-token answer needs only the last distribution. In particular,
+        # paragraph-break choices need no copies of the full attention cache.
+        if all(len(ids) == shared + 1 for ids, _ in encoded):
+            row = self.stack([logits])
+            return [self.chosen(row, [ids[-1]]) for ids, _ in encoded]
         fork = Checkpoint(None, prefix, shared, self.saved(cache, 0), logits)
         return [scored(fork, ids, first) for ids, first in encoded]
 

@@ -508,10 +508,11 @@ impl Validator<'_> {
         }
         asked.sort_by_key(|asked| hosts.iter().position(|host| *host == asked[0].1.host));
         let mut tried: Vec<String> = Vec::new();
+        let mut tallies = HashMap::new();
         for (done, text) in asked.iter().enumerate() {
             let host = &text[0].1.host;
             if tried.last() != Some(host) {
-                self.give_up(signals, &tried, texts)?;
+                self.give_up(signals, &tried, texts, &mut tallies)?;
                 tried.push(host.clone());
             }
             progress(host, done, asked.len());
@@ -551,7 +552,13 @@ impl Validator<'_> {
         signals: &[&'static Signal],
         tried: &[String],
         texts: &mut PlantedTexts,
+        tallies: &mut HashMap<&'static str, (usize, usize)>,
     ) -> anyhow::Result<()> {
+        // Each host is visited once. Count only the one just completed, even
+        // on resume, when later hosts may already have scores on disk.
+        let Some(last) = tried.last() else {
+            return Ok(());
+        };
         for &signal in signals {
             let (Trial::Planted(plants) | Trial::Shuns(plants)) = signal.trial else {
                 continue;
@@ -563,7 +570,7 @@ impl Validator<'_> {
             if metric_of(signal) != Metric::RankedFirst || settled {
                 continue;
             }
-            let (mut hits, mut documents) = (0, 0);
+            let (hits, documents) = tallies.entry(signal.id).or_default();
             for plant in plants {
                 let made = match texts.of(*plant, self.hosts, self.dependencies, self.cancel) {
                     Ok(made) => made,
@@ -571,12 +578,12 @@ impl Validator<'_> {
                     // Said when its texts were first asked for.
                     Err(_) => continue,
                 };
-                for document in made.iter().filter(|made| tried.contains(&made.host)) {
-                    documents += 1;
-                    hits += usize::from(is_first(&self.ranked(signal, document)?));
+                for document in made.iter().filter(|made| &made.host == last) {
+                    *documents += 1;
+                    *hits += usize::from(is_first(&self.ranked(signal, document)?));
                 }
             }
-            if is_hopeless(hits, documents) {
+            if is_hopeless(*hits, *documents) {
                 tracing::info!(signal = signal.id, hits, documents, "given up on");
                 self.measured
                     .borrow_mut()

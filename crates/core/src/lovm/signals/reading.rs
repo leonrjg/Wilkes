@@ -510,39 +510,52 @@ fn given_away(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
 
 // ── Paragraph breaks ─────────────────────────────────────────────────────────
 
-/// Probability that a blank line follows the text ending at `end`, rather than
-/// continuing on the same paragraph.
-fn break_probability(pass: &Pass<'_>, end: usize) -> anyhow::Result<f64> {
-    let text = text_to(pass, end)?;
-    chance(pass, &wording::PARAGRAPH_BREAK, &[("text", &text)])
+/// Ask at the selected boundaries in document order so the reader can reuse prefixes.
+fn break_scores(
+    pass: &Pass<'_>,
+    boundaries: impl Iterator<Item = (Unit, usize)>,
+) -> anyhow::Result<Vec<Scored>> {
+    let (units, ends): (Vec<_>, Vec<_>) = boundaries.unzip();
+    let probabilities = choices_at(pass, &wording::PARAGRAPH_BREAK, &ends)?;
+    Ok(units
+        .into_iter()
+        .zip(probabilities)
+        .map(|(unit, p)| {
+            Scored::new(
+                unit,
+                if matches!(unit, Unit::Paragraph(_)) {
+                    1.0 - p
+                } else {
+                    p
+                },
+            )
+        })
+        .collect())
 }
 
-/// Internal sentence boundaries where the reader expected a new paragraph.
 fn missing_break(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    let document = pass.document;
-    let mut scores = Vec::new();
-    for i in 1..document.sentences.len() {
-        let prev = &document.sentences[i - 1];
-        let curr = &document.sentences[i];
-        if prev.paragraph != curr.paragraph {
-            continue;
-        }
-        let prob = break_probability(pass, prev.span.end)?;
-        scores.push(Scored::new(Unit::Sentence(i), prob));
-    }
-    Ok(scores)
+    break_scores(
+        pass,
+        pass.document
+            .sentences
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, pair)| {
+                (pair[0].paragraph == pair[1].paragraph)
+                    .then_some((Unit::Sentence(i + 1), pair[0].span.end))
+            }),
+    )
 }
 
-/// Paragraph breaks where the reader expected the previous paragraph to go on.
 fn unexpected_break(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    let document = pass.document;
-    let mut scores = Vec::new();
-    for i in 1..document.paragraphs.len() {
-        let prev = &document.paragraphs[i - 1];
-        let prob = break_probability(pass, prev.span.end)?;
-        scores.push(Scored::new(Unit::Paragraph(i), 1.0 - prob));
-    }
-    Ok(scores)
+    break_scores(
+        pass,
+        pass.document
+            .paragraphs
+            .windows(2)
+            .enumerate()
+            .map(|(i, pair)| (Unit::Paragraph(i + 1), pair[0].span.end)),
+    )
 }
 
 // ── Discourse relations ──────────────────────────────────────────────────────
@@ -559,7 +572,9 @@ struct ScoredPair {
 /// subtracting connective-only priors when a document has fewer than four pairs).
 fn relation_pairs(pass: &Pass<'_>) -> anyhow::Result<Vec<ScoredPair>> {
     let document = pass.document;
-    let mut raw: Vec<(usize, Option<(wording::Relation, String)>, String, [f64; 4])> = Vec::new();
+    let mut pairs = Vec::new();
+    let mut questions = Vec::new();
+    let mut candidates = Vec::new();
     for i in 1..document.sentences.len() {
         let prev = &document.sentences[i - 1];
         let curr = &document.sentences[i];
@@ -571,43 +586,49 @@ fn relation_pairs(pass: &Pass<'_>) -> anyhow::Result<Vec<ScoredPair>> {
             None => (None, curr.text.clone()),
         };
         let candidate = format!(" {bare}");
-        let mut scores = [0.0f64; 4];
-        for (slot, relation) in wording::Relation::ALL.into_iter().enumerate() {
-            let context = format!("{} {}", prev.text, relation.connective());
-            scores[slot] = likelihood(pass, context, &candidate)?;
+        for relation in wording::Relation::ALL {
+            questions.push((
+                format!("{} {}", prev.text, relation.connective()),
+                candidate.clone(),
+            ));
         }
-        raw.push((i, written, candidate, scores));
-    }
-    if raw.len() >= 4 {
-        let mut means = [0.0f64; 4];
-        for (_, _, _, scores) in &raw {
-            for c in 0..4 {
-                means[c] += scores[c] / raw.len() as f64;
-            }
-        }
-        for (_, _, _, scores) in &mut raw {
-            for c in 0..4 {
-                scores[c] -= means[c];
-            }
-        }
-    } else {
-        // Short text or isolated validation pair: subtract each connective's
-        // unconditional affinity for the second clause.
-        for (_, _, candidate, scores) in &mut raw {
-            for (slot, relation) in wording::Relation::ALL.into_iter().enumerate() {
-                let prior = likelihood(pass, relation.connective().to_string(), candidate)?;
-                scores[slot] -= prior;
-            }
-        }
-    }
-    Ok(raw
-        .into_iter()
-        .map(|(sentence, written, _, scores)| ScoredPair {
-            sentence,
+        candidates.push(candidate);
+        pairs.push(ScoredPair {
+            sentence: i,
             written,
-            scores,
-        })
-        .collect())
+            scores: [0.0; 4],
+        });
+    }
+    // Short texts use connective-only priors in place of document means.
+    if pairs.len() < 4 {
+        for candidate in candidates {
+            for relation in wording::Relation::ALL {
+                questions.push((relation.connective().to_string(), candidate.clone()));
+            }
+        }
+    }
+    let values = likelihood_batch(pass, questions)?;
+    let (raw, priors) = values.split_at(pairs.len() * 4);
+    let mut means = [0.0; 4];
+    if pairs.len() >= 4 {
+        for row in raw.chunks_exact(4) {
+            for c in 0..4 {
+                means[c] += row[c] / pairs.len() as f64;
+            }
+        }
+    }
+    for (i, pair) in pairs.iter_mut().enumerate() {
+        for c in 0..4 {
+            let at = i * 4 + c;
+            pair.scores[c] = raw[at]
+                - if priors.is_empty() {
+                    means[c]
+                } else {
+                    priors[at]
+                };
+        }
+    }
+    Ok(pairs)
 }
 
 fn wrong_link(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
@@ -675,48 +696,24 @@ fn missing_link(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
 
 // ── Connective stance ────────────────────────────────────────────────────────
 
-/// How strongly `passage` argues AGAINST `thesis` (positive = opposes, negative
-/// = supports), combining forward ("Therefore," vs "However,") and backward
-/// ("This is right." vs "This is wrong.") connective likelihoods.
-fn opposition_score(pass: &Pass<'_>, thesis: &str, passage: &str) -> anyhow::Result<f64> {
-    let thesis = thesis.trim();
-    let passage = passage.trim();
-    let thesis_cand = format!(" {thesis}");
-    let passage_cand = format!(" {passage}");
-    let therefore = likelihood(
-        pass,
-        fill(wording::STANCE_THEREFORE, &[("text", passage)]),
-        &thesis_cand,
-    )?;
-    let however = likelihood(
-        pass,
-        fill(wording::STANCE_HOWEVER, &[("text", passage)]),
-        &thesis_cand,
-    )?;
-    let right = likelihood(
-        pass,
-        fill(wording::STANCE_RIGHT, &[("thesis", thesis)]),
-        &passage_cand,
-    )?;
-    let wrong = likelihood(
-        pass,
-        fill(wording::STANCE_WRONG, &[("thesis", thesis)]),
-        &passage_cand,
-    )?;
-    Ok(-((therefore - however) + (right - wrong)))
-}
-
+/// Combine forward and backward connective likelihoods. Positive means opposition.
 fn stance_connective(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     let thesis = pass.brief.thesis.trim();
-    pass.document
-        .paragraphs
-        .iter()
+    let mut questions = Vec::new();
+    for paragraph in &pass.document.paragraphs {
+        let passage = paragraph.text.trim();
+        for frame in [wording::STANCE_THEREFORE, wording::STANCE_HOWEVER] {
+            questions.push((fill(frame, &[("text", passage)]), format!(" {thesis}")));
+        }
+        for frame in [wording::STANCE_RIGHT, wording::STANCE_WRONG] {
+            questions.push((fill(frame, &[("thesis", thesis)]), format!(" {passage}")));
+        }
+    }
+    Ok(likelihood_batch(pass, questions)?
+        .chunks_exact(4)
         .enumerate()
-        .map(|(i, paragraph)| {
-            let score = opposition_score(pass, thesis, &paragraph.text)?;
-            Ok(Scored::new(Unit::Paragraph(i), score))
-        })
-        .collect()
+        .map(|(i, row)| Scored::new(Unit::Paragraph(i), -((row[0] - row[1]) + (row[2] - row[3]))))
+        .collect())
 }
 
 // ── Continuations ────────────────────────────────────────────────────────────
@@ -740,59 +737,113 @@ fn text_to(pass: &Pass<'_>, end: usize) -> anyhow::Result<String> {
     ))
 }
 
-/// The chance of `choice.first` against `choice.second`.
-fn chance(pass: &Pass<'_>, choice: &Choice, values: &[(&str, &str)]) -> anyhow::Result<f64> {
-    let context = format!("{}{}", choice.examples, fill(choice.frame, values));
+/// Bound each request even for a long draft. The worker packs short contexts
+/// by token count and reads long ones in order from its prefix checkpoints.
+const CONTEXTS_PER_REQUEST: usize = 16;
+
+fn choices_at(pass: &Pass<'_>, choice: &Choice, ends: &[usize]) -> anyhow::Result<Vec<f64>> {
+    let mut scores = Vec::new();
+    for batch in ends.chunks(CONTEXTS_PER_REQUEST) {
+        pass.check()?;
+        let contexts = batch
+            .iter()
+            .map(|&end| Ok(fill(choice.frame, &[("text", &text_to(pass, end)?)])))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        scores.extend(chances(pass, choice, contexts)?);
+    }
+    Ok(scores)
+}
+
+fn chances(pass: &Pass<'_>, choice: &Choice, frames: Vec<String>) -> anyhow::Result<Vec<f64>> {
     let reader = pass.reader()?;
-    let key = format!(
-        "choice:{}:{}:{}",
-        reader.identity().id(),
-        choice.first,
-        content_key(&context)
-    );
-    pass.number(key, || {
-        let scored = reader.continuations(
-            vec![ContinuationItem {
-                context,
+    let model = reader.identity().id();
+    let contexts: Vec<_> = frames
+        .into_iter()
+        .map(|frame| format!("{}{frame}", choice.examples))
+        .collect();
+    let keys: Vec<_> = contexts
+        .iter()
+        .map(|context| format!("choice:{model}:{}:{}", choice.first, content_key(context)))
+        .collect();
+    pass.numbers(&keys, |missing| {
+        let items = missing
+            .iter()
+            .map(|&i| ContinuationItem {
+                context: contexts[i].clone(),
                 candidates: vec![choice.first.to_string(), choice.second.to_string()],
-            }],
-            pass.cancel,
-        )?;
-        Ok(1.0 / (1.0 + (scored[0][1].logprob - scored[0][0].logprob).exp()))
+            })
+            .collect();
+        Ok(reader
+            .continuations(items, pass.cancel)?
+            .iter()
+            .map(|row| 1.0 / (1.0 + (row[1].logprob - row[0].logprob).exp()))
+            .collect())
     })
 }
 
-/// Mean log-probability per token of each of `candidates` after `context`,
-/// which is read once for them all.
+/// Mean log-probability per token, in question order. Adjacent candidates
+/// sharing a context stay together even when some scores are already cached.
+fn likelihood_batch(pass: &Pass<'_>, questions: Vec<(String, String)>) -> anyhow::Result<Vec<f64>> {
+    if questions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reader = pass.reader()?;
+    let model = reader.identity().id();
+    let keys: Vec<_> = questions
+        .iter()
+        .map(|(context, candidate)| {
+            format!(
+                "likelihood:{model}:{}:{}",
+                content_key(context),
+                content_key(candidate)
+            )
+        })
+        .collect();
+    pass.numbers(&keys, |missing| {
+        let mut items: Vec<ContinuationItem> = Vec::new();
+        for &i in missing {
+            let (context, candidate) = &questions[i];
+            if let Some(last) = items.last_mut().filter(|item| item.context == *context) {
+                last.candidates.push(candidate.clone());
+            } else {
+                items.push(ContinuationItem {
+                    context: context.clone(),
+                    candidates: vec![candidate.clone()],
+                });
+            }
+        }
+        let mut scores = Vec::with_capacity(missing.len());
+        for batch in items.chunks(CONTEXTS_PER_REQUEST) {
+            pass.check()?;
+            for scored in reader
+                .continuations(batch.to_vec(), pass.cancel)?
+                .into_iter()
+                .flatten()
+            {
+                anyhow::ensure!(scored.tokens > 0, "The reader scored an empty continuation");
+                scores.push(scored.logprob / scored.tokens as f64);
+            }
+        }
+        Ok(scores)
+    })
+}
+
 fn likelihoods(
     pass: &Pass<'_>,
     context: String,
     candidates: &[String],
 ) -> anyhow::Result<Vec<f64>> {
-    let reader = pass.reader()?;
-    let (model, read) = (reader.identity().id(), content_key(&context));
-    let keys: Vec<String> = candidates
-        .iter()
-        .map(|candidate| format!("likelihood:{model}:{read}:{}", content_key(candidate)))
-        .collect();
-    pass.numbers(&keys, |missing| {
-        let scored = reader.continuations(
-            vec![ContinuationItem {
-                context,
-                candidates: missing.iter().map(|&i| candidates[i].clone()).collect(),
-            }],
-            pass.cancel,
-        )?;
-        Ok(scored[0]
+    likelihood_batch(
+        pass,
+        candidates
             .iter()
-            .map(|scored| scored.logprob / scored.tokens.max(1) as f64)
-            .collect())
-    })
+            .map(|c| (context.clone(), c.clone()))
+            .collect(),
+    )
 }
 
-/// [`likelihoods`] of one candidate.
 fn likelihood(pass: &Pass<'_>, context: String, candidate: &str) -> anyhow::Result<f64> {
-    Ok(likelihoods(pass, context, &[candidate.to_string()])?[0])
+    Ok(likelihood_batch(pass, vec![(context, candidate.to_string())])?[0])
 }
 
 /// Words that count what a sentence announces.
@@ -909,14 +960,15 @@ fn openness(pass: &Pass<'_>, promise: usize, until: usize) -> anyhow::Result<f64
     let from = sentences[promise].span.start;
     let budget = pass.budget()? / 2;
     let end = sentences[until].span.end.min(from + budget);
-    chance(
-        pass,
-        &wording::PROMISE,
+    let choice = &wording::PROMISE;
+    let frame = fill(
+        choice.frame,
         &[
             ("text", pass.document.slice(Span::new(from, end))),
             ("promise", &sentences[promise].text),
         ],
-    )
+    );
+    Ok(chances(pass, choice, vec![frame])?[0])
 }
 
 /// A score for every sentence: nought for one that announces nothing, so that
@@ -984,33 +1036,37 @@ fn delivered(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
 
 fn audience(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     let (first, second) = wording::AUDIENCE_LABELS;
-    pass.document
+    let ends: Vec<_> = pass
+        .document
         .paragraphs
         .iter()
+        .map(|p| p.span.end)
+        .collect();
+    Ok(choices_at(pass, &wording::AUDIENCE, &ends)?
+        .into_iter()
         .enumerate()
-        .map(|(i, paragraph)| {
-            let text = text_to(pass, paragraph.span.end)?;
-            let score = chance(pass, &wording::AUDIENCE, &[("text", &text)])?;
-            Ok(
-                Scored::new(Unit::Paragraph(i), score).detail(if score >= 0.5 {
-                    first
-                } else {
-                    second
-                }),
-            )
+        .map(|(i, score)| {
+            Scored::new(Unit::Paragraph(i), score).detail(if score >= 0.5 { first } else { second })
         })
-        .collect()
+        .collect())
 }
 
-/// Each of `theses` after the draft up to `end`; before any of it, at nought.
-fn thesis_levels_at(pass: &Pass<'_>, end: usize, theses: &[&str]) -> anyhow::Result<Vec<f64>> {
-    let context = fill(wording::THESIS, &[("text", &text_to(pass, end)?)]);
-    let theses: Vec<String> = theses.iter().map(|t| format!(" {}", t.trim())).collect();
-    likelihoods(pass, context.trim_start().to_string(), &theses)
-}
-
-fn thesis_level(pass: &Pass<'_>, end: usize) -> anyhow::Result<f64> {
-    Ok(thesis_levels_at(pass, end, &[&pass.brief.thesis])?[0])
+/// One row of thesis scores per boundary, in order, including the prior at zero.
+fn thesis_levels_at(pass: &Pass<'_>, ends: &[usize], theses: &[&str]) -> anyhow::Result<Vec<f64>> {
+    let candidates: Vec<_> = theses.iter().map(|t| format!(" {}", t.trim())).collect();
+    let mut levels = Vec::new();
+    for batch in ends.chunks(CONTEXTS_PER_REQUEST) {
+        pass.check()?;
+        let mut questions = Vec::new();
+        for &end in batch {
+            let context = fill(wording::THESIS, &[("text", &text_to(pass, end)?)]);
+            for candidate in &candidates {
+                questions.push((context.trim_start().to_string(), candidate.clone()));
+            }
+        }
+        levels.extend(likelihood_batch(pass, questions)?);
+    }
+    Ok(levels)
 }
 
 /// Before the first paragraph, and at the end of each.
@@ -1022,10 +1078,7 @@ fn paragraph_ends(document: &Document) -> Vec<usize> {
 
 /// The thesis after each paragraph, and before the first.
 fn thesis_levels(pass: &Pass<'_>) -> anyhow::Result<Vec<f64>> {
-    paragraph_ends(pass.document)
-        .into_iter()
-        .map(|end| thesis_level(pass, end))
-        .collect()
+    thesis_levels_at(pass, &paragraph_ends(pass.document), &[&pass.brief.thesis])
 }
 
 fn thesis_likelihood(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
@@ -1077,14 +1130,13 @@ fn dropped_against_rivals(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     let rivals = rival_theses(pass)?;
     let mut theses = vec![pass.brief.thesis.as_str()];
     theses.extend(rivals.iter().map(String::as_str));
-    let levels = paragraph_ends(pass.document)
-        .into_iter()
-        .map(|end| {
-            let found = thesis_levels_at(pass, end, &theses)?;
+    let levels: Vec<_> = thesis_levels_at(pass, &paragraph_ends(pass.document), &theses)?
+        .chunks_exact(theses.len())
+        .map(|found| {
             let others = found[1..].iter().map(|level| level.exp()).sum::<f64>();
-            Ok(found[0] - (others / rivals.len() as f64).ln())
+            found[0] - (others / rivals.len() as f64).ln()
         })
-        .collect::<anyhow::Result<Vec<f64>>>()?;
+        .collect();
     Ok(levels
         .windows(2)
         .enumerate()
@@ -1096,13 +1148,14 @@ fn dropped_against_rivals(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
 /// when the paragraph began. One sentence can undo another by its end.
 fn dropped_by_sentence(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     let document = pass.document;
-    let mut before = thesis_level(pass, 0)?;
+    let ends: Vec<_> = std::iter::once(0)
+        .chain(document.sentences.iter().map(|s| s.span.end))
+        .collect();
+    let all = thesis_levels_at(pass, &ends, &[&pass.brief.thesis])?;
+    let mut before = all[0];
     let mut scores = Vec::new();
     for (i, paragraph) in document.paragraphs.iter().enumerate() {
-        let levels = document.sentences[paragraph.sentences.clone()]
-            .iter()
-            .map(|sentence| thesis_level(pass, sentence.span.end))
-            .collect::<anyhow::Result<Vec<f64>>>()?;
+        let levels = &all[1..][paragraph.sentences.clone()];
         let Some(last) = levels.last() else {
             continue;
         };
@@ -1118,10 +1171,7 @@ const SUMMARY_TOKENS: usize = 32;
 
 /// The piece up to the end of each requested paragraph index, in one line of
 /// the reader's own. `None` where it would rather end the text.
-pub fn summaries_at(
-    pass: &Pass<'_>,
-    paragraphs: &[usize],
-) -> anyhow::Result<Vec<Option<String>>> {
+pub fn summaries_at(pass: &Pass<'_>, paragraphs: &[usize]) -> anyhow::Result<Vec<Option<String>>> {
     if paragraphs.is_empty() {
         return Ok(Vec::new());
     }
@@ -1561,10 +1611,17 @@ fn removed(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
                 continue;
             }
         }
-        for paragraph in &section {
-            let rest: Vec<usize> = section.iter().copied().filter(|p| p != paragraph).collect();
-            let without = likelihood(pass, before(&rest), conclusion)?;
-            scores.push(Scored::new(Unit::Paragraph(*paragraph), whole - without));
+        for batch in section.chunks(CONTEXTS_PER_REQUEST) {
+            let questions = batch
+                .iter()
+                .map(|paragraph| {
+                    let rest: Vec<_> = section.iter().copied().filter(|p| p != paragraph).collect();
+                    (before(&rest), conclusion.to_string())
+                })
+                .collect();
+            for (&paragraph, without) in batch.iter().zip(likelihood_batch(pass, questions)?) {
+                scores.push(Scored::new(Unit::Paragraph(paragraph), whole - without));
+            }
         }
     }
     Ok(scores)
@@ -1629,9 +1686,8 @@ mod tests {
 
     #[test]
     fn a_pronoun_is_weighed_between_the_things_named_before_it() {
-        let document = parse(
-            "Peter sold the red motorbike to Daniel Wu. He rarely talks about it.",
-        );
+        let document =
+            parse("Peter sold the red motorbike to Daniel Wu. He rarely talks about it.");
         let found = pronouns(&document);
         assert_eq!(found.len(), 2);
         let rivals: Vec<&str> = found[0].rivals.iter().map(|r| document.slice(*r)).collect();
@@ -1717,9 +1773,10 @@ mod thesis_tests {
             _: &CancellationToken,
         ) -> anyhow::Result<ReadResult> {
             self.1.lock().unwrap().extend(match &operation {
-                ReadOperation::Continuations { items } => {
-                    Some(("continuations", items[0].candidates.len()))
-                }
+                ReadOperation::Continuations { items } => Some((
+                    "continuations",
+                    items.iter().map(|item| item.candidates.len()).sum(),
+                )),
                 ReadOperation::Expectations { contexts, .. } => {
                     Some(("expectations", contexts.len()))
                 }
@@ -1802,14 +1859,8 @@ mod thesis_tests {
         }
     }
 
-    #[test]
-    fn every_way_of_losing_the_thesis_points_at_the_stray_paragraph() {
-        let generator = Arc::new(MockGenerator::scripted([
-            "Buses cost less.",
-            "Roads matter more.",
-            "Nobody rides rails.",
-        ]));
-        let reader = Arc::new(Echo(
+    fn echo() -> Arc<Echo> {
+        Arc::new(Echo(
             ReaderReport {
                 operations: vec![
                     ReaderOperation::TokenLogprobs,
@@ -1828,7 +1879,69 @@ mod thesis_tests {
                 available_bytes: 1 << 30,
             },
             Default::default(),
-        ));
+        ))
+    }
+
+    #[test]
+    fn batches_keep_order_across_hits_repeats_and_request_boundaries() {
+        let reader = echo();
+        let dependencies = Dependencies {
+            reader: Some(reader.clone()),
+            ..Dependencies::default()
+        };
+        let pass = Pass {
+            document: &Document::parse("Trams.", None, &mut IdSource::default()),
+            brief: &Brief::default(),
+            dependencies: &dependencies,
+            cache: &Cache::default(),
+            cancel: &CancellationToken::new(),
+            reading: None,
+        };
+        let mut questions: Vec<_> = (0..CONTEXTS_PER_REQUEST + 2)
+            .map(|i| {
+                (
+                    format!("Trams {i}\n\nQuestion"),
+                    if i % 2 == 0 {
+                        " Trams".to_string()
+                    } else {
+                        " Buses".to_string()
+                    },
+                )
+            })
+            .collect();
+        let (context, candidate) = questions[1].clone();
+        likelihood(&pass, context, &candidate).unwrap();
+        questions.push(questions[0].clone());
+        for _ in 0..2 {
+            let scores = likelihood_batch(&pass, questions.clone()).unwrap();
+            assert_eq!(scores.len(), questions.len());
+            for (score, (_, candidate)) in scores.iter().zip(&questions) {
+                let expected = if candidate == " Trams" {
+                    0.9_f64
+                } else {
+                    0.1_f64
+                };
+                assert!((score - expected.ln()).abs() < 1e-12);
+            }
+        }
+        assert_eq!(
+            *reader.1.lock().unwrap(),
+            [
+                ("continuations", 1),
+                ("continuations", CONTEXTS_PER_REQUEST),
+                ("continuations", 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn every_way_of_losing_the_thesis_points_at_the_stray_paragraph() {
+        let generator = Arc::new(MockGenerator::scripted([
+            "Buses cost less.",
+            "Roads matter more.",
+            "Nobody rides rails.",
+        ]));
+        let reader = echo();
         let dependencies = Dependencies {
             reader: Some(reader.clone()),
             embedder: Some(Arc::new(OnThesis)),
@@ -1887,11 +2000,11 @@ mod thesis_tests {
                 .map(|(_, count)| *count)
         };
         assert_eq!(of("expectations").collect::<Vec<_>>(), [4]);
+        // Five boundaries with all four candidates, then only the two
+        // sentence ends that weren't also paragraph ends.
         assert_eq!(
-            of("continuations")
-                .filter(|count| *count == 1 + RIVALS)
-                .count(),
-            5
+            of("continuations").collect::<Vec<_>>(),
+            [5 * (1 + RIVALS), 2]
         );
     }
 
