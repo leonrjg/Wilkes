@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use super::events::{changes, failure, raise, ranks, Calibrations, Results};
+use super::events::{changes, failure, raise_with_brief, ranks, Calibrations, Results};
 use super::reference::Axis;
 use super::segment::{Document, IdSource};
 use super::signals::{
@@ -244,6 +244,52 @@ impl Session {
                 progress.summaries.insert(index, summary.clone());
             }
         }
+        // Perceived tone per paragraph from already-scored tone axes.
+        const TONE_CLARITY: f64 = 0.25;
+        let axis_scores: Vec<(Axis, HashMap<usize, f64>)> = Axis::ALL
+            .into_iter()
+            .filter_map(|axis| {
+                let readout = format!("tone.{}.readout", axis.id());
+                let features = format!("tone.{}.features", axis.id());
+                let scores = self
+                    .results
+                    .get(readout.as_str())
+                    .or_else(|| self.results.get(features.as_str()))?;
+                let by_sentence: HashMap<usize, f64> = scores
+                    .iter()
+                    .filter_map(|s| match s.unit {
+                        Unit::Sentence(i) => Some((i, s.score)),
+                        _ => None,
+                    })
+                    .collect();
+                (!by_sentence.is_empty()).then_some((axis, by_sentence))
+            })
+            .collect();
+        if !axis_scores.is_empty() {
+            for (p_index, paragraph) in self.document.paragraphs.iter().enumerate() {
+                let mut labels: Vec<&str> = Vec::new();
+                for (axis, by_sentence) in &axis_scores {
+                    let values: Vec<f64> = paragraph
+                        .sentences
+                        .clone()
+                        .filter_map(|s| by_sentence.get(&s).copied())
+                        .collect();
+                    if values.is_empty() {
+                        continue;
+                    }
+                    let mean = values.iter().sum::<f64>() / values.len() as f64;
+                    let (high, low) = axis.poles();
+                    if mean >= TONE_CLARITY {
+                        labels.push(high);
+                    } else if mean <= -TONE_CLARITY {
+                        labels.push(low);
+                    }
+                }
+                if !labels.is_empty() {
+                    progress.tone.insert(p_index, labels.join(", "));
+                }
+            }
+        }
         progress
     }
 
@@ -322,7 +368,13 @@ impl Session {
     }
 
     fn events(&self, calibrations: &Calibrations) -> Vec<ReaderEvent> {
-        raise(&self.document, &self.results, calibrations, self.complete())
+        raise_with_brief(
+            &self.document,
+            &self.results,
+            calibrations,
+            &self.brief,
+            self.complete(),
+        )
     }
 
     /// Everything known about this version, and how it differs from the last

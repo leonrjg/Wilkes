@@ -114,13 +114,12 @@ export default function LovmBrief({ session, brief }: { session: LovmSession; br
             Shown beside who the text reads as written for.
           </span>
         </label>
-      </section>
-      <section className="space-y-2.5">
-        <h3 className={LOVM_HEADING}>For yourself</h3>
-        <p className="text-[10px] text-[var(--text-dim)]">Kept with the document. The reader does not use this yet.</p>
         <label className="block space-y-1">
           <span className="text-[var(--text-main)]">Tone</span>
-          <input type="text" {...field("tone")} />
+          <input type="text" placeholder="e.g. direct, concrete, informal, warm" {...field("tone")} />
+          <span className="block text-[10px] text-[var(--text-dim)]">
+            Compared against the tone the reader perceives (direct/hedged, concrete/abstract, formal/informal, warm/detached).
+          </span>
         </label>
       </section>
       {error && <PaneError title="Could not save the brief" detail={error} action={{ label: "Try again", onClick: save }} />}

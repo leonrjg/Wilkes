@@ -107,6 +107,7 @@ export type EventKind =
   | "redundancy"
   | "filler"
   | "hedged"
+  | "tone_mismatch"
   | "voice_shift"
   | "doubt"
   | "uncovered_claim"
@@ -134,6 +135,7 @@ export type Badge =
   | "said_already"
   | "filler"
   | "hedged"
+  | "tone_mismatch"
   | "voice_shift"
   | "hanging_claim"
   | "great"
@@ -227,6 +229,8 @@ export interface ReaderState {
   unknown_terms: string[];
   /** The audience the text reads as written for. */
   audience: string | null;
+  /** The tone the text reads as across fitted axes. */
+  tone?: string | null;
 }
 
 export interface LinePoint {

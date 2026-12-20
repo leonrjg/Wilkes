@@ -121,6 +121,7 @@ fn describe(kind: EventKind) -> &'static str {
         EventKind::Redundancy => "this repeats an earlier paragraph",
         EventKind::Filler => "this restates the sentence before it",
         EventKind::Hedged => "this is hedged",
+        EventKind::ToneMismatch => "the tone here pulls away from the tone in the brief",
         EventKind::VoiceShift => "this does not sound like the rest",
         EventKind::Doubt => "the reader doubts this claim",
         EventKind::UncoveredClaim => "nothing in the notes or the library backs this claim",

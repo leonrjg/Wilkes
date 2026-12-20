@@ -40,6 +40,112 @@ impl Axis {
     pub fn parse(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|axis| axis.id() == id)
     }
+
+    /// `(high, low)` pole names as defined in `contrast_pairs.json`.
+    pub fn poles(self) -> (&'static str, &'static str) {
+        match self {
+            Axis::Hedging => ("hedged", "direct"),
+            Axis::Concreteness => ("concrete", "abstract"),
+            Axis::Formality => ("formal", "informal"),
+            Axis::Warmth => ("warm", "detached"),
+        }
+    }
+
+    /// Words a writer uses in `Brief.tone` to ask for the high or low pole of
+    /// this axis. Kept beside [`Self::poles`] as the single mapping.
+    fn pole_words(self) -> (&'static [&'static str], &'static [&'static str]) {
+        match self {
+            Axis::Hedging => (
+                &["hedged", "cautious", "tentative", "measured"],
+                &[
+                    "direct",
+                    "firm",
+                    "plain",
+                    "blunt",
+                    "assertive",
+                    "decisive",
+                    "forthright",
+                ],
+            ),
+            Axis::Concreteness => (
+                &[
+                    "concrete",
+                    "specific",
+                    "vivid",
+                    "tangible",
+                    "grounded",
+                    "first-hand",
+                    "practical",
+                ],
+                &["abstract", "theoretical", "conceptual", "philosophical"],
+            ),
+            Axis::Formality => (
+                &[
+                    "formal",
+                    "academic",
+                    "scholarly",
+                    "official",
+                    "technical",
+                    "rigorous",
+                ],
+                &[
+                    "informal",
+                    "casual",
+                    "conversational",
+                    "colloquial",
+                    "relaxed",
+                    "chatty",
+                    "accessible",
+                ],
+            ),
+            Axis::Warmth => (
+                &[
+                    "warm",
+                    "friendly",
+                    "personal",
+                    "empathetic",
+                    "inviting",
+                    "humane",
+                    "approachable",
+                ],
+                &[
+                    "detached",
+                    "clinical",
+                    "neutral",
+                    "objective",
+                    "cool",
+                    "impersonal",
+                    "matter-of-fact",
+                ],
+            ),
+        }
+    }
+
+    /// Parse free-form `Brief.tone` text into `(axis, want_high)` targets.
+    /// An axis whose high and low poles are both mentioned is skipped.
+    pub fn targets(tone: &str) -> Vec<(Axis, bool)> {
+        let words: Vec<String> = tone
+            .split(|c: char| !(c.is_alphanumeric() || c == '-'))
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        Self::ALL
+            .into_iter()
+            .filter_map(|axis| {
+                let (high_words, low_words) = axis.pole_words();
+                let wants_high = words.iter().any(|w| high_words.contains(&w.as_str()));
+                let wants_low = words.iter().any(|w| low_words.contains(&w.as_str()));
+                match (wants_high, wants_low) {
+                    (true, false) => Some((axis, true)),
+                    (false, true) => Some((axis, false)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
 }
 
 /// Sets whose items carry their own label, for signals no planter tests.

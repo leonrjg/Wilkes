@@ -17,7 +17,7 @@ const SURPRISING: f64 = 0.7;
 
 /// The badges a sentence may earn, worst news first. A sentence gets one: what
 /// stopped the reader matters more than what they enjoyed on the way.
-const PRECEDENCE: [Badge; 21] = [
+const PRECEDENCE: [Badge; 22] = [
     Badge::Dangling,
     Badge::AgainstThesis,
     Badge::OffThesis,
@@ -37,6 +37,7 @@ const PRECEDENCE: [Badge; 21] = [
     Badge::PaysOff,
     Badge::SetsUp,
     Badge::VoiceShift,
+    Badge::ToneMismatch,
     Badge::Hedged,
     Badge::Book,
 ];
@@ -117,6 +118,7 @@ fn sentence_badges<'a>(
         (EventKind::PromiseDelivered, Badge::PaysOff),
         (EventKind::PromiseDangling, Badge::Dangling),
         (EventKind::Filler, Badge::Filler),
+        (EventKind::ToneMismatch, Badge::ToneMismatch),
         (EventKind::Hedged, Badge::Hedged),
     ] {
         let found: Vec<&ReaderEvent> = events.iter().copied().filter(|e| e.kind == kind).collect();
@@ -247,6 +249,8 @@ pub struct Progress {
     pub summaries: HashMap<usize, String>,
     /// The audience the text so far reads as written for.
     pub audience: HashMap<usize, String>,
+    /// The tone each paragraph reads as across fitted tone axes.
+    pub tone: HashMap<usize, String>,
 }
 
 /// What the reader holds at `position`.
@@ -301,6 +305,9 @@ pub fn state_at(
         audience: (0..=index)
             .rev()
             .find_map(|i| progress.audience.get(&i).cloned()),
+        tone: (0..=index)
+            .rev()
+            .find_map(|i| progress.tone.get(&i).cloned()),
     })
 }
 
@@ -324,6 +331,7 @@ pub mod line_weights {
         (EventKind::UnexpectedBreak, -0.25),
         (EventKind::Redundancy, -0.4),
         (EventKind::Filler, -0.3),
+        (EventKind::ToneMismatch, -0.2),
         (EventKind::PredictableRun, -0.2),
         (EventKind::Doubt, -0.3),
         (EventKind::PromiseDangling, -0.6),

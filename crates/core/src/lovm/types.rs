@@ -120,6 +120,7 @@ pub enum EventKind {
     Redundancy,
     Filler,
     Hedged,
+    ToneMismatch,
     VoiceShift,
     Doubt,
     UncoveredClaim,
@@ -150,6 +151,7 @@ pub enum Badge {
     SaidAlready,
     Filler,
     Hedged,
+    ToneMismatch,
     VoiceShift,
     HangingClaim,
     Great,
@@ -260,6 +262,9 @@ pub struct ReaderState {
     pub unresolved: Vec<Span>,
     pub unknown_terms: Vec<String>,
     pub audience: Option<String>,
+    /// The tone the text reads as across fitted axes (e.g. "direct, concrete").
+    #[serde(default)]
+    pub tone: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

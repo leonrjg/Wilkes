@@ -30,7 +30,9 @@ pub(super) const SIGNALS: &[Signal] = &[
         cadence: Cadence::Keystroke,
         needs: &[READS],
         source: Source::Probabilities,
-        event: Some(EventKind::PredictableRun),
+        // Feeds the Predictability lens, the Surprise profile, and Great/Brilliant
+        // surprise ranking rather than emitting noisy inline `Book` badges.
+        event: None,
         floor: ALWAYS,
         // A sentence that says again what was just said is the one thing
         // planted here that a reader sees coming.
@@ -795,21 +797,91 @@ fn likelihood(pass: &Pass<'_>, context: String, candidate: &str) -> anyhow::Resu
 
 /// Words that count what a sentence announces.
 const COUNTS: &[&str] = &[
-    "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "several", "2", "3",
-    "4", "5", "6", "7", "8", "9", "10",
+    "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "several", "both",
+    "few", "multiple", "couple", "pair", "2", "3", "4", "5", "6", "7", "8", "9", "10",
 ];
 
-/// Whether a sentence announces a number of things: a count, then a plural
-/// within a few words. Only these are put to the reader, which decides; a
-/// sentence passed over here is never called a promise.
+/// Time, distance, weight, and currency plurals that look like counts ("ten
+/// winters", "three weeks", "five miles") without announcing an enumeration.
+const MEASURE_UNITS: &[&str] = &[
+    "years",
+    "months",
+    "weeks",
+    "days",
+    "hours",
+    "minutes",
+    "seconds",
+    "winters",
+    "summers",
+    "springs",
+    "autumns",
+    "decades",
+    "centuries",
+    "miles",
+    "kilometers",
+    "kilometres",
+    "meters",
+    "metres",
+    "feet",
+    "inches",
+    "pounds",
+    "kilograms",
+    "tons",
+    "dollars",
+    "euros",
+    "cents",
+    "percent",
+];
+
+/// Single words that announce a multi-part setup without a separate count.
+const FOLD_WORDS: &[&str] = &["twofold", "threefold", "fourfold", "following"];
+
+/// Phrases that open a forward promise without counting items.
+const SETUP_PHRASES: &[&str] = &[
+    "here is why",
+    "here are",
+    "let us look",
+    "let's look",
+    "let's examine",
+    "we will see",
+    "we'll see",
+    "i will show",
+    "i'll show",
+    "i will return",
+    "i'll return",
+    "this raises",
+    "the question is",
+];
+
+/// Whether a sentence announces something the reader will wait for: a count
+/// followed by a non-measure plural, a colon setup, a fold word ("twofold"),
+/// or a forward-promise phrase. Only these are put to the reader, which
+/// decides; a sentence passed over here is never called a promise.
 fn announces(document: &Document, sentence: usize) -> bool {
+    let text = document.sentences[sentence].text.trim();
+    if text.ends_with(':') {
+        return true;
+    }
+    let lower = text.to_lowercase();
+    if SETUP_PHRASES.iter().any(|phrase| lower.contains(phrase)) {
+        return true;
+    }
     let words = document.words(document.sentences[sentence].span);
+    if words
+        .iter()
+        .any(|w| FOLD_WORDS.contains(&w.text.to_lowercase().as_str()))
+    {
+        return true;
+    }
     words.iter().enumerate().any(|(at, word)| {
         COUNTS.contains(&word.text.to_lowercase().as_str())
-            && words[at + 1..]
-                .iter()
-                .take(3)
-                .any(|next| next.text.chars().count() > 3 && next.text.ends_with('s'))
+            && words[at + 1..].iter().take(3).any(|next| {
+                let next_lower = next.text.to_lowercase();
+                next.text.chars().count() > 3
+                    && (next_lower.ends_with('s')
+                        || matches!(next_lower.as_str(), "criteria" | "phenomena"))
+                    && !MEASURE_UNITS.contains(&next_lower.as_str())
+            })
     })
 }
 
@@ -1130,6 +1202,33 @@ const OPENERS: &[&str] = &[
     "once", "not", "no", "every", "each", "some", "all", "most", "what", "who", "how", "why",
     "where", "i", "we", "you", "yet", "or", "nor", "one",
 ];
+/// Closed-class words and common verbs that end a base noun phrase.
+const NP_STOP: &[&str] = &[
+    "and", "or", "nor", "but", "yet", "so", "that", "which", "who", "whom", "whose", "where",
+    "when", "while", "if", "because", "although", "though", "than", "as", "in", "on", "at", "to",
+    "for", "of", "with", "from", "by", "about", "into", "onto", "after", "before", "over", "under",
+    "between", "through", "during", "without", "against", "across", "around", "behind", "beside",
+    "opposite", "near", "until", "since", "above", "below", "past", "is", "are", "was", "were",
+    "be", "been", "being", "am", "has", "have", "had", "do", "does", "did", "will", "would",
+    "shall", "should", "can", "could", "may", "might", "must", "not", "never", "always", "often",
+    "rarely", "still", "already", "just", "only", "also", "even", "very", "too", "here", "there",
+    "now", "then", "once", "sold", "told", "said", "made", "gave", "took", "went", "came", "fell",
+    "sat", "ran", "saw", "got", "left", "kept", "put", "set", "hit", "cut", "sent", "held", "met",
+    "built", "spent", "wrote", "drove", "taught", "stands", "runs", "sits", "lies", "last",
+];
+/// Determiner phrases that do not refer to a concrete entity.
+const NON_REFERENTIAL: &[&str] = &[
+    "the same",
+    "a lot",
+    "a few",
+    "the most",
+    "the rest",
+    "the other",
+    "this way",
+    "that way",
+];
+/// Maximum words in an extracted determiner noun phrase (e.g. "the electronic health record").
+const MAX_NP_WORDS: usize = 4;
 
 /// A pronoun and the things it could stand for, all placed in the document.
 struct Pronoun {
@@ -1138,9 +1237,41 @@ struct Pronoun {
     rivals: Vec<Span>,
 }
 
-/// The things named in `span` before `until`: names, and nouns behind a
-/// determiner. A guess from the surface of the text, kept generous: the reader
-/// is what says which of them are plausible.
+/// Whether two consecutive words have only whitespace between them (no comma,
+/// period, or clause break).
+fn adjacent_words(document: &Document, left: Span, right: Span) -> bool {
+    left.end < right.start
+        && document
+            .slice(Span::new(left.end, right.start))
+            .chars()
+            .all(char::is_whitespace)
+}
+
+/// Whether `word` at `index` in `words` is a dummy/expletive "it" ("It was
+/// raining...", "It seems that...", "It turns out...").
+fn is_expletive_it(words: &[super::super::segment::Word<'_>], index: usize) -> bool {
+    if !words[index].text.eq_ignore_ascii_case("it") {
+        return false;
+    }
+    let next = words.get(index + 1).map(|w| w.text.to_lowercase());
+    let next2 = words.get(index + 2).map(|w| w.text.to_lowercase());
+    match (next.as_deref(), next2.as_deref()) {
+        (Some("rained" | "rains" | "snowed" | "snows"), _) => true,
+        (Some("turns" | "turned"), Some("out")) => true,
+        (
+            Some("is" | "was" | "seems" | "seemed" | "appears" | "appeared"),
+            Some(
+                "raining" | "snowing" | "getting" | "past" | "that" | "clear" | "obvious"
+                | "likely" | "possible" | "impossible" | "important" | "hard" | "easy" | "true",
+            ),
+        ) => true,
+        _ => false,
+    }
+}
+
+/// The things named in `span` before `until`: multi-word proper names and base
+/// noun phrases behind a determiner. A guess from the surface of the text, kept
+/// generous: the reader is what says which of them are plausible.
 fn named(document: &Document, span: Span, until: usize) -> Vec<Span> {
     let words = document.words(span);
     let mut found: Vec<Span> = Vec::new();
@@ -1151,9 +1282,40 @@ fn named(document: &Document, span: Span, until: usize) -> Vec<Span> {
         let lower = word.text.to_lowercase();
         let capital = word.text.chars().next().is_some_and(char::is_uppercase);
         let candidate = if DETERMINERS.contains(&lower.as_str()) {
-            let noun = words.get(at + 1).copied();
-            at += 1;
-            noun.map(|noun| Span::new(word.span.start, noun.span.end))
+            let mut end_idx = at;
+            while end_idx + 1 < words.len() && end_idx - at + 1 < MAX_NP_WORDS {
+                let prev = words[end_idx];
+                let next = words[end_idx + 1];
+                if !adjacent_words(document, prev.span, next.span) {
+                    break;
+                }
+                let next_lower = next.text.to_lowercase();
+                if DETERMINERS.contains(&next_lower.as_str())
+                    || PRONOUNS.contains(&next_lower.as_str())
+                    || NP_STOP.contains(&next_lower.as_str())
+                {
+                    break;
+                }
+                end_idx += 1;
+            }
+            // Trim a trailing past-tense verb or adverb ("the coach dropped",
+            // "the museum finally") once we already have a head noun.
+            while end_idx > at + 1 {
+                let tail = words[end_idx].text.to_lowercase();
+                if tail.ends_with("ed") || tail.ends_with("ly") {
+                    end_idx -= 1;
+                } else {
+                    break;
+                }
+            }
+            if end_idx > at {
+                let span = Span::new(word.span.start, words[end_idx].span.end);
+                at = end_idx;
+                let phrase = document.slice(span).to_lowercase();
+                (!NON_REFERENTIAL.contains(&phrase.as_str())).then_some(span)
+            } else {
+                None
+            }
         } else if capital
             && !PRONOUNS.contains(&lower.as_str())
             && !OPENERS.contains(&lower.as_str())
@@ -1162,7 +1324,7 @@ fn named(document: &Document, span: Span, until: usize) -> Vec<Span> {
             let mut end = word.span.end;
             while let Some(next) = words.get(at + 1).filter(|next| {
                 next.text.chars().next().is_some_and(char::is_uppercase)
-                    && next.span.start == end + 1
+                    && adjacent_words(document, Span::new(word.span.start, end), next.span)
             }) {
                 end = next.span.end;
                 at += 1;
@@ -1183,29 +1345,48 @@ fn named(document: &Document, span: Span, until: usize) -> Vec<Span> {
     found
 }
 
-/// The first pronoun of every sentence that could point at two things or more.
+/// Every eligible pronoun of every sentence that could point at two things or
+/// more, skipping expletive "it" and possessive determiner "her <noun>".
 fn pronouns(document: &Document) -> Vec<Pronoun> {
-    (0..document.sentences.len())
-        .filter_map(|i| {
-            let sentence = &document.sentences[i];
-            let pronoun = document
-                .words(sentence.span)
-                .into_iter()
-                .find(|w| PRONOUNS.contains(&w.text.to_lowercase().as_str()))?;
+    let mut found = Vec::new();
+    for (i, sentence) in document.sentences.iter().enumerate() {
+        let words = document.words(sentence.span);
+        for (idx, word) in words.iter().enumerate() {
+            let lower = word.text.to_lowercase();
+            if !PRONOUNS.contains(&lower.as_str()) || is_expletive_it(&words, idx) {
+                continue;
+            }
+            // "her" followed directly by a noun/adjective is a possessive
+            // determiner ("her mother"), not an object pronoun ("told her.").
+            if lower == "her" {
+                if let Some(next) = words.get(idx + 1) {
+                    let next_lower = next.text.to_lowercase();
+                    if adjacent_words(document, word.span, next.span)
+                        && !NP_STOP.contains(&next_lower.as_str())
+                        && !DETERMINERS.contains(&next_lower.as_str())
+                        && !PRONOUNS.contains(&next_lower.as_str())
+                    {
+                        continue;
+                    }
+                }
+            }
             let mut rivals = match i.checked_sub(1).map(|p| &document.sentences[p]) {
                 Some(before) if before.paragraph == sentence.paragraph => {
-                    named(document, before.span, pronoun.span.start)
+                    named(document, before.span, word.span.start)
                 }
                 _ => Vec::new(),
             };
-            rivals.extend(named(document, sentence.span, pronoun.span.start));
-            (rivals.len() >= 2).then_some(Pronoun {
-                sentence: i,
-                span: pronoun.span,
-                rivals,
-            })
-        })
-        .collect()
+            rivals.extend(named(document, sentence.span, word.span.start));
+            if rivals.len() >= 2 {
+                found.push(Pronoun {
+                    sentence: i,
+                    span: word.span,
+                    rivals,
+                });
+            }
+        }
+    }
+    found
 }
 
 /// How evenly the two strongest of `shares` are matched: one when they tie,
@@ -1437,23 +1618,42 @@ mod tests {
     #[test]
     fn a_promise_is_a_count_of_things() {
         let document = parse(
-            "There are three reasons for this. Two men left. Seven is prime. It took ten long winters.",
+            "There are three reasons for this. Two men left. Seven is prime. \
+             It took ten long winters. The problem is twofold. Here is why it matters.",
         );
         let found: Vec<bool> = (0..document.sentences.len())
             .map(|i| announces(&document, i))
             .collect();
-        assert_eq!(found, [true, false, false, true]);
+        assert_eq!(found, [true, false, false, false, true, true]);
     }
 
     #[test]
     fn a_pronoun_is_weighed_between_the_things_named_before_it() {
-        let document = parse("Peter sold the motorbike to Daniel Wu. He rarely talks about it.");
+        let document = parse(
+            "Peter sold the red motorbike to Daniel Wu. He rarely talks about it.",
+        );
         let found = pronouns(&document);
-        assert_eq!(found.len(), 1);
+        assert_eq!(found.len(), 2);
         let rivals: Vec<&str> = found[0].rivals.iter().map(|r| document.slice(*r)).collect();
-        assert_eq!(rivals, ["Peter", "the motorbike", "Daniel Wu"]);
+        assert_eq!(rivals, ["Peter", "the red motorbike", "Daniel Wu"]);
         assert_eq!(document.slice(found[0].span), "He");
+        assert_eq!(document.slice(found[1].span), "it");
         assert!(pronouns(&parse("Nobody came. It rained.")).is_empty());
+        // Expletive "It was raining" is skipped while referential "It had been painted" is kept.
+        let weather = parse(
+            "It was raining when the truck hit the wall. It had been painted only a week earlier.",
+        );
+        let weather_pronouns = pronouns(&weather);
+        assert_eq!(weather_pronouns.len(), 1);
+        assert_eq!(weather_pronouns[0].sentence, 1);
+        assert_eq!(
+            weather_pronouns[0]
+                .rivals
+                .iter()
+                .map(|r| weather.slice(*r))
+                .collect::<Vec<_>>(),
+            ["the truck", "the wall"]
+        );
     }
 
     #[test]
