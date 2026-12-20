@@ -4,6 +4,8 @@ LOVM reads a draft the way a first-time reader would and reports what happened t
 
 It is built from model-agnostic components. A model is described by what it can provide; a signal states what it needs; whatever a given model supports is measured on that model and shown accordingly.
 
+Later measurements and the changes they bring are in [addendum 1](lovm-addendum-1.md).
+
 ## 1. How it fits together
 
 ```
