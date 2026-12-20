@@ -8,7 +8,7 @@ use super::super::segment::{content_key, Document};
 use super::super::types::{Cadence, EventKind, SignalUnit, Span};
 use super::{Concept, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS};
 use crate::generate::tasks::draft_review::{check_claim, check_stance, Stance, Support};
-use crate::read::{ReaderOperation, SpannedText};
+use crate::read::{CharSpan, ReaderOperation, SpannedText};
 
 const STATES: Need = Need::Reader(ReaderOperation::HiddenStates);
 
@@ -166,33 +166,46 @@ enum Means {
     Features,
 }
 
-/// One number for every span of every item.
+/// What `means` can read off this reader, in an order of its own: fitted on it,
+/// each is one more number from the same pass over a text.
+fn probes(pass: &Pass<'_>, means: Means) -> Vec<Concept> {
+    let fitted = &pass.dependencies.fitted;
+    Concept::ALL
+        .into_iter()
+        .filter(|concept| match means {
+            Means::Readout => fitted.readouts.contains_key(concept),
+            Means::Features => fitted.bindings.contains_key(concept),
+        })
+        .collect()
+}
+
+/// For every span of every item, a number for each of `concepts`.
 fn measure(
     pass: &Pass<'_>,
-    concept: Concept,
+    concepts: &[Concept],
     means: Means,
     items: Vec<SpannedText>,
-) -> anyhow::Result<Vec<Vec<f64>>> {
+) -> anyhow::Result<Vec<Vec<Vec<f64>>>> {
     pass.check()?;
     let fitted = &pass.dependencies.fitted;
-    let missing = || anyhow::anyhow!("{} is not fitted on this reader", concept.id());
     let (readouts, bindings) = match means {
         Means::Readout => (
-            vec![fitted.readouts.get(&concept).ok_or_else(missing)?.clone()],
+            concepts
+                .iter()
+                .map(|c| fitted.readouts[c].clone())
+                .collect(),
             Vec::new(),
         ),
         Means::Features => (
             Vec::new(),
-            vec![fitted.bindings.get(&concept).ok_or_else(missing)?.clone()],
+            concepts
+                .iter()
+                .map(|c| fitted.bindings[c].clone())
+                .collect(),
         ),
     };
-    let found = pass
-        .reader()?
-        .measure(items, readouts, bindings, pass.cancel)?;
-    Ok(found
-        .into_iter()
-        .map(|spans| spans.into_iter().map(|scores| scores[0]).collect())
-        .collect())
+    pass.reader()?
+        .measure(items, readouts, bindings, pass.cancel)
 }
 
 fn sentences(pass: &Pass<'_>, concept: Concept, means: Means) -> anyhow::Result<Vec<Scored>> {
@@ -232,6 +245,9 @@ fn sentences_where(
         .collect())
 }
 
+/// The score of `concept` on every span of each item. A sentence not read before
+/// is measured for every other concept too, taken whole as those are: they are
+/// asked for next, and a pass of their own would read it again for each.
 fn cached(
     pass: &Pass<'_>,
     concept: Concept,
@@ -245,42 +261,51 @@ fn cached(
         Means::Features => "features",
     };
     let items: Vec<SpannedText> = sentences.iter().map(|i| item(*i)).collect();
-    let keys: Vec<Vec<String>> = items
+    let key = |concept: Concept, text: &str, (start, end): CharSpan| {
+        format!("{how}:{}:{model}:{text}:{start}-{end}", concept.id())
+    };
+    let texts: Vec<String> = items.iter().map(|item| content_key(&item.text)).collect();
+    let mut scores: Vec<Option<Vec<f64>>> = items
         .iter()
-        .map(|item| {
-            let text = content_key(&item.text);
-            item.spans
-                .iter()
-                .map(|(s, e)| format!("{how}:{}:{model}:{text}:{s}-{e}", concept.id()))
-                .collect()
+        .zip(&texts)
+        .map(|(item, text)| {
+            let known = |span: &CharSpan| pass.known(&key(concept, text, *span));
+            item.spans.iter().map(known).collect()
         })
         .collect();
-    let unknown: Vec<usize> = (0..items.len())
-        .filter(|&i| keys[i].iter().any(|key| pass.known(key).is_none()))
-        .collect();
-    if !unknown.is_empty() {
-        let fresh = measure(
-            pass,
-            concept,
-            means,
-            unknown.iter().map(|&i| items[i].clone()).collect(),
-        )?;
-        for (&i, scores) in unknown.iter().zip(fresh) {
-            for (key, score) in keys[i].iter().zip(scores) {
-                pass.keep(key.clone(), score);
-            }
-        }
+    let unknown: Vec<usize> = (0..items.len()).filter(|&i| scores[i].is_none()).collect();
+    if unknown.is_empty() {
+        return Ok(scores.into_iter().flatten().collect());
     }
-    keys.iter()
-        .map(|keys| {
-            keys.iter()
-                .map(|key| {
-                    pass.known(key)
-                        .ok_or_else(|| anyhow::anyhow!("A measurement was not kept"))
-                })
-                .collect()
+    let probes = probes(pass, means);
+    let own = probes
+        .iter()
+        .position(|probe| *probe == concept)
+        .ok_or_else(|| anyhow::anyhow!("{} is not fitted on this reader", concept.id()))?;
+    let whole = |i: usize| (0, items[i].text.chars().count());
+    let asked = unknown
+        .iter()
+        .map(|&i| {
+            let mut item = items[i].clone();
+            item.spans.push(whole(i));
+            item
         })
-        .collect()
+        .collect();
+    let found = measure(pass, &probes, means, asked)?;
+    for (&i, spans) in unknown.iter().zip(found) {
+        // The last of them is the whole sentence.
+        let (sentence, spans) = spans
+            .split_last()
+            .ok_or_else(|| anyhow::anyhow!("A sentence was not measured"))?;
+        for (probe, score) in probes.iter().zip(sentence) {
+            pass.keep(key(*probe, &texts[i], whole(i)), *score);
+        }
+        for (span, values) in items[i].spans.iter().zip(spans) {
+            pass.keep(key(concept, &texts[i], *span), values[own]);
+        }
+        scores[i] = Some(spans.iter().map(|values| values[own]).collect());
+    }
+    Ok(scores.into_iter().flatten().collect())
 }
 
 /// Shorter words are not terms anyone has to know.
@@ -465,5 +490,140 @@ mod tests {
         assert!(is_defined(&document, 0, "tokamak"));
         assert!(is_defined(&document, 1, "divertor"));
         assert!(!is_defined(&document, 3, "ballast"));
+    }
+}
+
+#[cfg(all(test, feature = "test-utils"))]
+mod probe_tests {
+    use std::sync::{Arc, Mutex};
+
+    use tokio_util::sync::CancellationToken;
+
+    use super::super::super::segment::IdSource;
+    use super::super::super::types::Brief;
+    use super::super::{Cache, Dependencies};
+    use super::*;
+    use crate::models::progress::ProgressTx;
+    use crate::read::{
+        LinearReadout, ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity,
+        ReaderReport,
+    };
+
+    /// Scores a span by its length and the probe by its bias, and keeps the
+    /// texts of each request.
+    struct Lengths(ReaderReport, Mutex<Vec<Vec<String>>>);
+
+    impl Reader for Lengths {
+        fn perform_reporting(
+            &self,
+            operation: ReadOperation,
+            _: Option<&ProgressTx>,
+            _: &CancellationToken,
+        ) -> anyhow::Result<ReadResult> {
+            let ReadOperation::Measure {
+                items, readouts, ..
+            } = operation
+            else {
+                anyhow::bail!("only measured here");
+            };
+            let texts = items.iter().map(|item| item.text.clone()).collect();
+            self.1.lock().unwrap().push(texts);
+            let score = |(start, end): CharSpan| {
+                let length = (end - start) as f64;
+                readouts.iter().map(|r| length + r.bias).collect()
+            };
+            Ok(ReadResult::Measure {
+                items: items
+                    .iter()
+                    .map(|item| item.spans.iter().map(|span| score(*span)).collect())
+                    .collect(),
+            })
+        }
+        fn model_id(&self) -> &str {
+            "lengths"
+        }
+        fn report(&self) -> &ReaderReport {
+            &self.0
+        }
+        fn identity(&self) -> ReaderIdentity {
+            ReaderIdentity::of(ReaderEngine::Mlx, "lengths", &self.0)
+        }
+    }
+
+    #[test]
+    fn a_sentence_is_read_once_for_every_probe_and_each_gets_its_own_score() {
+        let reader = Arc::new(Lengths(
+            ReaderReport {
+                operations: vec![ReaderOperation::HiddenStates],
+                layers: 1,
+                attention_layers: Vec::new(),
+                hidden_size: 1,
+                context_length: 4096,
+                precision: "4-bit".into(),
+                revision: "1".into(),
+                tokenizer: "T".into(),
+                device: "cpu".into(),
+                resident_bytes: 1,
+                bytes_per_token: 1,
+                available_bytes: 1 << 30,
+            },
+            Mutex::default(),
+        ));
+        let mut dependencies = Dependencies {
+            reader: Some(reader.clone()),
+            ..Dependencies::default()
+        };
+        let bias = |concept: Concept| {
+            let at = Concept::ALL.iter().position(|c| *c == concept).unwrap();
+            1000.0 * (at + 1) as f64
+        };
+        for concept in Concept::ALL {
+            dependencies.fitted.readouts.insert(
+                concept,
+                LinearReadout {
+                    layer: 0,
+                    weights: Vec::new(),
+                    bias: bias(concept),
+                },
+            );
+        }
+        // The second has no word long enough to be a term.
+        let document = Document::parse(
+            "The tokamak hums. It is so. Does the divertor glow?",
+            None,
+            &mut IdSource::default(),
+        );
+        let (cache, cancel, brief) = (Cache::default(), CancellationToken::new(), Brief::default());
+        let pass = Pass {
+            document: &document,
+            brief: &brief,
+            dependencies: &dependencies,
+            cache: &cache,
+            cancel: &cancel,
+            reading: None,
+        };
+        let found = terms(&pass, Means::Readout).unwrap();
+        let scores: Vec<f64> = found
+            .iter()
+            .map(|s| s.score - bias(Concept::UnfamiliarTerm))
+            .collect();
+        assert_eq!(scores, [7.0, 8.0]);
+        for axis in [
+            Axis::Hedging,
+            Axis::Concreteness,
+            Axis::Formality,
+            Axis::Warmth,
+        ] {
+            let concept = Concept::Tone(axis);
+            let found = sentences(&pass, concept, Means::Readout).unwrap();
+            let scores: Vec<f64> = found.iter().map(|s| s.score - bias(concept)).collect();
+            assert_eq!(scores, [17.0, 9.0, 23.0]);
+        }
+        let doubted = doubted(&pass, None).unwrap();
+        assert_eq!(doubted.len(), 2);
+        assert_eq!(doubted[0].score, 17.0 + bias(Concept::Doubt));
+        let asked = reader.1.lock().unwrap();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert_eq!(asked[1], ["It is so."]);
     }
 }

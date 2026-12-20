@@ -238,7 +238,8 @@ pub struct Pass<'a> {
     pub dependencies: &'a Dependencies,
     pub cache: &'a Cache,
     pub cancel: &'a CancellationToken,
-    /// Names the reading this document extends from one pass to the next.
+    /// Names the document from one pass to the next, whose tokens the reader
+    /// then records only once.
     pub reading: Option<&'a str>,
 }
 
@@ -388,13 +389,17 @@ impl Pass<'_> {
         key: String,
         compute: impl FnOnce() -> anyhow::Result<f64>,
     ) -> anyhow::Result<f64> {
-        if let Some(known) = self.known(&key) {
-            return Ok(known);
-        }
-        self.check()?;
-        let value = compute()?;
-        self.keep(key, value);
-        Ok(value)
+        Ok(self.numbers(&[key], |_| Ok(vec![compute()?]))?[0])
+    }
+
+    /// Numbers that each depend only on their key. `compute` is given the
+    /// places of those not known yet, and answers for all of them at once.
+    fn numbers(
+        &self,
+        keys: &[String],
+        compute: impl FnOnce(&[usize]) -> anyhow::Result<Vec<f64>>,
+    ) -> anyhow::Result<Vec<f64>> {
+        self.once(&self.cache.numbers, keys, compute)
     }
 
     /// A text that depends only on `key`, written once. `compute` answers
@@ -404,18 +409,56 @@ impl Pass<'_> {
         key: String,
         compute: impl FnOnce() -> anyhow::Result<Option<String>>,
     ) -> anyhow::Result<Option<String>> {
-        let texts = || self.cache.texts.lock().unwrap_or_else(|p| p.into_inner());
-        let known = texts().get(&key).cloned();
-        let text = match known {
-            Some(text) => text,
-            None => {
-                self.check()?;
-                let text = compute()?.unwrap_or_default();
-                remember(&mut texts(), key, text.clone());
-                text
-            }
+        Ok(self.texts(&[key], |_| Ok(vec![compute()?]))?.remove(0))
+    }
+
+    /// As [`Self::numbers`], of texts.
+    fn texts(
+        &self,
+        keys: &[String],
+        compute: impl FnOnce(&[usize]) -> anyhow::Result<Vec<Option<String>>>,
+    ) -> anyhow::Result<Vec<Option<String>>> {
+        let found = self.once(&self.cache.texts, keys, |missing| {
+            let written = compute(missing)?;
+            Ok(written.into_iter().map(Option::unwrap_or_default).collect())
+        })?;
+        Ok(found
+            .into_iter()
+            .map(|text| (!text.is_empty()).then_some(text))
+            .collect())
+    }
+
+    fn once<T: Clone>(
+        &self,
+        cache: &Mutex<HashMap<String, T>>,
+        keys: &[String],
+        compute: impl FnOnce(&[usize]) -> anyhow::Result<Vec<T>>,
+    ) -> anyhow::Result<Vec<T>> {
+        let held = || cache.lock().unwrap_or_else(|p| p.into_inner());
+        let mut found: Vec<Option<T>> = {
+            let held = held();
+            keys.iter().map(|key| held.get(key).cloned()).collect()
         };
-        Ok((!text.is_empty()).then_some(text))
+        let missing: Vec<usize> = (0..keys.len()).filter(|&i| found[i].is_none()).collect();
+        if !missing.is_empty() {
+            self.check()?;
+            let fresh = compute(&missing)?;
+            anyhow::ensure!(
+                fresh.len() == missing.len(),
+                "{} results for {} questions",
+                fresh.len(),
+                missing.len()
+            );
+            let mut held = held();
+            for (&i, value) in missing.iter().zip(fresh) {
+                remember(&mut held, keys[i].clone(), value.clone());
+                found[i] = Some(value);
+            }
+        }
+        found
+            .into_iter()
+            .map(|value| value.ok_or_else(|| anyhow::anyhow!("A question was left unanswered")))
+            .collect()
     }
 
     fn known(&self, key: &str) -> Option<f64> {

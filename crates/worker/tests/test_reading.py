@@ -101,11 +101,12 @@ class SharedReaderTests:
     def each(self):
         for kind, reader in self.readers.items():
             reader.readings.clear()
+            reader.checkpoints.clear()
             with self.subTest(kind):
                 yield kind, reader
 
     def whole(self, reader, text):
-        return [r.logprob for r in reader._read_whole(reader.encode(text)[0])[0].records]
+        return [r.logprob for r in reader._read_whole(reader.encode(text)[0])[0]]
 
     def test_capability_reports_the_layers_that_expose_attention(self):
         for kind, reader in self.each():
@@ -136,13 +137,14 @@ class SharedReaderTests:
     def test_only_what_predicts_a_wanted_token_goes_through_the_output_head(self):
         for _, reader in self.each():
             with mock.patch.object(reader, "step", wraps=reader.step) as step:
-                reader.continuations([{"context": TEXT, "candidates": [" ice", " stop"]}], "k")
+                reader.continuations([{"context": TEXT, "candidates": [" ice", " stop"]}])
             predicting = [len(call.args[0]) for call in step.call_args_list if call.args[2]]
-            self.assertEqual(predicting, [1, 1])
+            # The last word of the context, which says how likely both are.
+            self.assertEqual(predicting, [1])
 
     def test_a_reading_made_for_a_question_is_recorded_when_its_text_is_asked_for(self):
         for _, reader in self.each():
-            reader.continuations([{"context": TEXT, "candidates": [" ice"]}], "k")
+            reader.continuations([{"context": TEXT, "candidates": [" ice"]}])
             for text in (TEXT, TEXT + " ice"):
                 got = [t["logprob"] for t in reader.token_logprobs("", text, 2, 0, "k")["tokens"]]
                 for a, b in zip(got, self.whole(reader, text), strict=True):
@@ -152,13 +154,13 @@ class SharedReaderTests:
         for _, reader in self.each():
             words = TEXT.split()
             ask = lambda count: reader.continuations(
-                [{"context": " ".join(words[:count]) + "\n\nthe ice", "candidates": [" stop"]}], "k")
+                [{"context": " ".join(words[:count]) + "\n\nthe ice", "candidates": [" stop"]}])
             ask(300)
             with mock.patch.object(reader, "step", wraps=reader.step) as step:
                 got = ask(310)
             # Ten words, the question, and the last word before either.
             self.assertLessEqual(sum(len(call.args[0]) for call in step.call_args_list), 14)
-            reader.readings.clear()
+            reader.checkpoints.clear()
             self.assertAlmostEqual(
                 got[0][0]["logprob"], ask(310)[0][0]["logprob"], places=self.places)
 
@@ -193,14 +195,77 @@ class SharedReaderTests:
             self.assertLess(sum(len(call.args[0]) for call in again.call_args_list),
                             len(reader.encode(TEXT)[0]) - self.reading.CHUNK_TOKENS)
 
-    def test_a_reading_keeps_few_checkpoints_however_often_it_is_extended(self):
+    def limited(self, reader, limit):
+        return mock.patch.object(
+            reader, "checkpoints", self.reading.Checkpoints(reader, limit))
+
+    def test_checkpoints_stay_within_their_limit_and_what_is_left_still_reads_right(self):
         words = TEXT.split()
         for _, reader in self.each():
-            for count in range(70, 400, 3):
-                reader.token_logprobs("", " ".join(words[:count]), 1, 0, "k")
-            kept = len(reader.readings["k"].checkpoints)
-            self.assertLessEqual(
-                kept, 400 // self.reading.CHUNK_TOKENS + 1 + self.reading.RECENT_CHECKPOINTS)
+            reader.token_logprobs("", " ".join(words[:200]), 1, 0, "k")
+            limit = 3 * max(c.bytes for c in reader.checkpoints.all())
+            reader.readings.clear()
+            with self.limited(reader, limit):
+                for count in (*range(70, 200, 3), 390):
+                    text = " ".join(words[:count])
+                    got = reader.token_logprobs("", text, 1, 0, "k")["tokens"]
+                    held = reader.checkpoints.all()
+                    self.assertEqual(reader.checkpoints.bytes, sum(c.bytes for c in held))
+                    self.assertTrue(reader.checkpoints.bytes <= limit or len(held) == 1)
+                for a, b in zip(got, self.whole(reader, text), strict=True):
+                    self.assertAlmostEqual(a["logprob"], b, places=self.places)
+                # The text just read is what is left, so more of it is cheap.
+                with mock.patch.object(reader, "step", wraps=reader.step) as step:
+                    reader.token_logprobs("", text + " ice", 1, 0, "k")
+                self.assertEqual([len(call.args[0]) for call in step.call_args_list], [1])
+
+    def test_texts_that_part_from_one_another_do_not_disturb_each_other(self):
+        words = TEXT.split()
+        parts = [" ".join(words[i : i + 60]) for i in range(0, 360, 60)]
+        drafts = ["\n\n".join(p for p in parts if p is not left) for left in (None, *parts[1:])]
+        items = [{"context": d + "\n\nthe ice", "candidates": [" stop", " first cost"]}
+                 for d in drafts]
+        for _, reader in self.each():
+            alone = []
+            for item in items:
+                reader.checkpoints.clear()
+                alone += reader.continuations([item])
+            reader.checkpoints.clear()
+            with mock.patch.object(reader, "step", wraps=reader.step) as step:
+                once = reader.continuations(items)
+            read = sum(len(call.args[0]) for call in step.call_args_list)
+            again = reader.continuations(items[::-1])[::-1]
+            for found in (once, again):
+                for a, b in zip(sum(alone, []), sum(found, []), strict=True):
+                    self.assertAlmostEqual(a["logprob"], b["logprob"], places=self.places)
+            # The draft, what follows each paragraph left out, and the questions.
+            self.assertLessEqual(read, 360 + 60 * (4 + 3 + 2 + 1) + 5 * len(items))
+
+    def test_a_question_is_not_answered_from_past_what_it_asks(self):
+        for _, reader in self.each():
+            # Read as a draft first, so that there are checkpoints in the answer.
+            reader.token_logprobs("", TEXT, 1, 0, "k")
+            cut = len(" ".join(TEXT.split()[:100]))
+            item = {"context": TEXT[:cut], "candidates": [TEXT[cut:]]}
+            got = reader.continuations([item])[0][0]
+            self.assertEqual(got["tokens"], 300)
+            self.assertAlmostEqual(
+                got["logprob"], sum(self.whole(reader, TEXT)[100:]), places=self.places - 2)
+
+    def test_texts_gone_on_with_together_go_on_as_they_do_alone(self):
+        words = TEXT.split()
+        contexts = [" ".join(words[:count]) for count in (3, 40, 170, 390, 41)]
+        for _, reader in self.each():
+            together = reader.expectations(contexts, 6)
+            self.assertTrue(any(together))
+            for context, expected in zip(contexts, together, strict=True):
+                alone = reader.token_logprobs("", context, 1, 6, None)["expected"]
+                self.assertEqual(expected is None, alone is None)
+                if alone:
+                    self.assertEqual(
+                        (expected["text"], expected["tokens"]), (alone["text"], alone["tokens"]))
+                    self.assertAlmostEqual(
+                        expected["logprob"], alone["logprob"], places=self.places - 1)
 
     def test_context_is_not_reported_and_offsets_are_into_the_text(self):
         for _, reader in self.each():
@@ -211,9 +276,10 @@ class SharedReaderTests:
         items = [{"context": TEXT, "candidates": [" first cost", " ice"]},
                  {"context": "the ice", "candidates": [" stop"]}]
         for _, reader in self.each():
-            shared = reader.continuations(items, "k")
-            with mock.patch.object(self.reading, "SHARED_CONTEXT_TOKENS", 10**9):
-                batched = reader.continuations(items, None)
+            with mock.patch.object(reader, "shared_context_tokens", 0):
+                shared = reader.continuations(items)
+            with mock.patch.object(reader, "shared_context_tokens", 10**9):
+                batched = reader.continuations(items)
             for a, b in zip(sum(shared, []), sum(batched, [])):
                 self.assertEqual(a["tokens"], b["tokens"])
                 self.assertAlmostEqual(a["logprob"], b["logprob"], places=self.places)
@@ -223,7 +289,7 @@ class SharedReaderTests:
             expected = reader.token_logprobs("", TEXT, 1, 2, "k")["expected"]
             if expected is not None:
                 scored = reader.continuations(
-                    [{"context": TEXT, "candidates": [" " + expected["text"]]}], "k")
+                    [{"context": TEXT, "candidates": [" " + expected["text"]]}])
                 self.assertAlmostEqual(scored[0][0]["logprob"], expected["logprob"], places=self.places - 1)
 
     def test_padding_beside_a_longer_text_changes_no_state(self):
@@ -256,6 +322,23 @@ class SharedReaderTests:
             with self.assertRaises(self.reading.Cancelled):
                 token.check()
             token.end()
+
+    def test_probes_asked_for_together_give_what_each_gives_alone(self):
+        from wilkes_python_worker import read_handlers
+
+        items = [{"text": "the ice there stop", "spans": [(4, 7), (0, 18)]},
+                 {"text": TEXT, "spans": [(0, 11)]}]
+        probes = [{"layer": layer, "weights": [0.1 * (i - layer) for i in range(32)], "bias": layer}
+                  for layer in (0, 2, 2)]
+        for _, reader in self.each():
+            ask = lambda readouts: read_handlers.measure(
+                reader, {"items": items, "bindings": [], "readouts": readouts})["items"]
+            together, alone = ask(probes), [ask([probe]) for probe in probes]
+            for i, item in enumerate(items):
+                for j in range(len(item["spans"])):
+                    for p in range(len(probes)):
+                        self.assertAlmostEqual(
+                            together[i][j][p], alone[p][i][j][0], places=self.places - 1)
 
     def test_a_measured_readout_is_the_readout_of_the_states(self):
         from wilkes_python_worker import read_handlers

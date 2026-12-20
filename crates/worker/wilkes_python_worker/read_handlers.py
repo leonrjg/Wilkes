@@ -65,7 +65,14 @@ def token_logprobs(reader: Reader, request: ReadRequest) -> dict:
 def continuations(reader: Reader, request: ReadRequest) -> dict:
     return {
         "kind": "continuations",
-        "items": reader.continuations(request["items"], request.get("reading")),
+        "items": reader.continuations(request["items"]),
+    }
+
+
+def expectations(reader: Reader, request: ReadRequest) -> dict:
+    return {
+        "kind": "expectations",
+        "items": reader.expectations(request["contexts"], request["tokens"]),
     }
 
 
@@ -98,28 +105,39 @@ def measure(reader: Reader, request: ReadRequest) -> dict:
     items, probes, bindings = request["items"], request["readouts"], request["bindings"]
     layers = sorted({p["layer"] for p in probes} | {b["layer"] for b in bindings})
     weights = [torch.tensor(p["weights"], device=reader.device) for p in probes]
+    features = [
+        (
+            torch.tensor([f for f, _ in b["features"]], dtype=torch.long, device=reader.device),
+            torch.tensor([w for _, w in b["features"]], device=reader.device),
+        )
+        for b in bindings
+    ]
+    biases = [p["bias"] for p in probes] + [0.0] * len(bindings)
     results: List[Any] = [None] * len(items)
 
     def visit(row: int, offsets: list, states: Dict[int, Any]) -> None:
+        spans = [span_tokens(offsets, span) for span in items[row]["spans"]]
+        if not spans:
+            results[row] = []
+            return
+
+        def pooled(rows: Any) -> Any:
+            return torch.stack([rows[tokens].mean(dim=0) for tokens in spans])
+
+        means = {layer: pooled(states[layer]) for layer in {p["layer"] for p in probes}}
+        columns = [means[p["layer"]] @ w for p, w in zip(probes, weights)]
         encoded: Dict[tuple, Any] = {}
-        scores = []
-        for span in items[row]["spans"]:
-            tokens = span_tokens(offsets, span)
-            line = [
-                float(states[p["layer"]][tokens].mean(dim=0) @ w) + p["bias"]
-                for p, w in zip(probes, weights)
-            ]
-            for binding in bindings:
-                key = (binding["dictionary"]["repository"], binding["layer"])
-                if key not in encoded:
-                    layer = dictionaries.load(
-                        binding["dictionary"], binding["layer"], reader.device
-                    )
-                    encoded[key] = dictionaries.encode_rows(layer, states[binding["layer"]])
-                active = encoded[key][tokens].mean(dim=0)
-                line.append(sum(float(active[f]) * w for f, w in binding["features"]))
-            scores.append(line)
-        results[row] = scores
+        for binding, (chosen, w) in zip(bindings, features):
+            key = (binding["dictionary"]["repository"], binding["layer"])
+            if key not in encoded:
+                layer = dictionaries.load(binding["dictionary"], binding["layer"], reader.device)
+                encoded[key] = pooled(dictionaries.encode_rows(layer, states[binding["layer"]]))
+            columns.append(encoded[key][:, chosen] @ w.to(encoded[key].dtype))
+        # Off the device once for an item: every number fetched alone waits.
+        results[row] = [
+            [value + bias for value, bias in zip(line, biases)]
+            for line in torch.stack(columns, dim=1).tolist()
+        ]
 
     reader.span_states(items, layers, visit)
     return {"kind": "measure", "items": results}
@@ -190,6 +208,7 @@ OPERATIONS = {
     "capability": capability,
     "token_logprobs": token_logprobs,
     "continuations": continuations,
+    "expectations": expectations,
     "hidden_states": hidden_states,
     "attention": attention,
     "attribution": attribution,

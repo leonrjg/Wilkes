@@ -8,9 +8,12 @@ which is what a Python string index is.
 import hashlib
 import logging
 import os
+import re
 import threading
+from bisect import bisect_right
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
@@ -18,17 +21,23 @@ logger = logging.getLogger(__name__)
 Span = Tuple[int, int]
 
 #: Tokens put through the model in one forward pass when each is to predict the
-#: next. Bounds the logits held at once: vocabulary × this many rows. Also the
-#: least distance kept between the points a text can be re-read from.
+#: next. Bounds the logits held at once: vocabulary × this many rows.
 CHUNK_TOKENS = 128
 
 #: The same for tokens that only have to have been read. A cancel waits for one
 #: such pass at most, so it is kept well under what a large reader does in 3 s.
 QUIET_CHUNK_TOKENS = 256
 
-#: Latest checkpoints of a reading kept however close together: the next text
-#: usually parts from this one just before its end.
-RECENT_CHECKPOINTS = 4
+#: Fewer tokens than this that only have to have been read go in one pass with
+#: those that predict: a pass of their own costs more than the output head does.
+HEAD_TOKENS = 32
+
+#: Least distance between two places a reading stops for a checkpoint alone.
+CUT_TOKENS = 32
+
+#: Most memory the checkpoints take, and the share of what is free they may.
+CHECKPOINT_BYTES = 2 << 30
+CHECKPOINT_SHARE = 8
 
 #: Tokens, padding included, in one batch of short texts.
 BATCH_TOKENS = 4096
@@ -40,13 +49,8 @@ MAX_ALTERNATIVES = 8
 #: Length of the text memory is measured on.
 MEASURED_TOKENS = 1024
 
-#: Texts whose readings are kept for extension: a draft has four, its own and
-#: one for each kind of question asked about it.
+#: Named texts whose token records are kept.
 MAX_READINGS = 8
-
-#: A context shorter than this is read again with each continuation, in one
-#: batch, which is faster than extending a saved reading once per candidate.
-SHARED_CONTEXT_TOKENS = 64
 
 
 class Cancelled(Exception):
@@ -113,26 +117,142 @@ def overlapping(offsets: Sequence[Span], span: Span) -> List[int]:
     return [i for i, (s, e) in enumerate(offsets) if e > s and s < end and e > start]
 
 
-def framed_from(context: str, offsets: Sequence[Span]) -> int:
-    """How many tokens of `context` come before its last blank line.
+def breaks(text: str, offsets: Sequence[Span]) -> List[int]:
+    """How many tokens come before each blank line of `text`.
 
-    A question about a draft is put after one, so this is how far a question
-    about more of the same draft will read alike. Nought when there is none.
+    Texts part there: a question is put behind a draft after one, and a draft
+    without one of its paragraphs goes on as it did up to one. So that is where
+    a reading leaves the checkpoints others start from. Those close to the one
+    before are passed over, but never the last.
     """
-    blank = context.rstrip().rfind("\n\n")
-    if blank < 0:
-        return 0
-    return next(i for i, (_, end) in enumerate(offsets) if end > blank)
+    ends = [end for _, end in offsets]
+    places = [bisect_right(ends, blank.start()) for blank in re.finditer(r"\n\n+", text.rstrip())]
+    kept: List[int] = []
+    for place in places:
+        if place - (kept[-1] if kept else 0) >= CUT_TOKENS or place == places[-1]:
+            kept.append(place)
+    return kept
 
 
-@dataclass
+@dataclass(eq=False)
 class Checkpoint:
-    """A point in a text the reading can resume from."""
+    """A point in a text that reading can go on from.
 
+    Texts that start alike share the checkpoints up to where they part, so
+    these form a tree. Each holds only what its tokens added to the states that
+    grow with the text, beside a copy of those that do not.
+    """
+
+    parent: Optional["Checkpoint"]
+    #: The tokens since `parent`.
+    ids: List[int]
+    #: Tokens from the start of the text.
     length: int
-    cache: Any
+    #: The backend's, from [`Reader.saved`].
+    state: Any = None
     #: What follows its last token, where that was asked for.
-    last_logits: Any
+    last_logits: Any = None
+    bytes: int = 0
+    children: List["Checkpoint"] = field(default_factory=list)
+    used: int = 0
+
+    def states(self) -> List[Any]:
+        """The states from the start of the text to here."""
+        found = []
+        at: Optional[Checkpoint] = self
+        while at is not None and at.length:
+            found.append(at.state)
+            at = at.parent
+        return found[::-1]
+
+
+class Checkpoints:
+    """Every point a reader can go on from, up to `limit` bytes of them."""
+
+    def __init__(self, reader: "Reader", limit: int):
+        self._reader = reader
+        self._limit = limit
+        self.clear()
+
+    def clear(self) -> None:
+        self.root = Checkpoint(None, [], 0)
+        self.bytes = 0
+        self._clock = 0
+
+    def _touch(self, checkpoint: Checkpoint) -> None:
+        self._clock += 1
+        checkpoint.used = self._clock
+
+    def all(self) -> List[Checkpoint]:
+        """Every one but the root."""
+        found, left = [], list(self.root.children)
+        while left:
+            found.append(left.pop())
+            left.extend(found[-1].children)
+        return found
+
+    def nearest(self, ids: List[int], first: int) -> Checkpoint:
+        """The furthest one `ids` can be read on from when each of `ids[first:]`
+        is to be predicted: none past `first`, and one there must know what
+        follows it."""
+        best, left = self.root, [self.root]
+        while left:
+            at = left.pop()
+            if at.length > first:
+                continue
+            if at.length > best.length and (at.length < first or at.last_logits is not None):
+                best = at
+            left.extend(
+                child for child in at.children
+                if child.ids == ids[at.length : child.length]
+            )
+        if best is not self.root:
+            self._touch(best)
+        return best
+
+    def add(self, parent: Checkpoint, ids: List[int], cache: Any, logits: Any) -> Checkpoint:
+        """The point `ids` after `parent`, where `cache` is now."""
+        for child in parent.children:
+            if child.ids == ids:
+                if child.last_logits is None and logits is not None:
+                    child.last_logits = logits
+                    self._weigh(child)
+                self._touch(child)
+                return child
+        added = Checkpoint(
+            parent, ids, parent.length + len(ids),
+            self._reader.saved(cache, parent.length), logits,
+        )
+        parent.children.append(added)
+        self._weigh(added)
+        self._touch(added)
+        while self.bytes > self._limit and self._drop_oldest(added):
+            pass
+        return added
+
+    def _weigh(self, checkpoint: Checkpoint) -> None:
+        self.bytes -= checkpoint.bytes
+        checkpoint.bytes = self._reader.state_bytes(checkpoint.state, checkpoint.last_logits)
+        self.bytes += checkpoint.bytes
+
+    def _drop_oldest(self, reading: Checkpoint) -> bool:
+        """Forget the one longest unused, but not where a reading is. One that
+        a single other goes on from leaves it what it needs; one that several
+        go on from stays until they are gone."""
+        droppable = [c for c in self.all() if len(c.children) < 2 and c is not reading]
+        if not droppable:
+            return False
+        oldest = min(droppable, key=lambda c: c.used)
+        siblings = oldest.parent.children
+        siblings.remove(oldest)
+        self.bytes -= oldest.bytes
+        for child in oldest.children:
+            child.state = self._reader.joined(oldest.state, child.state)
+            child.ids = oldest.ids + child.ids
+            child.parent = oldest.parent
+            siblings.append(child)
+            self._weigh(child)
+        return True
 
 
 @dataclass
@@ -143,23 +263,26 @@ class TokenRecord:
 
 @dataclass
 class Reading:
-    """What has been read of one text."""
+    """How expected each token of one text was."""
 
+    #: The text as far as it has been read.
     ids: List[int] = field(default_factory=list)
-    #: `records[i]` is how expected `ids[i + 1]` was: the anchor has none. One
-    #: that nobody has asked for is `None`.
-    records: List[Optional[TokenRecord]] = field(default_factory=list)
-    checkpoints: List[Checkpoint] = field(default_factory=list)
+    #: The first token recorded, the anchor having no probability.
+    first: int = 1
+    #: `records[i]` is of `ids[first + i]`.
+    records: List[TokenRecord] = field(default_factory=list)
 
-
-def thinned(checkpoints: List[Checkpoint]) -> List[Checkpoint]:
-    """`checkpoints` without the ones that save little: each holds the whole
-    recurrent state of the model."""
-    kept: List[Checkpoint] = []
-    for checkpoint in checkpoints[:-RECENT_CHECKPOINTS]:
-        if not kept or checkpoint.length - kept[-1].length >= CHUNK_TOKENS:
-            kept.append(checkpoint)
-    return kept + checkpoints[-RECENT_CHECKPOINTS:]
+    def kept_for(self, ids: List[int], first: int) -> "Reading":
+        """What of this holds for `ids`, recorded from `first` on."""
+        if first < self.first:
+            return Reading(first=first)
+        shared = 0
+        for have, want in zip(self.ids, ids):
+            if have != want:
+                break
+            shared += 1
+        records = self.records[first - self.first : max(0, shared - self.first)]
+        return Reading(ids[:shared], first, records)
 
 
 class Reader:
@@ -174,6 +297,15 @@ class Reader:
     """
 
     operations: List[str] = ["token_logprobs", "continuations", "hidden_states"]
+
+    #: A context shorter than this is read again with each of its candidates, in
+    #: one batch, where the backend's `score` makes that faster than reading it
+    #: once and going on from there for each.
+    shared_context_tokens = 64
+
+    #: Tokens, padding included, of the texts gone on with side by side. Nought
+    #: takes one at a time.
+    side_by_side_tokens = 0
 
     def __init__(self, model_id: str, tokenizer: Any, device: str, revision: str):
         self.model_id = model_id
@@ -199,15 +331,38 @@ class Reader:
         """Logits of each of `ids`, keeping no state."""
         raise NotImplementedError
 
-    def snapshot(self, cache: Any) -> Any:
-        """A copy of `cache` that reading on does not change."""
+    def saved(self, cache: Any, since: int) -> Any:
+        """The state of `cache`, which reading on does not change: what grows
+        with the text only from the token `since` on, the rest as it is."""
         raise NotImplementedError
 
-    def share_storage(self, checkpoints: List[Checkpoint]) -> None:
-        """Let earlier checkpoints use the storage of the last."""
+    def joined(self, earlier: Any, later: Any) -> Any:
+        """Two saved states, one going on where the other ends, as one."""
+        raise NotImplementedError
 
-    def stack(self, first: Any, rest: Any) -> Any:
-        """`first`, one row of logits, in front of the rows of `rest`."""
+    def restored(self, states: List[Any]) -> Any:
+        """A cache of its own from saved states that go on from each other."""
+        raise NotImplementedError
+
+    def state_bytes(self, state: Any, logits: Any) -> int:
+        raise NotImplementedError
+
+    def available_bytes(self) -> int:
+        """The memory there is for the reader beside its weights."""
+        raise NotImplementedError
+
+    def side_by_side(self, caches: List[Any]) -> Any:
+        """One cache of which each of `caches` is a row."""
+        (cache,) = caches
+        return cache
+
+    def step_each(self, tokens: List[int], cache: Any) -> Tuple[Any, Any]:
+        """One token further in each row: the logits after it, and the cache."""
+        (token,) = tokens
+        return self.step([token], cache, True)
+
+    def stack(self, rows: List[Any]) -> Any:
+        """Single rows of logits as one array."""
         raise NotImplementedError
 
     def last_row(self, rows: Any) -> Any:
@@ -222,8 +377,8 @@ class Reader:
         """How expected each target is, given the logits that predict it."""
         raise NotImplementedError
 
-    def likeliest(self, logits: Any) -> Tuple[int, float]:
-        """The most probable next token and its log-probability."""
+    def likeliest(self, rows: Any) -> List[Tuple[int, float]]:
+        """The most probable token of each row and its log-probability."""
         raise NotImplementedError
 
     def score(self, batch: List[Tuple[Any, List[int], int]]) -> List[List[float]]:
@@ -314,115 +469,103 @@ class Reader:
     def token_text(self, token: int) -> str:
         return self.tokenizer.decode([token])
 
-    # ── Reading with a saved prefix ──────────────────────────────────────────
+    # ── Reading on from a checkpoint ─────────────────────────────────────────
 
-    def extend(self, reading: Reading, ids: List[int], first: int, stop: int = 0) -> Any:
-        """Bring `reading` to `ids`, reusing what they share, with a record for
-        each of `ids[first:]`. Returns the logits that follow the last token,
-        or `None` when `first` is past the end and nothing has to be predicted.
+    @cached_property
+    def checkpoints(self) -> Checkpoints:
+        return Checkpoints(
+            self, min(CHECKPOINT_BYTES, self.available_bytes() // CHECKPOINT_SHARE)
+        )
+
+    def read_on(
+        self,
+        start: Checkpoint,
+        ids: List[int],
+        stop: int,
+        first: int,
+        judge: Any,
+        cuts: Sequence[int] = (),
+        keep: int = 0,
+        passed: Any = lambda *_: None,
+    ) -> Tuple[Any, Any]:
+        """Read `ids` from `start` up to `stop`, with what `judge` makes of the
+        logits behind each token of `ids[first : stop + 1]` given to `passed`,
+        pass by pass. Returns the cache and the logits there, the latter only
+        when `first` is no further than `stop`.
 
         Only the tokens that predict a wanted one are put through the output
         head: over a large vocabulary it costs about as much as the rest of the
-        model. `stop` is a length to leave a checkpoint at, where the caller
-        knows the next text is likely to part from this one.
+        model. A pass ends at each of `cuts`, and one that ends no further than
+        `keep` leaves a checkpoint.
         """
-        shared = 0
-        for have, want in zip(reading.ids, ids):
-            if have != want:
-                break
-            shared += 1
-        # What was read without being recorded is read again if now wanted.
-        shared = next((i for i in range(first, shared) if reading.records[i - 1] is None), shared)
-        # The first token still to be recorded: logits are needed from the one
-        # before it.
-        scored = max(first, shared)
-        reading.checkpoints = [
-            c for c in reading.checkpoints
-            if c.length <= shared
-            and (c.length < scored or c.last_logits is not None)
-        ]
-        reading.records = reading.records[: max(0, shared - 1)]
-        reading.records += [None] * (len(ids) - 1 - len(reading.records))
-        # True after every pass, not only the last: a cancel can end it at any.
-        reading.ids = ids[:shared]
-
-        if reading.checkpoints:
-            last = reading.checkpoints[-1]
-            position, cache, logits = last.length, self.snapshot(last.cache), last.last_logits
-        else:
-            position, cache, logits = 0, None, None
-
-        while position < len(ids):
+        position, logits = start.length, start.last_logits
+        if first <= position < min(len(ids), stop + 1):
+            passed(position, judge(self.stack([logits]), [ids[position]]))
+        cache = self.restored(start.states()) if 0 < position < stop else None
+        while position < stop:
             cancel_token.check()
-            quiet = position < scored - 1
-            end = min(position + (QUIET_CHUNK_TOKENS if quiet else CHUNK_TOKENS), len(ids))
-            if quiet:
-                end = min(end, scored - 1)
-            if position < stop < end:
-                end = stop
-            rows, cache = self.step(ids[position:end], cache, not quiet)
-            if quiet:
-                logits = None
+            cut = next((c for c in cuts if c > position), stop)
+            unasked = min(first - 1, stop) - position
+            if unasked > 0 and (position + unasked >= min(cut, stop) or unasked >= HEAD_TOKENS):
+                end = min(position + min(QUIET_CHUNK_TOKENS, unasked), cut, stop)
+                _, cache = self.step(ids[position:end], cache, False)
+                logits, judged = None, []
             else:
-                # Without logits from before, the first of these tokens is the
-                # last one that nobody asked about.
-                start = position if position >= scored else position + 1
-                if end > start:
-                    predicting = rows[:-1] if start > position else self.stack(logits, rows[:-1])
-                    reading.records[start - 1 : end - 1] = self.records(predicting, ids[start:end])
+                end = min(position + CHUNK_TOKENS, cut, stop)
+                rows, cache = self.step(ids[position:end], cache, True)
                 logits = self.last_row(rows)
+                skipped = max(0, unasked)
+                targets = ids[position + skipped + 1 : end + 1]
+                judged = judge(rows[skipped : skipped + len(targets)], targets) if targets else []
             position = end
-            reading.checkpoints.append(Checkpoint(position, self.snapshot(cache), logits))
-            reading.ids = ids[:position]
-        reading.ids = list(ids)
-        reading.checkpoints = thinned(reading.checkpoints)
-        self.share_storage(reading.checkpoints)
-        return logits
+            if position <= keep:
+                start = self.checkpoints.add(start, ids[start.length : position], cache, logits)
+            passed(position, judged)
+        if cache is None and position:
+            cache = self.restored(start.states())
+        return cache, logits
 
-    def after(self, start: Checkpoint, ids: List[int], first: int) -> List[float]:
-        """The log-probability of each of `ids[first:]`, read on from `start`,
-        which stays as it is. The last token predicts nothing and is not read."""
-        position, cache = start.length, self.snapshot(start.cache)
-        found: List[float] = []
-        while position < len(ids) - 1:
-            cancel_token.check()
-            end = min(position + CHUNK_TOKENS, len(ids) - 1)
-            rows, cache = self.step(ids[position:end], cache, True)
-            skipped = max(0, first - 1 - position)
-            if position + skipped < end:
-                found.extend(self.chosen(rows[skipped:], ids[position + skipped + 1 : end + 1]))
-            position = end
-        return found
-
-    def _reading(self, key: Optional[str]) -> Reading:
-        if key is None:
-            return Reading()
-        reading = self.readings.pop(key, None) or Reading()
-        self.readings[key] = reading
-        while len(self.readings) > MAX_READINGS:
-            self.readings.popitem(last=False)
-        return reading
-
-    def forget(self, key: str) -> None:
-        self.readings.pop(key, None)
-
-    def read(
-        self, ids: List[int], key: Optional[str], first: int = 1, stop: int = 0
-    ) -> Tuple[Reading, Any]:
-        if not self.prefix_reuse:
-            return self._read_whole(ids)
-        reading = self._reading(key)
-        return reading, self.extend(reading, ids, first, stop)
-
-    def _read_whole(self, ids: List[int]) -> Tuple[Reading, Any]:
-        """One pass over everything, for a model whose state cannot be saved."""
+    def _read_whole(self, ids: List[int], first: int = 1) -> Tuple[List[TokenRecord], Any]:
+        """One pass over everything, for a model whose state cannot be saved:
+        a record for each of `ids[first:]`, and the logits after the last."""
         rows = self.whole(ids)
-        reading = Reading(ids=list(ids))
-        for start in range(0, len(ids) - 1, CHUNK_TOKENS):
+        records: List[TokenRecord] = []
+        for start in range(first - 1, len(ids) - 1, CHUNK_TOKENS):
             cancel_token.check()
             targets = ids[start + 1 : start + 1 + CHUNK_TOKENS]
-            reading.records.extend(self.records(rows[start : start + len(targets)], targets))
-        return reading, self.last_row(rows)
+            records.extend(self.records(rows[start : start + len(targets)], targets))
+        return records, self.last_row(rows)
+
+    def _record(
+        self, ids: List[int], first: int, cuts: List[int], key: Optional[str], ahead: bool
+    ) -> Tuple[List[TokenRecord], Any, Any]:
+        """A record for each of `ids[first:]`, then the cache and the logits
+        after the last token where `ahead` asks for them."""
+        if not self.prefix_reuse:
+            records, logits = self._read_whole(ids, first)
+            return records, None, logits
+        reading = self.readings.pop(key, Reading()).kept_for(ids, first)
+        if key is not None:
+            self.readings[key] = reading
+            while len(self.readings) > MAX_READINGS:
+                self.readings.popitem(last=False)
+        wanted = max(first, len(reading.ids))
+        if wanted >= len(ids) and not ahead:
+            return reading.records, None, None
+        wanted = min(wanted, len(ids))
+
+        def passed(position: int, records: List[TokenRecord]) -> None:
+            # True after every pass, not only the last: a cancel can end it at
+            # any. The last row of a pass has judged the token after it.
+            reading.records.extend(records)
+            reading.ids = ids[: max(position, reading.first + len(reading.records))]
+
+        cache, logits = self.read_on(
+            self.checkpoints.nearest(ids, wanted) if key is not None else self.checkpoints.root,
+            ids, len(ids), wanted, self.records, cuts,
+            len(ids) if key is not None else 0, passed,
+        )
+        return reading.records, cache, logits
 
     # ── Operations ───────────────────────────────────────────────────────────
 
@@ -437,13 +580,12 @@ class Reader:
         base = len(context)
         # With no text there is nothing to record, only a next token to predict.
         first = next((i for i in range(1, len(ids)) if offsets[i][1] > base), len(ids))
-        reading, logits = self.read(ids, key, first, framed_from(context, offsets))
+        cuts = breaks(context + text, offsets)
+        records, cache, logits = self._record(ids, first, cuts, key, expect > 0)
         tokens = []
         for index in range(first, len(ids)):
             start, end = offsets[index]
-            if end <= base:
-                continue
-            record = reading.records[index - 1]
+            record = records[index - first]
             tokens.append({
                 "start": max(start, base) - base,
                 "end": end - base,
@@ -453,84 +595,136 @@ class Reader:
                     for token, logprob in record.alternatives[:alternatives]
                 ],
             })
-        return {"tokens": tokens, "expected": self._expect(reading, ids, logits, expect)}
+        expected = None
+        if expect > 0:
+            (expected,) = self._go_on([ids], cache, self.stack([logits]), expect)
+        return {"tokens": tokens, "expected": expected}
 
-    def _expect(self, reading: Reading, ids: List[int], logits: Any, count: int) -> Optional[dict]:
-        """The likeliest continuation, up to `count` tokens or the end of a line."""
-        if count < 1:
-            return None
-        chosen: List[int] = []
-        total = 0.0
-        cache = self.snapshot(reading.checkpoints[-1].cache) if self.prefix_reuse else None
+    def expectations(self, contexts: List[str], count: int) -> List[Optional[dict]]:
+        """The likeliest continuation of each context."""
+        results: List[Optional[dict]] = [None] * len(contexts)
+        entries = []
+        for row, context in enumerate(contexts):
+            ids, offsets = self.encode(context)
+            entries.append((row, ids, breaks(context, offsets)))
+        for batch in self._batches(entries, self.side_by_side_tokens):
+            caches, after = [], []
+            for _, ids, cuts in batch:
+                if self.prefix_reuse:
+                    cache, logits = self.read_on(
+                        self.checkpoints.nearest(ids, len(ids)), ids, len(ids), len(ids),
+                        self.chosen, cuts, cuts[-1] if cuts else 0,
+                    )
+                else:
+                    cache, logits = None, self._read_whole(ids, len(ids))[1]
+                caches.append(cache)
+                after.append(logits)
+            texts = [ids for _, ids, _ in batch]
+            found = self._go_on(texts, self.side_by_side(caches), self.stack(after), count)
+            for (row, _, _), expected in zip(batch, found):
+                results[row] = expected
+        return results
+
+    def _go_on(
+        self, texts: List[List[int]], cache: Any, rows: Any, count: int
+    ) -> List[Optional[dict]]:
+        """The likeliest continuation of each text, up to `count` tokens or the
+        end of a line. `cache` and `rows` are where the texts end, row by row."""
+        chosen: List[List[int]] = [[] for _ in texts]
+        totals = [0.0] * len(texts)
+        going = [True] * len(texts)
         stops = {self.anchor, getattr(self.tokenizer, "eos_token_id", None)}
-        while len(chosen) < count:
+        while True:
             cancel_token.check()
-            token, value = self.likeliest(logits)
-            if token in stops or "\n" in self.token_text(token):
-                break
-            chosen.append(token)
-            total += value
-            if len(chosen) == count:
-                break
-            grown = [*ids, *chosen]
-            if len(grown) > self.context_length:
+            found = self.likeliest(rows)
+            for row, (token, value) in enumerate(found):
+                if not going[row] or token in stops or "\n" in self.token_text(token):
+                    going[row] = False
+                    continue
+                chosen[row].append(token)
+                totals[row] += value
+                going[row] = (
+                    len(chosen[row]) < count
+                    and len(texts[row]) + len(chosen[row]) <= self.context_length
+                )
+            if not any(going):
                 break
             if self.prefix_reuse:
-                rows, cache = self.step([token], cache, True)
-                logits = rows[-1]
+                # One that has ended is stepped along with the rest, unheard.
+                rows, cache = self.step_each([token for token, _ in found], cache)
             else:
-                logits = self._read_whole(grown)[1]
-        if not chosen:
-            return None
-        return {"text": self.tokenizer.decode(chosen), "logprob": total, "tokens": len(chosen)}
+                rows = self.stack([self._read_whole([*texts[0], *chosen[0]], len(texts[0]))[1]])
+        return [
+            {"text": self.tokenizer.decode(ids), "logprob": total, "tokens": len(ids)}
+            if ids else None
+            for ids, total in zip(chosen, totals)
+        ]
 
-    def continuations(self, items: List[dict], key: Optional[str]) -> List[List[dict]]:
+    def continuations(self, items: List[dict]) -> List[List[dict]]:
         """The log-probability of each candidate after its item's context."""
         results: List[List[Optional[dict]]] = [[None] * len(i["candidates"]) for i in items]
         batched: List[Tuple[Tuple[int, int], List[int], int]] = []
         for row, item in enumerate(items):
             context, candidates = item["context"], item["candidates"]
-            encoded = []
+            encoded, cuts = [], []
             for candidate in candidates:
                 if not candidate:
                     raise ValueError("A candidate continuation is empty")
                 ids, offsets = self.encode(context + candidate)
                 first = next(i for i, (_, end) in enumerate(offsets) if end > len(context))
                 encoded.append((ids, first))
+                cuts = breaks(context, offsets)
             shared = min((first for _, first in encoded), default=0)
             for ids, _ in encoded[1:]:
                 while ids[:shared] != encoded[0][0][:shared]:
                     shared -= 1
-            if self.prefix_reuse and shared >= SHARED_CONTEXT_TOKENS:
-                # Up to the token before the first that is scored: that one
-                # predicts, and is read with each candidate.
-                prefix = encoded[0][0][: shared - 1]
-                reading = self._reading(key)
-                self.extend(
-                    reading, prefix, len(prefix) + 1, framed_from(context, offsets)
-                )
-                for column, (ids, first) in enumerate(encoded):
-                    values = self.after(reading.checkpoints[-1], ids, first)
-                    results[row][column] = {"logprob": sum(values), "tokens": len(values)}
+            if self.prefix_reuse and shared >= max(1, self.shared_context_tokens):
+                for column, logprobs in enumerate(self._after_context(encoded, shared, cuts)):
+                    results[row][column] = {"logprob": sum(logprobs), "tokens": len(logprobs)}
             else:
                 batched.extend(
                     ((row, column), ids, first) for column, (ids, first) in enumerate(encoded)
                 )
-        for batch in self._batches([(slot, ids, first) for slot, ids, first in batched]):
+        for batch in self._batches(batched, BATCH_TOKENS):
             cancel_token.check()
             for ((row, column), _, _), values in zip(batch, self.score(batch)):
                 results[row][column] = {"logprob": sum(values), "tokens": len(values)}
         return results
 
-    def _batches(self, entries: List[tuple]) -> List[List[tuple]]:
-        """Entries `(_, ids, ...)` grouped so that no batch exceeds the limit."""
+    def _after_context(
+        self, encoded: List[Tuple[List[int], int]], shared: int, cuts: List[int]
+    ) -> List[List[float]]:
+        """For each `(ids, first)`, which have `shared` tokens in common: the
+        log-probability of each of `ids[first:]`. What they share is read once."""
+        keep = cuts[-1] if cuts and cuts[-1] <= shared else 0
+
+        def scored(start: Checkpoint, ids: List[int], first: int, **places: Any) -> List[float]:
+            found: List[float] = []
+            # The last token predicts nothing and is not read.
+            self.read_on(
+                start, ids, len(ids) - 1, first, self.chosen,
+                passed=lambda _, logprobs: found.extend(logprobs), **places,
+            )
+            return found
+
+        if len(encoded) == 1:
+            ids, first = encoded[0]
+            return [scored(self.checkpoints.nearest(ids, first), ids, first, cuts=cuts, keep=keep)]
+        prefix = encoded[0][0][:shared]
+        cache, logits = self.read_on(
+            self.checkpoints.nearest(prefix, shared), prefix, shared, shared,
+            self.chosen, cuts, keep,
+        )
+        fork = Checkpoint(None, prefix, shared, self.saved(cache, 0), logits)
+        return [scored(fork, ids, first) for ids, first in encoded]
+
+    def _batches(self, entries: List[tuple], limit: int) -> List[List[tuple]]:
+        """Entries `(_, ids, ...)` grouped so that no batch of several holds
+        more than `limit` tokens, padding included."""
         batches: List[List[tuple]] = []
-        longest = 0
         for entry in sorted(entries, key=lambda e: len(e[1])):
-            longest = max(longest, len(entry[1]))
-            if not batches or (len(batches[-1]) + 1) * longest > BATCH_TOKENS:
+            if not batches or (len(batches[-1]) + 1) * len(entry[1]) > limit:
                 batches.append([])
-                longest = len(entry[1])
             batches[-1].append(entry)
         return batches
 

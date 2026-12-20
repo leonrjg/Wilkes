@@ -6,9 +6,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .models import NATIVE_PRECISION, watched_download
 from .reading import (
+    BATCH_TOKENS,
     MAX_ALTERNATIVES,
     MEASURED_TOKENS,
-    Checkpoint,
     Reader,
     Span,
     TokenRecord,
@@ -21,12 +21,11 @@ from .reading import (
 )
 
 
-class CacheSnapshots:
+class CacheStates:
     """Saves and restores the state of a Transformers cache.
 
     Three kinds of layer state exist and they are kept differently. Plain
-    key/value tensors only ever grow, by concatenation into a new tensor, so a
-    saved point is a slice of them. A sliding window drops what falls out of it,
+    key/value tensors only ever grow, so a saved state holds what was added. A sliding window drops what falls out of it,
     so its tensors are kept by reference. Everything else — recurrent and
     convolution states, the count of tokens read — may be overwritten in place
     and has to be copied.
@@ -43,10 +42,62 @@ class CacheSnapshots:
         )
 
     @staticmethod
-    def take(cache: Any) -> Any:
-        saved = copy.copy(cache)
-        saved.layers = [CacheSnapshots._copy_layer(layer) for layer in cache.layers]
-        return saved
+    def save(cache: Any, since: int) -> Any:
+        shell = copy.copy(cache)
+        shell.layers = []
+        layers = []
+        for layer in cache.layers:
+            rest, grown = CacheStates._copy_layer(layer), None
+            if CacheStates._grows(layer):
+                grown = tuple(
+                    held[..., since:, :].clone() for held in (layer.keys, layer.values)
+                )
+                rest.keys = rest.values = None
+            layers.append((rest, grown))
+        return shell, layers
+
+    @staticmethod
+    def join(earlier: Any, later: Any) -> Any:
+        import torch
+
+        shell, layers = later
+        return shell, [
+            (rest, grown and tuple(
+                torch.cat(parts, dim=-2) for parts in zip(before, grown)
+            ))
+            for (_, before), (rest, grown) in zip(earlier[1], layers)
+        ]
+
+    @staticmethod
+    def restore(states: List[Any]) -> Any:
+        import torch
+
+        cache = copy.copy(states[-1][0])
+        cache.layers = []
+        for saved in zip(*(layers for _, layers in states)):
+            layer = CacheStates._copy_layer(saved[-1][0])
+            if saved[-1][1] is not None:
+                layer.keys, layer.values = (
+                    torch.cat(held, dim=-2) for held in zip(*(grown for _, grown in saved))
+                )
+            cache.layers.append(layer)
+        return cache
+
+    @staticmethod
+    def size(value: Any) -> int:
+        import torch
+
+        if torch.is_tensor(value):
+            return value.numel() * value.element_size()
+        if isinstance(value, dict):
+            return sum(CacheStates.size(item) for item in value.values())
+        if isinstance(value, (list, tuple)):
+            return sum(CacheStates.size(item) for item in value)
+        return 0
+
+    @staticmethod
+    def _grows(layer: Any) -> bool:
+        return getattr(layer, "keys", None) is not None and not getattr(layer, "is_sliding", False)
 
     @staticmethod
     def _copy_layer(layer: Any) -> Any:
@@ -66,27 +117,6 @@ class CacheSnapshots:
             if name not in ("keys", "values"):
                 setattr(duplicate, name, copied(value))
         return duplicate
-
-    @staticmethod
-    def share_storage(checkpoints: List[Checkpoint]) -> None:
-        """Re-point plain key/value tensors at slices of the longest reading.
-
-        Without this each checkpoint would hold a full copy of everything up to
-        it, which is quadratic in the length of the text.
-        """
-        if not checkpoints:
-            return
-        longest = checkpoints[-1].cache.layers
-        for checkpoint in checkpoints[:-1]:
-            for layer, source in zip(checkpoint.cache.layers, longest):
-                if getattr(layer, "is_sliding", False):
-                    continue
-                keys = getattr(layer, "keys", None)
-                if keys is None or getattr(source, "keys", None) is None:
-                    continue
-                length = keys.shape[-2]
-                layer.keys = source.keys[..., :length, :]
-                layer.values = source.values[..., :length, :]
 
 
 class TransformersReader(Reader):
@@ -130,7 +160,7 @@ class TransformersReader(Reader):
             out = self.model(
                 input_ids=torch.tensor([[self.anchor]], device=self.device), use_cache=True
             )
-        return CacheSnapshots.supported(getattr(out, "past_key_values", None))
+        return CacheStates.supported(getattr(out, "past_key_values", None))
 
     def precision(self) -> str:
         return str(next(self.model.parameters()).dtype).removeprefix("torch.")
@@ -153,7 +183,7 @@ class TransformersReader(Reader):
         peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         return peak if sys.platform == "darwin" else peak * 1024
 
-    def _available(self) -> int:
+    def available_bytes(self) -> int:
         import torch
 
         if self.device.startswith("cuda"):
@@ -180,11 +210,11 @@ class TransformersReader(Reader):
             torch.mps.empty_cache()
         before = self._allocated()
         tokens = min(MEASURED_TOKENS, self.context_length)
-        self.read([self.anchor] * tokens, None)
+        self._record([self.anchor] * tokens, 1, [], None, True)
         if self.device == "mps":
             torch.mps.synchronize()
         used = self._allocated() - before
-        available = self._available()
+        available = self.available_bytes()
         floor = 2 * self.hidden_size * self.layer_count
         return max(used // tokens, floor), available
 
@@ -210,16 +240,26 @@ class TransformersReader(Reader):
                 input_ids=torch.tensor([ids], device=self.device), use_cache=False
             ).logits[0].float()
 
-    def snapshot(self, cache: Any) -> Any:
-        return CacheSnapshots.take(cache)
+    def saved(self, cache: Any, since: int) -> Any:
+        return CacheStates.save(cache, since)
 
-    def share_storage(self, checkpoints: List[Checkpoint]) -> None:
-        CacheSnapshots.share_storage(checkpoints)
+    def joined(self, earlier: Any, later: Any) -> Any:
+        return CacheStates.join(earlier, later)
 
-    def stack(self, first: Any, rest: Any) -> Any:
+    def restored(self, states: List[Any]) -> Any:
+        return CacheStates.restore(states)
+
+    def state_bytes(self, state: Any, logits: Any) -> int:
+        _, layers = state
+        return CacheStates.size(logits) + sum(
+            CacheStates.size(grown) + CacheStates.size(list(vars(rest).values()))
+            for rest, grown in layers
+        )
+
+    def stack(self, rows: List[Any]) -> Any:
         import torch
 
-        return torch.cat([first[None], rest])
+        return torch.stack(rows)
 
     def last_row(self, rows: Any) -> Any:
         return rows[-1].clone()
@@ -244,11 +284,11 @@ class TransformersReader(Reader):
             )
         ]
 
-    def likeliest(self, logits: Any) -> Tuple[int, float]:
+    def likeliest(self, rows: Any) -> List[Tuple[int, float]]:
         import torch
 
-        value, token = torch.log_softmax(logits.float(), dim=-1).max(dim=-1)
-        return int(token), float(value)
+        values, tokens = torch.log_softmax(rows.float(), dim=-1).max(dim=-1)
+        return list(zip(tokens.tolist(), values.tolist()))
 
     def score(self, batch: List[Tuple[Any, List[int], int]]) -> List[List[float]]:
         rows = self._forward([ids for _, ids, _ in batch]).logits
@@ -292,7 +332,7 @@ class TransformersReader(Reader):
             entries.append((row, ids, offsets))
         handles = [self.layers[i].register_forward_hook(capture(i)) for i in layers]
         try:
-            for batch in self._batches(entries):
+            for batch in self._batches(entries, BATCH_TOKENS):
                 self._forward([ids for _, ids, _ in batch], logits=False)
                 for line, (row, ids, offsets) in enumerate(batch):
                     visit(row, offsets, {

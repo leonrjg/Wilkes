@@ -14,7 +14,7 @@ from .reading import (
     CHUNK_TOKENS,
     MAX_ALTERNATIVES,
     MEASURED_TOKENS,
-    Checkpoint,
+    QUIET_CHUNK_TOKENS,
     Reader,
     TokenRecord,
     Unsupported,
@@ -27,6 +27,25 @@ from .reading import (
 #: the machine has, which passes of many lengths fill. This holds what one pass
 #: over a chunk needs.
 CACHED_BYTES = 1 << 30
+
+
+def apart(value: Any) -> Any:
+    """`value` with arrays of its own. An assignment into part of an array
+    changes it for everyone who holds the same one, and the caches do that."""
+    import mlx.core as mx
+
+    if isinstance(value, mx.array):
+        return mx.array(value)
+    if isinstance(value, (list, tuple)):
+        return type(value)(apart(item) for item in value)
+    if isinstance(value, dict):
+        return {key: apart(item) for key, item in value.items()}
+    if hasattr(value, "make_mask") or hasattr(value, "caches"):
+        duplicate = copy.copy(value)
+        for name, held in vars(value).items():
+            setattr(duplicate, name, apart(held))
+        return duplicate
+    return value
 
 
 class Tap:
@@ -49,6 +68,12 @@ class Tap:
 
 
 class MlxReader(Reader):
+    # A batch takes as long as its texts one after another, once each has more
+    # than a token to read: nothing is gained by reading a context twice.
+    shared_context_tokens = 0
+
+    side_by_side_tokens = 12_288
+
     def __init__(
         self, model_id: str, model: Any, tokenizer: Any, config: dict, device: str, revision: str
     ):
@@ -62,6 +87,8 @@ class MlxReader(Reader):
         self.hidden_size = int(self.config["hidden_size"])
         self.context_length = int(self.config["max_position_embeddings"])
         self._new_cache = lambda: make_prompt_cache(model)
+        if not all(hasattr(type(layer), "merge") for layer in self._new_cache()):
+            self.side_by_side_tokens = 0
         quantised = config.get("quantization") or config.get("quantization_config")
         self._bits = quantised.get("bits") if quantised else None
 
@@ -94,12 +121,17 @@ class MlxReader(Reader):
         before = mx.get_active_memory()
         mx.reset_peak_memory()
         tokens = min(MEASURED_TOKENS, self.context_length)
-        self.read([self.anchor] * tokens, None)
+        self._record([self.anchor] * tokens, 1, [], None, True)
         used = mx.get_peak_memory() - before
         mx.clear_cache()
-        limit = mx.device_info()["max_recommended_working_set_size"]
         floor = 2 * self.hidden_size * self.layer_count
-        return max(used // tokens, floor), max(0, limit - mx.get_active_memory())
+        return max(used // tokens, floor), self.available_bytes()
+
+    def available_bytes(self) -> int:
+        import mlx.core as mx
+
+        limit = mx.device_info()["max_recommended_working_set_size"]
+        return max(0, limit - mx.get_active_memory())
 
     # ── The model ────────────────────────────────────────────────────────────
 
@@ -126,34 +158,74 @@ class MlxReader(Reader):
             rows.append(part)
         return mx.concatenate(rows)
 
-    def snapshot(self, cache: Any) -> Any:
-        """The caches as they are now. Their arrays are replaced when they grow,
-        never written to, so a copy need only hold the same ones; the lists that
-        hold a layer's several states are written to, and are copied."""
-        taken = []
-        for layer in cache:
-            duplicate = copy.copy(layer)
-            for name, value in vars(layer).items():
-                if isinstance(value, list):
-                    setattr(duplicate, name, list(value))
-            taken.append(duplicate)
-        return taken
+    # A saved state holds, for each layer, what its tokens added to the keys and
+    # values, or a copy of the layer's cache where it keeps anything else.
 
-    def share_storage(self, checkpoints: List[Checkpoint]) -> None:
+    def saved(self, cache: Any, since: int) -> Any:
+        import mlx.core as mx
         from mlx_lm.models.cache import KVCache
 
-        if not checkpoints:
-            return
-        for checkpoint in checkpoints[:-1]:
-            for layer, longest in zip(checkpoint.cache, checkpoints[-1].cache):
-                # It reads up to its own offset and writes from there.
-                if type(layer) is KVCache and type(longest) is KVCache:
-                    layer.keys, layer.values = longest.keys, longest.values
+        state = [
+            tuple(mx.contiguous(held[..., since : layer.offset, :])
+                  for held in (layer.keys, layer.values))
+            if type(layer) is KVCache else apart(layer)
+            for layer in cache
+        ]
+        mx.eval([layer for layer in state if isinstance(layer, tuple)])
+        return state
 
-    def stack(self, first: Any, rest: Any) -> Any:
+    def joined(self, earlier: Any, later: Any) -> Any:
         import mlx.core as mx
 
-        return mx.concatenate([first[None], rest])
+        state = [
+            tuple(mx.concatenate(parts, axis=2) for parts in zip(before, after))
+            if isinstance(after, tuple) else after
+            for before, after in zip(earlier, later)
+        ]
+        mx.eval([layer for layer in state if isinstance(layer, tuple)])
+        return state
+
+    def restored(self, states: List[Any]) -> Any:
+        import mlx.core as mx
+        from mlx_lm.models.cache import KVCache
+
+        cache = []
+        for layers in zip(*states):
+            if isinstance(layers[-1], tuple):
+                layer = KVCache()
+                layer.keys, layer.values = (mx.concatenate(held, axis=2) for held in zip(*layers))
+                layer.offset = layer.keys.shape[2]
+            else:
+                layer = apart(layers[-1])
+            cache.append(layer)
+        return cache
+
+    def state_bytes(self, state: Any, logits: Any) -> int:
+        import mlx.core as mx
+        from mlx.utils import tree_flatten
+
+        held = [layer if isinstance(layer, tuple) else layer.state for layer in state]
+        return sum(
+            array.nbytes for _, array in tree_flatten([held, logits])
+            if isinstance(array, mx.array)
+        )
+
+    def side_by_side(self, caches: List[Any]) -> Any:
+        if len(caches) == 1:
+            return caches[0]
+        return [type(layers[0]).merge(list(layers)) for layers in zip(*caches)]
+
+    def step_each(self, tokens: List[int], cache: Any) -> Tuple[Any, Any]:
+        import mlx.core as mx
+
+        rows = self.model(mx.array(tokens)[:, None], cache=cache)[:, -1].astype(mx.float32)
+        mx.eval(rows, [c.state for c in cache])
+        return rows, cache
+
+    def stack(self, rows: List[Any]) -> Any:
+        import mlx.core as mx
+
+        return mx.stack(rows)
 
     def last_row(self, rows: Any) -> Any:
         import mlx.core as mx
@@ -181,12 +253,14 @@ class MlxReader(Reader):
             for value, ids, row in zip(chosen.tolist(), best.tolist(), values.tolist())
         ]
 
-    def likeliest(self, logits: Any) -> Tuple[int, float]:
+    def likeliest(self, rows: Any) -> List[Tuple[int, float]]:
         import mlx.core as mx
 
-        logprobs = logits - mx.logsumexp(logits)
-        token = int(mx.argmax(logprobs))
-        return token, float(logprobs[token])
+        tokens = mx.argmax(rows, axis=-1)
+        values = mx.take_along_axis(rows, tokens[:, None], axis=-1)[:, 0]
+        values = values - mx.logsumexp(rows, axis=-1)
+        mx.eval(tokens, values)
+        return list(zip(tokens.tolist(), values.tolist()))
 
     def span_states(self, items: List[dict], layers: List[int], visit: Any) -> None:
         import mlx.core as mx
@@ -201,22 +275,31 @@ class MlxReader(Reader):
         try:
             for layer, original in originals.items():
                 self.layers[layer] = Tap(original, kept, layer)
-            for row, item in enumerate(items):
-                ids, offsets = self.encode(item["text"])
+            entries = [(row, *self.encode(item["text"])) for row, item in enumerate(items)]
+            # No more at once than a cancel can wait for.
+            for batch in self._batches(entries, QUIET_CHUNK_TOKENS):
+                width = max(len(ids) for _, ids, _ in batch)
+                # What follows a token is invisible to it, padding too.
+                padded = mx.array([
+                    ids + [self.anchor] * (width - len(ids)) for _, ids, _ in batch
+                ])
                 parts: Dict[int, List[Any]] = {layer: [] for layer in layers}
                 cache = self._new_cache()
-                for start in range(0, len(ids), CHUNK_TOKENS):
+                for start in range(0, width, QUIET_CHUNK_TOKENS):
                     cancel_token.check()
-                    self.model(mx.array([ids[start : start + CHUNK_TOKENS]]), cache=cache)
-                    found = [kept[layer][0].astype(mx.float32) for layer in layers]
-                    # The logits are never evaluated, so they cost nothing.
-                    mx.eval(found, [c.state for c in cache])
+                    self.model(padded[:, start : start + QUIET_CHUNK_TOKENS], cache=cache)
+                    found = [kept[layer].astype(mx.float32) for layer in layers]
+                    # What lies past the last of `layers` is never evaluated, so
+                    # neither it nor the logits cost anything.
+                    mx.eval(found, [c.state for c in cache[: max(layers) + 1]])
                     for layer, states in zip(layers, found):
                         parts[layer].append(np.array(states))
-                visit(row, offsets, {
-                    layer: torch.from_numpy(np.concatenate(parts[layer])).to(self.device)
-                    for layer in layers
-                })
+                whole = {layer: np.concatenate(parts[layer], axis=1) for layer in layers}
+                for line, (row, ids, offsets) in enumerate(batch):
+                    visit(row, offsets, {
+                        layer: torch.from_numpy(whole[layer][line, : len(ids)]).to(self.device)
+                        for layer in layers
+                    })
         finally:
             for layer, original in originals.items():
                 self.layers[layer] = original

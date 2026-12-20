@@ -262,13 +262,18 @@ pub enum ReadOperation {
         alternatives: usize,
         /// Tokens of the likeliest continuation to return.
         expect: usize,
-        /// Names the saved reading to extend, so that the next request over a
-        /// text that starts the same reads only what differs.
+        /// Names the text, so that the next request under this name is answered
+        /// from what was recorded of it as far as the two are the same.
         reading: Option<String>,
     },
     Continuations {
         items: Vec<ContinuationItem>,
-        reading: Option<String>,
+    },
+    /// The likeliest continuation of each context, up to `tokens` of them or
+    /// the end of a line.
+    Expectations {
+        contexts: Vec<String>,
+        tokens: usize,
     },
     HiddenStates {
         items: Vec<SpannedText>,
@@ -320,7 +325,9 @@ impl ReadOperation {
     pub fn requires(&self) -> Option<ReaderOperation> {
         match self {
             ReadOperation::Capability | ReadOperation::DictionaryInstall { .. } => None,
-            ReadOperation::TokenLogprobs { .. } => Some(ReaderOperation::TokenLogprobs),
+            ReadOperation::TokenLogprobs { .. } | ReadOperation::Expectations { .. } => {
+                Some(ReaderOperation::TokenLogprobs)
+            }
             ReadOperation::Continuations { .. } => Some(ReaderOperation::Continuations),
             ReadOperation::HiddenStates { .. }
             | ReadOperation::Measure { .. }
@@ -379,12 +386,15 @@ impl ReadRequest {
                 expect: *expect,
                 reading: reading.clone(),
             },
-            ReadOperation::Continuations { items, reading } => ReadOperation::Continuations {
+            ReadOperation::Continuations { items } => ReadOperation::Continuations {
                 items: vec![ContinuationItem {
                     context: format!("<{} context(s)>", items.len()),
                     candidates: Vec::new(),
                 }],
-                reading: reading.clone(),
+            },
+            ReadOperation::Expectations { contexts, tokens } => ReadOperation::Expectations {
+                contexts: vec![format!("<{} context(s)>", contexts.len())],
+                tokens: *tokens,
             },
             ReadOperation::HiddenStates {
                 items,
@@ -515,6 +525,10 @@ pub enum ReadResult {
     Continuations {
         items: Vec<Vec<ScoredContinuation>>,
     },
+    /// Per context: nothing for one the reader would rather end there.
+    Expectations {
+        items: Vec<Option<ExpectedText>>,
+    },
     /// Per item, span, layer and, unless pooled, token.
     HiddenStates {
         items: Vec<Vec<Vec<Vec<Vec<f32>>>>>,
@@ -606,24 +620,39 @@ pub trait Reader: Send + Sync {
     fn continuations(
         &self,
         items: Vec<ContinuationItem>,
-        reading: Option<&str>,
         cancel: &CancellationToken,
     ) -> anyhow::Result<Vec<Vec<ScoredContinuation>>> {
         if items.is_empty() {
             return Ok(Vec::new());
         }
         let expected: Vec<usize> = items.iter().map(|item| item.candidates.len()).collect();
-        match self.perform(
-            ReadOperation::Continuations {
-                items,
-                reading: reading.map(str::to_string),
-            },
-            cancel,
-        )? {
+        match self.perform(ReadOperation::Continuations { items }, cancel)? {
             ReadResult::Continuations { items } => {
                 anyhow::ensure!(
                     items.iter().map(Vec::len).eq(expected.iter().copied()),
                     "The reader did not score every continuation"
+                );
+                Ok(items)
+            }
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    fn expectations(
+        &self,
+        contexts: Vec<String>,
+        tokens: usize,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<Vec<Option<ExpectedText>>> {
+        if contexts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let expected = contexts.len();
+        match self.perform(ReadOperation::Expectations { contexts, tokens }, cancel)? {
+            ReadResult::Expectations { items } => {
+                anyhow::ensure!(
+                    items.len() == expected,
+                    "The reader did not go on with every text"
                 );
                 Ok(items)
             }
@@ -835,5 +864,12 @@ mod tests {
         let logged = serde_json::to_string(&request.redacted_for_log()).unwrap();
         assert!(!logged.contains("private"), "{logged}");
         assert!(logged.contains("13 characters"), "{logged}");
+
+        let request = ReadRequest::new(ReadOperation::Expectations {
+            contexts: vec!["private draft".into(); 2],
+            tokens: 40,
+        });
+        let logged = serde_json::to_string(&request.redacted_for_log()).unwrap();
+        assert!(!logged.contains("private") && logged.contains("2 context(s)"), "{logged}");
     }
 }
