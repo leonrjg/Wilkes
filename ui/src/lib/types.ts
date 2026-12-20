@@ -1602,7 +1602,9 @@ export interface Settings {
   /** Sending files to other Wilkes instances on the local network. */
   lan_sharing?: LanSharingSettings;
   /** Running embeddings on another Wilkes instance instead of this one. */
-  remote_embedding?: RemoteEmbeddingSettings;
+  remote_embedding?: RemoteHostSettings;
+  /** Running text generation on another Wilkes instance instead of this one. */
+  remote_generation?: RemoteHostSettings;
   /** Transcription and description of the pictures inside documents. */
   image_analysis?: ImageAnalysisSettings;
 }
@@ -1638,13 +1640,16 @@ export interface HttpApiStatus extends HttpApiSettings {
   error: string | null;
 }
 
-/** Where embeddings run: this machine, or the Wilkes HTTP API at `address`. */
-export interface RemoteEmbeddingSettings {
+/** What can be run on another Wilkes instance. */
+export type RemoteTask = "embedding" | "generation";
+
+/** Where a task runs: this machine, or the Wilkes HTTP API at `address`. */
+export interface RemoteHostSettings {
   enabled: boolean;
   address: string;
 }
 
-export interface RemoteEmbeddingStatus extends RemoteEmbeddingSettings {
+export interface RemoteHostStatus extends RemoteHostSettings {
   /** Whether a token for the host is stored; the token itself is never sent back. */
   has_token: boolean;
   /** What went wrong asking the host for its models, when it was asked. */

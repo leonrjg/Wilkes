@@ -57,8 +57,8 @@ pub trait Generator: Send + Sync {
 
 /// The single application-side boundary for generation-request diagnostics.
 ///
-/// Keeping this as a generator decorator means Candle worker requests and
-/// in-process Ollama requests are logged identically, without teaching every
+/// Keeping this as a generator decorator means Candle worker requests,
+/// in-process Ollama requests and remote ones are logged identically, without teaching every
 /// task or backend about diagnostics. Prompt content is intentionally logged:
 /// it is user-authored/library content and this diagnostic is explicitly meant
 /// to make the exact model input inspectable in Wilkes' local logs.
@@ -103,8 +103,11 @@ impl Generator for RequestLoggingGenerator {
 }
 
 /// Decorate an attached generator with exact request-content logging.
+///
+/// For the generator this installation uses itself. One that answers another
+/// instance is left bare: that instance logs the request as its own.
 #[cfg(feature = "generate")]
-pub(crate) fn with_request_logging(inner: Arc<dyn Generator>) -> Arc<dyn Generator> {
+pub fn with_request_logging(inner: Arc<dyn Generator>) -> Arc<dyn Generator> {
     Arc::new(RequestLoggingGenerator { inner })
 }
 
@@ -217,7 +220,8 @@ pub type ActiveGenerator = std::sync::Mutex<Option<Arc<dyn Generator>>>;
 /// The generation implementation selected in settings.
 ///
 /// Candle runs in Wilkes' generation worker. Ollama is an external HTTP
-/// service and therefore never enters the worker protocol.
+/// service and therefore never enters the worker protocol. Either can be
+/// another Wilkes's: where an engine runs is a separate setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GenerationEngine {

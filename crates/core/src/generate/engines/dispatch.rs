@@ -1,29 +1,53 @@
 //! Engine dispatch for generation.
 //!
 //! Candle owns downloaded artifacts and a worker proxy; Ollama owns an HTTP
-//! model store. This module is the common attachment and catalog boundary, so
-//! callers never grow a second backend-specific lifecycle.
+//! model store. Either runs on this machine or on another Wilkes, which
+//! [`GenerationLocation`] says. This module is the common attachment and
+//! catalog boundary, so callers never grow a second backend-specific
+//! lifecycle.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::generate::{GenerationEngine, Generator};
 use crate::models::progress::ProgressTx;
+use crate::remote::{RemoteHost, RemoteSeal};
 use crate::types::{GeneratorDescriptor, GeneratorModel};
 use crate::worker::manager::WorkerManager;
 
 use super::candle::GeneratorInstaller;
 pub use super::candle::DEFAULT_GENERATOR_MODEL;
+use super::remote::{GeneratorAddress, RemoteGenerator};
+
+/// Where a generator runs, and what that place needs to run it.
+#[derive(Clone)]
+pub enum GenerationLocation {
+    /// This machine: Candle in `manager`'s worker on `device`, Ollama at
+    /// `ollama_url`.
+    Local {
+        manager: Box<WorkerManager>,
+        device: String,
+        ollama_url: String,
+    },
+    /// Another Wilkes instance. The device and the Ollama server are its own.
+    Remote {
+        host: Arc<RemoteHost>,
+        seal: Arc<RemoteSeal>,
+    },
+}
 
 pub async fn list_models(
+    location: &GenerationLocation,
     engine: GenerationEngine,
     data_dir: &Path,
-    ollama_url: &str,
 ) -> anyhow::Result<Vec<GeneratorDescriptor>> {
-    match engine {
-        GenerationEngine::Candle => Ok(super::candle::list_supported_models(data_dir)),
-        GenerationEngine::Ollama => {
-            let ollama_url = ollama_url.to_string();
+    match (location, engine) {
+        (GenerationLocation::Remote { host, .. }, _) => host.generator_capabilities(engine).await,
+        (GenerationLocation::Local { .. }, GenerationEngine::Candle) => {
+            Ok(super::candle::list_supported_models(data_dir))
+        }
+        (GenerationLocation::Local { ollama_url, .. }, GenerationEngine::Ollama) => {
+            let ollama_url = ollama_url.clone();
             tokio::task::spawn_blocking(move || super::ollama::list_models(&ollama_url)).await?
         }
     }
@@ -40,35 +64,42 @@ fn candle_installer(
 }
 
 /// Prepare and attach one generator through the lifecycle appropriate to its
-/// engine. This is the sole main-process construction path for both backends.
-#[allow(clippy::too_many_arguments)]
+/// engine and location. This is the sole main-process construction path.
 pub async fn attach_generator(
-    engine: GenerationEngine,
-    model: GeneratorModel,
-    manager: WorkerManager,
-    device: String,
+    location: &GenerationLocation,
+    address: GeneratorAddress,
     data_dir: &Path,
-    ollama_url: &str,
-    context_tokens: Option<usize>,
     progress: ProgressTx,
 ) -> anyhow::Result<Arc<dyn Generator>> {
-    let generator: Arc<dyn Generator> = match engine {
-        GenerationEngine::Candle => {
-            let installer = candle_installer(model, manager, device);
-            installer.install(data_dir, progress).await?;
-            installer.build(data_dir)?
-        }
-        GenerationEngine::Ollama => {
-            drop(progress);
-            let model_id = model.0;
-            let ollama_url = ollama_url.to_string();
-            tokio::task::spawn_blocking(move || {
-                super::ollama::OllamaGenerator::connect(&ollama_url, &model_id, context_tokens)
-            })
-            .await??
-        }
-    };
-    Ok(crate::generate::with_request_logging(generator))
+    match location {
+        GenerationLocation::Remote { host, seal } => Ok(Arc::new(
+            RemoteGenerator::attach(Arc::clone(host), Arc::clone(seal), address, progress).await?,
+        )),
+        GenerationLocation::Local {
+            manager,
+            device,
+            ollama_url,
+        } => match address.engine {
+            GenerationEngine::Candle => {
+                let installer = candle_installer(address.model, *manager.clone(), device.clone());
+                installer.install(data_dir, progress).await?;
+                installer.build(data_dir)
+            }
+            GenerationEngine::Ollama => {
+                drop(progress);
+                let ollama_url = ollama_url.clone();
+                let generator = tokio::task::spawn_blocking(move || {
+                    super::ollama::OllamaGenerator::connect(
+                        &ollama_url,
+                        address.model.model_id(),
+                        address.context_tokens,
+                    )
+                })
+                .await??;
+                Ok(generator)
+            }
+        },
+    }
 }
 
 /// Load the model in the calling process. Must only be called from the worker
@@ -136,10 +167,21 @@ mod tests {
     #[tokio::test]
     async fn list_models_returns_the_candle_catalog() {
         let dir = tempdir().unwrap();
-        assert!(!list_models(GenerationEngine::Candle, dir.path(), "")
-            .await
-            .unwrap()
-            .is_empty());
+        let (manager, _rx, _fut) = WorkerManager::new(
+            crate::worker::manager::WorkerPaths::resolve(dir.path()),
+            crate::worker::ipc::WorkerKind::Generate,
+        );
+        let location = GenerationLocation::Local {
+            manager: Box::new(manager),
+            device: "cpu".to_string(),
+            ollama_url: String::new(),
+        };
+        assert!(
+            !list_models(&location, GenerationEngine::Candle, dir.path())
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

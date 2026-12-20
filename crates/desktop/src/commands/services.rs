@@ -1,4 +1,5 @@
 use crate::*;
+use wilkes_core::types::RemoteTask;
 
 pub(crate) const EXTERNAL_MCP_TOKEN_FILENAME: &str = "external-mcp-token";
 
@@ -493,9 +494,9 @@ pub(crate) async fn rotate_http_api_token(
     Ok(manager.status(&settings.http_api).await)
 }
 
-/// Where embeddings run, and whether the host there answers.
+/// Where a task runs, and whether the host there answers.
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct RemoteEmbeddingStatus {
+pub(crate) struct RemoteHostStatus {
     pub(crate) enabled: bool,
     pub(crate) address: String,
     /// Whether a token for the host is stored. The token itself is not sent
@@ -505,59 +506,59 @@ pub(crate) struct RemoteEmbeddingStatus {
     pub(crate) error: Option<String>,
 }
 
-pub(crate) async fn remote_embedding_status(ctx: &Arc<AppContext>) -> RemoteEmbeddingStatus {
-    let settings = ctx.get_settings().await;
+pub(crate) async fn remote_host_status(
+    ctx: &Arc<AppContext>,
+    task: RemoteTask,
+) -> RemoteHostStatus {
+    let settings = ctx.get_settings().await.remote_host(task).clone();
     let has_token = matches!(
-        wilkes_core::token_file::read_if_present(&ctx.remote_embedding_token_path()),
+        wilkes_core::token_file::read_if_present(&ctx.remote_token_path(task)),
         Ok(Some(_))
     );
-    let error = if settings.remote_embedding.enabled {
-        ctx.embedder_capabilities().await.err()
-    } else {
-        None
-    };
-    RemoteEmbeddingStatus {
-        enabled: settings.remote_embedding.enabled,
-        address: settings.remote_embedding.address,
+    RemoteHostStatus {
+        enabled: settings.enabled,
+        address: settings.address,
         has_token,
-        error,
+        error: ctx.remote_host_error(task).await,
     }
 }
 
-/// Run embeddings on another Wilkes instance, or on this machine again.
+/// Run `task` on another Wilkes instance, or on this machine again.
 ///
 /// `token` replaces the stored one when given, and an empty string removes
 /// it; `None` keeps what is stored, so the address can change without
 /// retyping it.
 #[tauri::command]
-pub(crate) async fn configure_remote_embedding(
+pub(crate) async fn configure_remote_host(
+    task: RemoteTask,
     enabled: bool,
     address: String,
     token: Option<String>,
     app: AppHandle,
-) -> Result<RemoteEmbeddingStatus, String> {
+) -> Result<RemoteHostStatus, String> {
     if enabled {
-        wilkes_core::embed::engines::remote::normalize_address(&address)
-            .map_err(|error| format!("{error:#}"))?;
+        wilkes_core::remote::normalize_address(&address).map_err(|error| format!("{error:#}"))?;
     }
     let workspaces = workspace_manager(&app);
     workspaces
-        .configure_remote_embedding(
-            wilkes_core::types::RemoteEmbeddingSettings {
+        .configure_remote_host(
+            task,
+            wilkes_core::types::RemoteHostSettings {
                 enabled,
                 address: address.trim().to_string(),
             },
             token,
         )
         .await?;
-    Ok(remote_embedding_status(&workspaces.active()).await)
+    Ok(remote_host_status(&workspaces.active(), task).await)
 }
 
 #[tauri::command]
-pub(crate) async fn get_remote_embedding_status(
+pub(crate) async fn get_remote_host_status(
+    task: RemoteTask,
     window: tauri::Window,
-) -> Result<RemoteEmbeddingStatus, String> {
-    Ok(remote_embedding_status(&window_context(&window)).await)
+) -> Result<RemoteHostStatus, String> {
+    Ok(remote_host_status(&window_context(&window), task).await)
 }
 
 /// Turns sharing with other Wilkes instances on the local network on or off.

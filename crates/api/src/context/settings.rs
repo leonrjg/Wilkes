@@ -69,6 +69,10 @@ impl AppContext {
         before: &Settings,
         after: &Settings,
     ) {
+        if before.remote_generation != after.remote_generation {
+            self.generation_location_changed();
+            return;
+        }
         let before = &before.generation;
         let after = &after.generation;
         let attachment_changed = before.enabled != after.enabled
@@ -81,7 +85,6 @@ impl AppContext {
         if !attachment_changed {
             return;
         }
-        let ctx = Arc::clone(self);
         let enabled = after.enabled;
         let identity_changed = before.engine != after.engine
             || before.model != after.model
@@ -98,6 +101,16 @@ impl AppContext {
             // accidentally bless the generator selected by the old settings.
             self.unload_generator();
         }
+        self.spawn_generator_load();
+    }
+    /// Detach the generator after the place generation runs has changed, and
+    /// load it again from there.
+    pub fn generation_location_changed(self: &Arc<Self>) {
+        self.unload_generator();
+        self.spawn_generator_load();
+    }
+    fn spawn_generator_load(self: &Arc<Self>) {
+        let ctx = Arc::clone(self);
         tokio::spawn(async move {
             match ctx.load_generator().await {
                 Ok(GeneratorLoad::Attached) => info!("generation model attached"),

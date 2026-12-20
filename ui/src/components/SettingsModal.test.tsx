@@ -8,9 +8,23 @@ const integrationsPanel = vi.hoisted(() => ({
   props: null as { onSendToChat?: (message: string) => void } | null,
 }));
 
+const generationPanelMounted = vi.hoisted(() => vi.fn());
+
 // Mock sub-components
 vi.mock("./SemanticPanel", () => ({ default: () => <div data-testid="semantic-panel">SemanticPanel</div> }));
-vi.mock("./GenerationPanel", () => ({ default: () => <div data-testid="generation-panel">GenerationPanel</div> }));
+vi.mock("./GenerationPanel", async () => {
+  const { useEffect } = await import("react");
+  return {
+    default: ({ settings }: { settings: { remote_generation?: { enabled: boolean } } }) => {
+      useEffect(() => generationPanelMounted(), []);
+      return (
+        <div data-testid="generation-panel">
+          {settings.remote_generation?.enabled ? "remote models" : "local models"}
+        </div>
+      );
+    },
+  };
+});
 vi.mock("./LovmSettingsPanel", () => ({
   default: ({ visible }: { visible: boolean }) => <div data-testid="lovm-panel">{visible ? "shown" : "hidden"}</div>,
 }));
@@ -71,10 +85,10 @@ describe("SettingsModal", () => {
     getHttpApiStatus: vi.fn(),
     configureHttpApi: vi.fn(),
     rotateHttpApiToken: vi.fn(),
-    getRemoteEmbeddingStatus: vi.fn(() =>
+    getRemoteHostStatus: vi.fn(() =>
       Promise.resolve({ enabled: false, address: "", has_token: false, error: null }),
     ),
-    configureRemoteEmbedding: vi.fn(),
+    configureRemoteHost: vi.fn(),
     writeClipboard: vi.fn(),
   } as any;
 
@@ -714,7 +728,7 @@ describe("SettingsModal", () => {
   });
 
   it("sends embeddings to another Wilkes with its address and token", async () => {
-    mockApi.configureRemoteEmbedding.mockResolvedValue({
+    mockApi.configureRemoteHost.mockResolvedValue({
       enabled: true,
       address: "http://mini.local:2020",
       has_token: true,
@@ -724,7 +738,7 @@ describe("SettingsModal", () => {
       render(<SettingsModal {...defaultProps} />);
     });
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
-    expect(screen.getByText("On this computer")).toBeInTheDocument();
+    expect(screen.getAllByText("On this computer")).toHaveLength(2);
     // No address, nothing to turn on.
     expect(screen.getByLabelText("Embed on another Wilkes")).toBeDisabled();
 
@@ -738,7 +752,8 @@ describe("SettingsModal", () => {
       fireEvent.click(screen.getByLabelText("Embed on another Wilkes"));
     });
 
-    expect(mockApi.configureRemoteEmbedding).toHaveBeenCalledWith(
+    expect(mockApi.configureRemoteHost).toHaveBeenCalledWith(
+      "embedding",
       true,
       "http://mini.local:2020",
       "secret",
@@ -750,11 +765,44 @@ describe("SettingsModal", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Forget token" }));
     });
-    expect(mockApi.configureRemoteEmbedding).toHaveBeenLastCalledWith(
+    expect(mockApi.configureRemoteHost).toHaveBeenLastCalledWith(
+      "embedding",
       true,
       "http://mini.local:2020",
       "",
     );
+  });
+
+  it("sends generation to another Wilkes and reads the model list from there", async () => {
+    mockApi.configureRemoteHost.mockResolvedValue({
+      enabled: true,
+      address: "http://mini.local:2020",
+      has_token: false,
+      error: null,
+    });
+    await act(async () => {
+      render(<SettingsModal {...defaultProps} />);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "LLMs" }));
+    fireEvent.change(screen.getByLabelText("Generation host address"), {
+      target: { value: "http://mini.local:2020" },
+    });
+    generationPanelMounted.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Generate on another Wilkes"));
+    });
+
+    expect(mockApi.configureRemoteHost).toHaveBeenCalledWith(
+      "generation",
+      true,
+      "http://mini.local:2020",
+      null,
+    );
+    // A new panel, which reads its model list from the new place.
+    expect(generationPanelMounted).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("generation-panel")).toHaveTextContent("remote models");
+    // Embeddings are placed separately.
+    expect(screen.getByLabelText("Embed on another Wilkes")).not.toBeChecked();
   });
 
   it("preserves the custom instructions cursor while persisting an edit", async () => {

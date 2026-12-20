@@ -68,34 +68,25 @@ pub(crate) async fn get_index_status_handler(
 pub(crate) async fn install_model_handler(
     State(state): State<Arc<AppState>>,
     Json(address): Json<EmbedderAddress>,
-) -> Sse<ReceiverStream<Result<Event, Infallible>>> {
-    let (events_tx, mut events_rx) = tokio::sync::mpsc::channel::<InstallEvent>(64);
-    let (stream_tx, stream_rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(64);
+) -> impl IntoResponse {
+    let (events_tx, events_rx) = tokio::sync::mpsc::channel::<InstallEvent>(64);
     let context = state.context();
     let install = tokio::spawn(async move { context.install_model(address, events_tx).await });
-    tokio::spawn(async move {
-        while let Some(event) = events_rx.recv().await {
-            let sse = match &event {
-                InstallEvent::Progress(progress) => Event::default()
-                    .event("progress")
-                    .json_data(progress)
-                    .unwrap_or_else(|error| {
-                        tracing::error!("install progress did not serialize: {error}");
-                        Event::default().event("progress").data("{}")
-                    }),
-                InstallEvent::Done => Event::default().event("done").data(""),
-                InstallEvent::Error(error) => Event::default().event("error").data(error),
-            };
-            if stream_tx.send(Ok(sse)).await.is_err() {
-                // The caller has gone. The install task is dropped with the
-                // receiver it reports to; an install step that cannot be
-                // interrupted completes on its own.
-                install.abort();
-                break;
-            }
-        }
-    });
-    Sse::new(ReceiverStream::new(stream_rx))
+    stream_to_caller(
+        ReceiverStream::new(events_rx),
+        Some(install),
+        |event| match event {
+            InstallEvent::Progress(progress) => Event::default()
+                .event("progress")
+                .json_data(progress)
+                .unwrap_or_else(|error| {
+                    tracing::error!("install progress did not serialize: {error}");
+                    Event::default().event("progress").data("{}")
+                }),
+            InstallEvent::Done => Event::default().event("done").data(""),
+            InstallEvent::Error(error) => Event::default().event("error").data(error),
+        },
+    )
 }
 
 #[derive(Deserialize)]

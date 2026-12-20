@@ -4,12 +4,14 @@ import type {
   ExternalMcpStatus,
   HttpApiStatus,
   LanSharingStatus,
-  RemoteEmbeddingStatus,
+  RemoteHostSettings,
+  RemoteTask,
   LiteratureProviderInfo,
   Settings,
 } from "../lib/types";
 import SemanticPanel from "./SemanticPanel";
 import GenerationPanel from "./GenerationPanel";
+import RemoteHostSection from "./RemoteHostSection";
 import ImageAnalysisPanel from "./ImageAnalysisPanel";
 import LovmSettingsPanel from "./LovmSettingsPanel";
 import { useGenerationStore } from "../stores/useGenerationStore";
@@ -391,14 +393,12 @@ export default function SettingsModal({
   const [lanSharingStatus, setLanSharingStatus] = useState<LanSharingStatus | null>(null);
   const [lanSharingBusy, setLanSharingBusy] = useState(false);
   const [lanSharingError, setLanSharingError] = useState<string | null>(null);
-  const [remoteEmbeddingStatus, setRemoteEmbeddingStatus] = useState<RemoteEmbeddingStatus | null>(null);
-  const [remoteEmbeddingAddress, setRemoteEmbeddingAddress] = useState("");
-  const [remoteEmbeddingToken, setRemoteEmbeddingToken] = useState("");
-  const [remoteEmbeddingBusy, setRemoteEmbeddingBusy] = useState(false);
-  const [remoteEmbeddingError, setRemoteEmbeddingError] = useState<string | null>(null);
-  // Bumped whenever the place embeddings run changes, so the model list below
+  // Bumped whenever the place a task runs changes, so the model list below it
   // is read again from there.
-  const [remoteEmbeddingRevision, setRemoteEmbeddingRevision] = useState(0);
+  const [remoteRevisions, setRemoteRevisions] = useState<Record<RemoteTask, number>>({
+    embedding: 0,
+    generation: 0,
+  });
   // The modal stays mounted while hidden, so the semantic panel would keep
   // whatever model list it read first; opening Settings asks again.
   const [capabilitiesRevision, setCapabilitiesRevision] = useState(0);
@@ -455,15 +455,6 @@ export default function SettingsModal({
             setLanSharingError(status.error);
           })
           .catch((error) => setLanSharingError(error.toString()));
-      }
-      if (api.getRemoteEmbeddingStatus) {
-        api.getRemoteEmbeddingStatus()
-          .then((status) => {
-            setRemoteEmbeddingStatus(status);
-            setRemoteEmbeddingAddress(status.address);
-            setRemoteEmbeddingError(status.error);
-          })
-          .catch((error) => setRemoteEmbeddingError(error.toString()));
       }
     }
   }, [isOpen, api]);
@@ -727,30 +718,12 @@ export default function SettingsModal({
     }
   };
 
-  /** `token`: what to store — the typed one by default, `""` to forget the
-   *  stored one, `null` to keep it. */
-  const configureRemoteEmbedding = async (
-    enabled: boolean,
-    token: string | null = remoteEmbeddingToken.trim() === "" ? null : remoteEmbeddingToken.trim(),
-  ) => {
-    if (!api.configureRemoteEmbedding) return;
-    setRemoteEmbeddingBusy(true);
-    setRemoteEmbeddingError(null);
-    try {
-      const status = await api.configureRemoteEmbedding(enabled, remoteEmbeddingAddress.trim(), token);
-      setRemoteEmbeddingStatus(status);
-      setRemoteEmbeddingAddress(status.address);
-      setRemoteEmbeddingToken("");
-      const remote_embedding = { enabled: status.enabled, address: status.address };
-      setSettings((current) => current ? { ...current, remote_embedding } : current);
-      onSettingsUpdate?.({ remote_embedding });
-      setRemoteEmbeddingError(status.error);
-      setRemoteEmbeddingRevision((revision) => revision + 1);
-    } catch (error: any) {
-      setRemoteEmbeddingError(error.toString());
-    } finally {
-      setRemoteEmbeddingBusy(false);
-    }
+  const remoteHostConfigured = (task: RemoteTask, configured: RemoteHostSettings) => {
+    const patch: Partial<Settings> =
+      task === "embedding" ? { remote_embedding: configured } : { remote_generation: configured };
+    setSettings((current) => current ? { ...current, ...patch } : current);
+    onSettingsUpdate?.(patch);
+    setRemoteRevisions((current) => ({ ...current, [task]: current[task] + 1 }));
   };
 
   const configureLanSharing = async (enabled: boolean) => {
@@ -1461,105 +1434,17 @@ export default function SettingsModal({
             </div>
 
             <div data-settings-panel="semantic-models" className={activeTab === "semantic-models" ? "block min-h-full" : "hidden"}>
-              {isTauri && api.configureRemoteEmbedding && (
-                <section className="mb-4 pb-4 border-b border-[var(--border-main)]">
-                  <div className="flex items-center justify-between mb-2">
-                    <div>
-                      <h3 className="text-[10px] font-medium text-[var(--text-dim)] uppercase tracking-wider">
-                        Where embeddings run
-                      </h3>
-                      <p className="text-[10px] text-[var(--text-dim)] mt-1">
-                        Use another Wilkes&apos;s computer to embed. The library and its index stay here.
-                      </p>
-                    </div>
-                    <span className="text-[10px] font-medium text-[var(--text-dim)]">
-                      {remoteEmbeddingStatus?.enabled ? "On another Wilkes" : "On this computer"}
-                    </span>
-                  </div>
-
-                  <div className="space-y-3">
-                    <label className="flex items-center gap-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        aria-label="Embed on another Wilkes"
-                        checked={remoteEmbeddingStatus?.enabled ?? settings?.remote_embedding?.enabled ?? false}
-                        disabled={
-                          remoteEmbeddingBusy
-                          || (!(remoteEmbeddingStatus?.enabled ?? false) && remoteEmbeddingAddress.trim().length === 0)
-                        }
-                        onChange={(event) => void configureRemoteEmbedding(event.target.checked)}
-                        className="w-3.5 h-3.5 accent-[var(--accent-blue)]"
-                      />
-                      <span className="text-xs text-[var(--text-muted)]">Embed on another Wilkes</span>
-                    </label>
-
-                    <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto] items-end gap-2">
-                      <label className="space-y-1">
-                        <span className="text-xs text-[var(--text-muted)]">Its HTTP API</span>
-                        <input
-                          aria-label="Embedding host address"
-                          type="text"
-                          value={remoteEmbeddingAddress}
-                          disabled={remoteEmbeddingBusy}
-                          spellCheck={false}
-                          onChange={(event) => setRemoteEmbeddingAddress(event.target.value)}
-                          placeholder="http://192.168.1.20:2020"
-                          className="w-full bg-[var(--bg-input)] border border-[var(--border-main)] rounded px-2.5 py-1.5 text-xs font-mono text-[var(--text-main)] focus:outline-none focus:border-[var(--accent-blue)]"
-                        />
-                      </label>
-                      <label className="space-y-1">
-                        <span className="text-xs text-[var(--text-muted)]">Token</span>
-                        <input
-                          aria-label="Embedding host token"
-                          type="password"
-                          value={remoteEmbeddingToken}
-                          disabled={remoteEmbeddingBusy}
-                          autoComplete="off"
-                          onChange={(event) => setRemoteEmbeddingToken(event.target.value)}
-                          placeholder={remoteEmbeddingStatus?.has_token ? "Stored" : "If it requires one"}
-                          className="w-full bg-[var(--bg-input)] border border-[var(--border-main)] rounded px-2.5 py-1.5 text-xs font-mono text-[var(--text-main)] focus:outline-none focus:border-[var(--accent-blue)]"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        aria-label="Apply embedding host settings"
-                        disabled={remoteEmbeddingBusy || remoteEmbeddingAddress.trim().length === 0}
-                        onClick={() => void configureRemoteEmbedding(
-                          remoteEmbeddingStatus?.enabled ?? settings?.remote_embedding?.enabled ?? false,
-                        )}
-                        className="px-3 py-1.5 text-xs rounded border border-[var(--border-main)] bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-                      >
-                        Apply
-                      </button>
-                    </div>
-
-                    {remoteEmbeddingStatus?.has_token && (
-                      <button
-                        type="button"
-                        disabled={remoteEmbeddingBusy}
-                        onClick={() => void configureRemoteEmbedding(remoteEmbeddingStatus.enabled, "")}
-                        className="px-2.5 py-1 text-[10px] rounded border border-red-900/50 text-red-400 hover:bg-red-900/20 disabled:opacity-50"
-                      >
-                        Forget token
-                      </button>
-                    )}
-
-                    <p className="text-[10px] text-[var(--text-dim)]">
-                      The other Wilkes serves its HTTP API on an address this computer can reach.
-                      Models download there, not here. While it cannot be reached, semantic search
-                      and indexing stop; nothing moves back to this computer on its own.
-                    </p>
-
-                    {remoteEmbeddingError && (
-                      <div role="alert" className="p-2 bg-red-900/20 border border-red-900/50 rounded text-[10px] text-red-400 break-all">
-                        {remoteEmbeddingError}
-                      </div>
-                    )}
-                  </div>
-                </section>
+              {isTauri && (
+                <RemoteHostSection
+                  api={api}
+                  task="embedding"
+                  settings={settings?.remote_embedding}
+                  revision={capabilitiesRevision}
+                  onConfigured={(configured) => remoteHostConfigured("embedding", configured)}
+                />
               )}
               <SemanticPanel
-                key={remoteEmbeddingRevision}
+                key={remoteRevisions.embedding}
                 api={api}
                 directory={directory}
                 refreshSemanticReady={refreshSemanticReady}
@@ -1568,8 +1453,18 @@ export default function SettingsModal({
             </div>
 
             <div data-settings-panel="generation-models" className={activeTab === "generation-models" ? "block min-h-full" : "hidden"}>
+              {isTauri && (
+                <RemoteHostSection
+                  api={api}
+                  task="generation"
+                  settings={settings?.remote_generation}
+                  revision={capabilitiesRevision}
+                  onConfigured={(configured) => remoteHostConfigured("generation", configured)}
+                />
+              )}
               {settings && (
                 <GenerationPanel
+                  key={remoteRevisions.generation}
                   api={api}
                   settings={settings}
                   onUpdateSettings={handleUpdateSettings}

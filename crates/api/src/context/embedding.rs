@@ -14,7 +14,7 @@ pub(super) enum EmbeddingLocation {
     Local { device: String, batch_size: usize },
     /// Another Wilkes instance, reached as these settings say. Device and
     /// batch size are the host's own.
-    Remote(RemoteEmbeddingSettings),
+    Remote(RemoteHostSettings),
 }
 
 impl EmbeddingLocation {
@@ -56,11 +56,6 @@ pub(super) struct ModelEmbedder {
     pub(super) location: EmbeddingLocation,
     pub(super) embedder: Arc<dyn Embedder>,
 }
-
-/// Where the bearer token for the remote embedding host is kept, under the
-/// installation's data directory. Beside the settings rather than in them,
-/// because the settings are served to any client of the HTTP API.
-pub const REMOTE_EMBEDDING_TOKEN_FILENAME: &str = "remote-embedding-token";
 
 impl AppContext {
     /// Embed arbitrary short strings with the same model the semantic index
@@ -349,25 +344,50 @@ impl AppContext {
                 *batch_size,
             )),
             EmbeddingLocation::Remote(remote) => Ok(Arc::new(RemoteInstaller::new(
-                Arc::new(self.remote_host(remote)?),
-                Arc::clone(&self.remote_seal),
+                Arc::new(self.remote_host(RemoteTask::Embedding, remote)?),
+                Arc::clone(&self.remote_embedding_seal),
                 engine,
                 model,
             ))),
         }
     }
+    /// The host `remote` names for `task`, with the token stored for it.
     pub(super) fn remote_host(
         &self,
-        remote: &RemoteEmbeddingSettings,
+        task: RemoteTask,
+        remote: &RemoteHostSettings,
     ) -> Result<RemoteHost, String> {
-        let token =
-            wilkes_core::token_file::read_if_present(&self.remote_embedding_token_path())
-                .map_err(|error| format!("Could not read the embedding host's token: {error:#}"))?;
+        let token = wilkes_core::token_file::read_if_present(&self.remote_token_path(task))
+            .map_err(|error| format!("Could not read the other Wilkes's token: {error:#}"))?;
         RemoteHost::new(&remote.address, token).map_err(|error| format!("{error:#}"))
     }
-    /// Where the bearer token for the remote embedding host is stored.
-    pub fn remote_embedding_token_path(&self) -> PathBuf {
-        self.shared_data_dir.join(REMOTE_EMBEDDING_TOKEN_FILENAME)
+    /// Where the bearer token for `task`'s remote host is stored.
+    pub fn remote_token_path(&self, task: RemoteTask) -> PathBuf {
+        self.shared_data_dir.join(task.token_filename())
+    }
+    /// Whether `task`'s remote host answers, asked by reading the models it
+    /// offers: what went wrong, or `None` when nothing did or the task runs
+    /// on this machine.
+    pub async fn remote_host_error(&self, task: RemoteTask) -> Option<String> {
+        if !self.settings().await.remote_host(task).enabled {
+            return None;
+        }
+        match task {
+            RemoteTask::Embedding => self.embedder_capabilities().await.err(),
+            RemoteTask::Generation => self
+                .list_generation_models()
+                .await
+                .err()
+                .map(|error| format!("{error:#}")),
+        }
+    }
+    /// Drop what runs `task` after the place it runs has changed, and load it
+    /// again from there.
+    pub fn remote_task_location_changed(self: &Arc<Self>, task: RemoteTask) {
+        match task {
+            RemoteTask::Embedding => self.embedding_location_changed(),
+            RemoteTask::Generation => self.generation_location_changed(),
+        }
     }
     /// What this installation can embed with, from wherever it embeds: the
     /// remote host's models when embedding runs there, this machine's
@@ -378,7 +398,7 @@ impl AppContext {
         let settings = self.settings().await;
         if settings.remote_embedding.enabled {
             return self
-                .remote_host(&settings.remote_embedding)?
+                .remote_host(RemoteTask::Embedding, &settings.remote_embedding)?
                 .capabilities()
                 .await
                 .map_err(|error| format!("{error:#}"));

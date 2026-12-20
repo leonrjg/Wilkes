@@ -436,13 +436,21 @@ pub struct AppContext {
     pub(super) bookmarks_lock: tokio::sync::Mutex<()>,
     /// What a cancellation does to embedding on a remote host: the remote
     /// counterpart of sealing this context's workers.
-    pub(super) remote_seal: Arc<RemoteSeal>,
+    pub(super) remote_embedding_seal: Arc<RemoteSeal>,
+    /// The same for generation on a remote host. Its own, because a cancelled
+    /// index build seals embedding and must leave an answer being written
+    /// alone.
+    pub(super) remote_generation_seal: Arc<RemoteSeal>,
     /// The embedder that answers another instance's request for a model by
     /// name, kept so that consecutive requests reuse it. It is a handle on
     /// this context's own embed worker, so a model this workspace also uses is
     /// the one already resident there. Locked across a load, so concurrent
     /// requests for a new model load it once.
     pub(super) model_embedder: tokio::sync::Mutex<Option<ModelEmbedder>>,
+    /// The generator that answers another instance's requests, kept as
+    /// `model_embedder` is: a handle on this context's own generation worker
+    /// or Ollama, never the generator this workspace has attached.
+    pub(super) model_generator: tokio::sync::Mutex<Option<ModelGenerator>>,
 }
 
 impl AppContext {

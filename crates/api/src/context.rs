@@ -16,9 +16,7 @@ use wilkes_core::completion::{
 };
 use wilkes_core::directory_watcher::{DirectoryChangeBatch, DirectoryWatcher};
 use wilkes_core::embed::cluster::WardTree;
-use wilkes_core::embed::engines::remote::{
-    EmbedderAddress, InstallEvent, RemoteHost, RemoteInstaller, RemoteSeal,
-};
+use wilkes_core::embed::engines::remote::{EmbedderAddress, InstallEvent, RemoteInstaller};
 use wilkes_core::embed::index::db::{
     BuildScope, ChunkAccumulation, ManagedChunkData, ManagedChunkNeighbors, ManagedDocumentData,
     TopicChunkData, TopicCoveragePrototype,
@@ -29,7 +27,10 @@ use wilkes_core::embed::index::{
 };
 use wilkes_core::embed::installer::EmbedderInstaller;
 use wilkes_core::embed::{dispatch, ChunkRef, Embedder, ExtractionRecipe};
-use wilkes_core::generate::engines::dispatch as generate_dispatch;
+use wilkes_core::generate::engines::dispatch::{self as generate_dispatch, GenerationLocation};
+use wilkes_core::generate::engines::remote::{
+    GenerateEvent, GeneratorAddress, HostFailure, PrepareEvent,
+};
 use wilkes_core::generate::tasks::cluster_label::{
     cluster_label, cluster_label_stream, validate_cluster_label,
 };
@@ -42,14 +43,15 @@ use wilkes_core::generate::tasks::relation::{
 use wilkes_core::generate::tasks::search_results_summary::{
     summarize_search_results as generate_search_results_summary, SearchResultsSummaryInput,
 };
-use wilkes_core::generate::{Generated, GenerationEngine, Generator};
-use wilkes_core::read::{dispatch as read_dispatch, Reader, ReaderCapability};
+use wilkes_core::generate::{Generated, GenerationEngine, GenerationRequest, Generator};
 use wilkes_core::integrations::zotero::model::ZoteroItem;
 use wilkes_core::integrations::zotero::ZoteroClient;
 use wilkes_core::integrations::{IntegrationRegistry, LiteratureSource};
 use wilkes_core::metadata::cache::{FileIdentity, MetadataCache, MetadataSource};
 use wilkes_core::metadata::doi::normalize_doi;
 use wilkes_core::models::progress::{EmbedProgress, ReindexProgress};
+use wilkes_core::read::{dispatch as read_dispatch, Reader, ReaderCapability};
+use wilkes_core::remote::{RemoteHost, RemoteSeal};
 use wilkes_core::types::{
     Bookmark, BookmarkCluster, BookmarkClustersQuery, BookmarkClustersResult, ChunkTopic,
     ChunkTopicMember, ChunkTopicsQuery, ChunkTopicsResult, CitationCoverage, CitationGraph,
@@ -59,14 +61,14 @@ use wilkes_core::types::{
     MetadataConflictValue, MetadataSourcePreference, NewBookmark, NewSmartCollection, NewTag,
     OmittedFileReason, PreviewData, ReadingOrder, ReadingOrderDocument, ReadingOrderLink,
     ReadingOrderQuery, ReadingOrderReason, ReadingOrderSubject, ReadingPlacement, RelatedDocument,
-    RelatedDocumentsQuery, RemoteEmbeddingSettings, RootCoverage, SearchDocument, SearchLogEntry,
-    SearchMode, SearchQuery, SearchScope, SelectedEmbedder, SemanticSettings, Settings,
-    SmartCollection, Tag, TidyDestination, TidyPlacement, TidyPlan, TidySuggestion,
+    RelatedDocumentsQuery, RemoteHostSettings, RemoteTask, RootCoverage, SearchDocument,
+    SearchLogEntry, SearchMode, SearchQuery, SearchScope, SelectedEmbedder, SemanticSettings,
+    Settings, SmartCollection, Tag, TidyDestination, TidyPlacement, TidyPlan, TidySuggestion,
     TopicLibraryCoverage, UpdateSmartCollection, UpdateTag,
 };
 use wilkes_core::types::{
-    GenerationSettings, GenerationStreamEvent, GenerationTask, GeneratorDescriptor, ReaderSettings,
-    LiteratureSearchResult, NewSavedWork, SavedWork,
+    GenerationSettings, GenerationStreamEvent, GenerationTask, GeneratorDescriptor,
+    LiteratureSearchResult, NewSavedWork, ReaderSettings, SavedWork,
 };
 use wilkes_core::worker::ipc::WorkerKind;
 use wilkes_core::worker::manager::{
@@ -115,7 +117,7 @@ mod workers;
 
 pub use self::chunks::*;
 use self::citations::*;
-pub use self::embedding::*;
+use self::embedding::*;
 pub use self::exports::*;
 use self::files::*;
 pub use self::generation::*;
@@ -287,8 +289,10 @@ impl AppContext {
             events,
             settings_lock: tokio::sync::Mutex::new(()),
             managed_runtime_lock: tokio::sync::Mutex::new(()),
-            remote_seal: RemoteSeal::new(),
+            remote_embedding_seal: RemoteSeal::new(),
+            remote_generation_seal: RemoteSeal::new(),
             model_embedder: tokio::sync::Mutex::new(None),
+            model_generator: tokio::sync::Mutex::new(None),
             managed_import_lock: tokio::sync::Mutex::new(()),
             managed_pending_imports: AtomicU64::new(0),
             bookmarks_lock: tokio::sync::Mutex::new(()),

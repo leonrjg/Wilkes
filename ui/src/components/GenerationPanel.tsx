@@ -23,6 +23,12 @@ const ENGINES: Record<GenerationEngine, { label: string; blurb: string }> = {
   ollama: { label: "Ollama", blurb: "Uses models installed in Ollama." },
 };
 
+/** The same engines when another Wilkes runs them: its GPU, and its Ollama. */
+const REMOTE_ENGINES: typeof ENGINES = {
+  candle: { label: "Candle", blurb: "Runs in the other Wilkes. Uses its GPU when available." },
+  ollama: { label: "Ollama", blurb: "Uses models installed in the other Wilkes's Ollama." },
+};
+
 /**
  * The one surface allowed to render generation UI while the feature is not
  * ready — it is what makes it ready. Everywhere else the rule is the opposite:
@@ -43,6 +49,9 @@ export default function GenerationPanel({ api, settings, onUpdateSettings }: Pro
 
   const generation = settings.generation;
   const engine = generation.engine ?? "candle";
+  // The device and the Ollama server are the machine's that generates, so
+  // there is nothing to choose here when that is another Wilkes.
+  const remote = settings.remote_generation?.enabled ?? false;
   const [ollamaUrl, setOllamaUrl] = useState(
     generation.ollama_url || "http://127.0.0.1:11434",
   );
@@ -300,7 +309,7 @@ export default function GenerationPanel({ api, settings, onUpdateSettings }: Pro
               className="h-3.5 w-3.5 accent-[var(--accent-blue)]"
             />
             <span className="text-xs text-[var(--text-main)]">
-              Name bookmark clusters and explain related documents locally
+              Name bookmark clusters and explain related documents{remote ? "" : " locally"}
             </span>
           </label>
           <p className="text-[10px] italic text-[var(--text-dim)]">
@@ -313,13 +322,13 @@ export default function GenerationPanel({ api, settings, onUpdateSettings }: Pro
               label="Generation backend"
               engines={ALL_GENERATION_ENGINES}
               selected={engine}
-              describe={ENGINES}
+              describe={remote ? REMOTE_ENGINES : ENGINES}
               disabled={busy}
               onChange={(candidate) => void handleEngineChange(candidate)}
             />
           </div>
 
-          {engine === "candle" && generation.enabled && (
+          {engine === "candle" && generation.enabled && !remote && (
             <div className="border-t border-[var(--border-main)] pt-3">
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-[var(--text-muted)]">Device</span>
@@ -342,15 +351,31 @@ export default function GenerationPanel({ api, settings, onUpdateSettings }: Pro
 
           {engine === "ollama" && (
             <div className="border-t border-[var(--border-main)] pt-3">
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-muted)]">Ollama URL</span>
-                <div className="flex gap-2">
+              {!remote && (
+                <label className="mb-2 flex flex-col gap-1">
+                  <span className="text-xs text-[var(--text-muted)]">Ollama URL</span>
                   <input
                     aria-label="Ollama URL"
                     type="url"
                     value={ollamaUrl}
                     disabled={busy}
                     onChange={(event) => setOllamaUrl(event.target.value)}
+                    className="rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-main)]"
+                  />
+                </label>
+              )}
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-[var(--text-muted)]">Context window</span>
+                <div className="flex gap-2">
+                  <input
+                    aria-label="Ollama context window"
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={contextWindow}
+                    placeholder="Model maximum"
+                    disabled={busy}
+                    onChange={(event) => setContextWindow(event.target.value)}
                     className="min-w-0 flex-1 rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-main)]"
                   />
                   <button
@@ -362,20 +387,6 @@ export default function GenerationPanel({ api, settings, onUpdateSettings }: Pro
                     Refresh
                   </button>
                 </div>
-              </label>
-              <label className="mt-2 flex flex-col gap-1">
-                <span className="text-xs text-[var(--text-muted)]">Context window</span>
-                <input
-                  aria-label="Ollama context window"
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={contextWindow}
-                  placeholder="Model maximum"
-                  disabled={busy}
-                  onChange={(event) => setContextWindow(event.target.value)}
-                  className="rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-main)]"
-                />
                 <span className="text-[10px] text-[var(--text-dim)]">
                   Blank uses the model maximum. Larger windows use more memory.
                 </span>

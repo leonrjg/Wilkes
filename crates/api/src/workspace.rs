@@ -1401,37 +1401,38 @@ impl WorkspaceManager {
         Ok(())
     }
 
-    /// Set where this installation embeds, and the host's token.
+    /// Set where this installation runs `task`, and the host's token.
     ///
     /// `token` replaces the stored one when given — an empty one removes it —
-    /// and `None` leaves it as it is. Every open workspace drops its embedder
-    /// and loads it again from the new place: the setting is the
-    /// installation's, and a workspace still embedding at the old place would
-    /// be the second answer to "where does this run".
-    pub async fn configure_remote_embedding(
+    /// and `None` leaves it as it is. Every open workspace drops its model and
+    /// loads it again from the new place: the setting is the installation's,
+    /// and a workspace still using the old place would be the second answer
+    /// to "where does this run".
+    pub async fn configure_remote_host(
         &self,
-        settings: wilkes_core::types::RemoteEmbeddingSettings,
+        task: wilkes_core::types::RemoteTask,
+        settings: wilkes_core::types::RemoteHostSettings,
         token: Option<String>,
     ) -> Result<(), String> {
         let active = self.active();
-        let token_path = active.remote_embedding_token_path();
+        let token_path = active.remote_token_path(task);
         match token.as_deref().map(str::trim) {
             Some("") => wilkes_core::token_file::remove(&token_path),
             Some(token) => wilkes_core::token_file::write(&token_path, token),
             None => Ok(()),
         }
-        .map_err(|error| format!("Could not store the embedding host's token: {error:#}"))?;
+        .map_err(|error| format!("Could not store the other Wilkes's token: {error:#}"))?;
 
-        let before = active.get_settings().await.remote_embedding;
-        // A changed setting reloads the default workspace's embedder as part
-        // of saving it; a token alone changes no setting, so that workspace
-        // is reloaded here instead.
+        let unchanged = *active.get_settings().await.remote_host(task) == settings;
+        // A changed setting reloads the default workspace's model as part of
+        // saving it; a token alone changes no setting, so that workspace is
+        // reloaded here instead.
         active
-            .update_settings(serde_json::json!({ "remote_embedding": settings }))
+            .update_settings(serde_json::json!({ task.settings_key(): settings }))
             .await
             .map_err(|error| format!("{error:#}"))?;
-        if before == settings {
-            active.embedding_location_changed();
+        if unchanged {
+            active.remote_task_location_changed(task);
         }
         let others: Vec<Arc<AppContext>> = self
             .contexts
@@ -1441,7 +1442,7 @@ impl WorkspaceManager {
             .cloned()
             .collect();
         for ctx in others {
-            ctx.embedding_location_changed();
+            ctx.remote_task_location_changed(task);
         }
         Ok(())
     }

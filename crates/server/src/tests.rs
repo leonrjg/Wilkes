@@ -1819,3 +1819,201 @@ async fn the_http_history_records_what_the_api_answered() {
         Some(std::str::from_utf8(&body).unwrap())
     );
 }
+
+/// An Ollama that knows one model. Asked to summarize it answers in two
+/// pieces; asked with "endless" in the prompt it never stops, and reports on
+/// `hung_up` once its caller has gone.
+async fn stub_ollama(hung_up: tokio::sync::mpsc::UnboundedSender<()>) -> String {
+    let app = Router::new()
+        .route(
+            "/api/tags",
+            get(|| async {
+                Json(serde_json::json!({
+                    "models": [{ "name": "stub:1b", "model": "stub:1b", "size": 7 }]
+                }))
+            }),
+        )
+        .route(
+            "/api/show",
+            post(|| async {
+                Json(serde_json::json!({ "model_info": { "stub.context_length": 8192 } }))
+            }),
+        )
+        .route(
+            "/api/generate",
+            post(move |Json(body): Json<serde_json::Value>| async move {
+                let endless = body["prompt"].as_str().unwrap().contains("endless");
+                let (tx, rx) = tokio::sync::mpsc::channel::<Result<String, Infallible>>(1);
+                tokio::spawn(async move {
+                    let line = |text: &str, done: bool| {
+                        let done_reason = if done { "stop" } else { "" };
+                        Ok(format!(
+                            "{}\n",
+                            serde_json::json!({
+                                "response": text, "done": done,
+                                "done_reason": done_reason, "eval_count": 2,
+                            })
+                        ))
+                    };
+                    if endless {
+                        while tx.send(line("word ", false)).await.is_ok() {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                        hung_up.send(()).unwrap();
+                        return;
+                    }
+                    for (text, done) in [
+                        ("The studies agree ", false),
+                        ("on this.", false),
+                        ("", true),
+                    ] {
+                        tx.send(line(text, done)).await.unwrap();
+                    }
+                });
+                Body::from_stream(ReceiverStream::new(rx))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+async fn next_event(
+    events: &mut broadcast::Receiver<(String, serde_json::Value)>,
+    wanted: impl Fn(&str, &serde_json::Value) -> bool,
+) -> serde_json::Value {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let (name, payload) = events.recv().await.unwrap();
+            assert_ne!(name, "generation-error", "{payload}");
+            if wanted(&name, &payload) {
+                return payload;
+            }
+        }
+    })
+    .await
+    .expect("the event never arrived")
+}
+
+/// One Wilkes generating on another, both real: the client's settings name
+/// the model, the host runs it on its own Ollama without adopting it, and a
+/// client that cancels stops the host decoding.
+#[tokio::test(flavor = "multi_thread")]
+async fn generation_runs_on_another_wilkes() {
+    let (hung_up_tx, mut hung_up_rx) = tokio::sync::mpsc::unbounded_channel();
+    let ollama_url = stub_ollama(hung_up_tx).await;
+
+    let (_host_dir, host) = handler_state();
+    host.context()
+        .update_settings(serde_json::json!({
+            "generation": { "enabled": false, "ollama_url": ollama_url }
+        }))
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host_url = format!("http://{}", listener.local_addr().unwrap());
+    let token: ApiToken = Arc::new(std::sync::RwLock::new(Some("secret".to_string())));
+    let app = api_router(Arc::clone(&host), token);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let (_client_dir, client) = handler_state();
+    let ctx = client.context();
+    let mut events = client.events_tx.subscribe();
+    wilkes_core::token_file::write(
+        &ctx.remote_token_path(wilkes_core::types::RemoteTask::Generation),
+        "secret",
+    )
+    .unwrap();
+    // Nothing answers at the client's own Ollama, so whatever works here
+    // worked on the host.
+    ctx.update_settings(serde_json::json!({
+        "generation": {
+            "enabled": true, "engine": "ollama", "model": "stub:1b",
+            "context_tokens": 2048, "ollama_url": "http://127.0.0.1:1"
+        },
+        "remote_generation": { "enabled": true, "address": host_url }
+    }))
+    .await
+    .unwrap();
+    next_event(&mut events, |name, _| name == "generation-done").await;
+    assert!(ctx.is_generation_ready().await);
+    let models = ctx.list_generation_models().await.unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].model_id, "stub:1b");
+    assert!(!host.context().is_generation_ready().await);
+
+    let document = |text: &str| {
+        let path = client.uploads_dir.join(format!("{}.txt", text.len()));
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    Arc::clone(&ctx)
+        .summarize_document("one".to_string(), document("Two studies of agreement."))
+        .await
+        .unwrap();
+    let completed = next_event(&mut events, |name, payload| {
+        name == "generation-stream" && payload.get("text").is_some()
+    })
+    .await;
+    assert_eq!(completed["text"], "The studies agree on this.");
+
+    // Cancelled mid-answer: the client is released, and so is the host.
+    let endless = tokio::spawn(
+        Arc::clone(&ctx).summarize_document("two".to_string(), document("An endless study.")),
+    );
+    next_event(&mut events, |name, payload| {
+        name == "generation-stream"
+            && payload["request_id"] == "two"
+            && payload.get("delta").is_some()
+    })
+    .await;
+    let started = std::time::Instant::now();
+    ctx.unload_generator();
+    let error = endless.await.unwrap().unwrap_err();
+    assert!(error.contains("cancelled"), "{error}");
+    tokio::time::timeout(Duration::from_secs(3), hung_up_rx.recv())
+        .await
+        .expect("the host went on generating for nobody");
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+/// A model the host lacks is refused with the code embedding uses, and what
+/// the host says of its own models is not what it would choose from itself.
+#[tokio::test]
+async fn generating_with_an_absent_model_is_refused_not_downloaded() {
+    let (_dir, state) = handler_state();
+    state
+        .context()
+        .update_settings(serde_json::json!({
+            "remote_generation": { "enabled": true, "address": "http://127.0.0.1:1" }
+        }))
+        .await
+        .unwrap();
+    let Json(models) = generator_capabilities_handler(
+        State(Arc::clone(&state)),
+        Query(GeneratorCapabilitiesQuery {
+            engine: GenerationEngine::Candle,
+        }),
+    )
+    .await
+    .map_err(|(_, body)| body.0.error)
+    .unwrap();
+    assert!(!models.is_empty());
+
+    let body: GenerateBody = serde_json::from_value(serde_json::json!({
+        "generator": { "engine": "candle", "model": models[0].model_id },
+        "request": {
+            "prompt": "p",
+            "constraint": { "Text": { "stop": [] } },
+            "sampling": { "temperature": 0.0, "seed": 0 }
+        }
+    }))
+    .unwrap();
+    let (status, body) = generate_handler(State(state), Json(body))
+        .await
+        .err()
+        .expect("a model this host does not have");
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body.code.as_deref(), Some("MODEL_NOT_INSTALLED"));
+}

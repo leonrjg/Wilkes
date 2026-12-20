@@ -27,6 +27,7 @@ use crate::http::state::{
     asset_access_plan, sanitize_relative_upload_path, upload_write_plan, AppState, ServerFs,
     TokioServerFs,
 };
+use crate::http::stream::{host_sse_event, stream_to_caller};
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Query, State};
 use axum::http::{header, StatusCode};
@@ -36,7 +37,7 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
-use tokio_stream::wrappers::ReceiverStream;
+use tokio_stream::wrappers::{ReceiverStream, UnboundedReceiverStream};
 use tower_http::cors::CorsLayer;
 use wilkes_api::context::AppContext;
 use wilkes_api::workspace::{
@@ -48,7 +49,9 @@ use wilkes_core::completion::{CompletionFeedback, CompletionRequest};
 use wilkes_core::consumer::{ConsumerError, ConsumerErrorCode};
 use wilkes_core::embed::engines::remote::{EmbedderAddress, InstallEvent};
 use wilkes_core::embed::ChunkRef;
+use wilkes_core::generate::engines::remote::GeneratorAddress;
 use wilkes_core::generate::tasks::search_results_summary::SearchResultsSummaryInput;
+use wilkes_core::generate::{GenerationEngine, GenerationRequest};
 use wilkes_core::types::{
     AddOutcome, BookmarkClustersQuery, ChunkTopicsQuery, CitationGraphQuery, CitationLinksQuery,
     CitationResult, CollectionValidation, DocumentMetadata, DocumentTagUpdate, EmbeddingEngine,
@@ -379,6 +382,17 @@ pub fn api_router(state: Arc<AppState>, token: ApiToken) -> Router {
             get(generation_model_size_handler),
         )
         .route("/api/generation/load", post(load_generation_model_handler))
+        // What another Wilkes asks of this one when it generates here.
+        .route(
+            "/api/generation/capabilities",
+            get(generator_capabilities_handler),
+        )
+        .route("/api/generation/prepare", post(prepare_generator_handler))
+        // A prompt may fill the context window of the largest model.
+        .route(
+            "/api/generation/generate",
+            post(generate_handler).layer(DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
         .route(
             "/api/image-analysis/catalogue",
             get(image_recognizer_catalogue_handler),

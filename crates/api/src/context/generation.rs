@@ -20,6 +20,14 @@ impl GeneratorLoad {
     }
 }
 
+/// The model named by a host-side generation request, as attached.
+pub(super) struct ModelGenerator {
+    pub(super) address: GeneratorAddress,
+    /// This machine's device and Ollama server when it was attached.
+    pub(super) machine: (String, String),
+    pub(super) generator: Arc<dyn Generator>,
+}
+
 pub(super) struct CompletionOperation {
     pub(super) cancel: Arc<AtomicBool>,
 }
@@ -188,9 +196,198 @@ impl AppContext {
             .await
             .map_err(|error| format!("Failed to save {}: {error}", path.display()))
     }
+    /// Where this installation generates, as its settings say.
+    fn generation_location(&self, settings: &Settings) -> anyhow::Result<GenerationLocation> {
+        if !settings.remote_generation.enabled {
+            return Ok(self.local_generation_location(settings));
+        }
+        let host = self
+            .remote_host(RemoteTask::Generation, &settings.remote_generation)
+            .map_err(anyhow::Error::msg)?;
+        Ok(GenerationLocation::Remote {
+            host: Arc::new(host),
+            seal: Arc::clone(&self.remote_generation_seal),
+        })
+    }
+    /// This machine, whatever the settings say about a remote host: what
+    /// serves a request another instance sent here.
+    fn local_generation_location(&self, settings: &Settings) -> GenerationLocation {
+        GenerationLocation::Local {
+            manager: Box::new(self.generate_manager.clone()),
+            device: Self::generation_device(&settings.generation),
+            ollama_url: settings.generation.ollama_url.clone(),
+        }
+    }
+    /// The models to choose from, from wherever this installation generates.
     pub async fn list_generation_models(&self) -> anyhow::Result<Vec<GeneratorDescriptor>> {
-        let settings = self.generation_settings().await;
-        generate_dispatch::list_models(settings.engine, &self.model_dir, &settings.ollama_url).await
+        let settings = self.settings().await;
+        let location = self.generation_location(&settings)?;
+        generate_dispatch::list_models(&location, settings.generation.engine, &self.model_dir).await
+    }
+    /// What `engine` can generate with on this machine, whatever this
+    /// instance's own generation location: the answer a host gives another
+    /// instance.
+    pub async fn local_generator_capabilities(
+        &self,
+        engine: GenerationEngine,
+    ) -> anyhow::Result<Vec<GeneratorDescriptor>> {
+        let location = self.local_generation_location(&self.settings().await);
+        generate_dispatch::list_models(&location, engine, &self.model_dir).await
+    }
+    /// Attach the model `address` names on this machine, for another instance
+    /// that generates here, downloading it first if it is missing. Each step
+    /// is reported on `events`, which ends with `Ready` or `Error`.
+    ///
+    /// It does not become this workspace's generator, and this workspace's
+    /// settings are not touched.
+    pub async fn prepare_model_generator(
+        &self,
+        address: GeneratorAddress,
+        events: mpsc::Sender<PrepareEvent>,
+    ) {
+        let (progress_tx, mut progress_rx) = mpsc::channel::<EmbedProgress>(64);
+        let forward_events = events.clone();
+        let forward = tokio::spawn(async move {
+            while let Some(progress) = progress_rx.recv().await {
+                if forward_events
+                    .send(PrepareEvent::Progress(progress))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        // Outside the slot's lock: a download here must not hold up a request
+        // for a model that is already present.
+        let attached = self.attach_model_generator(&address, progress_tx).await;
+        if let Err(error) = forward.await {
+            warn!("prepare_model_generator: progress forwarding failed: {error}");
+        }
+        let last = match attached {
+            Ok(attached) => {
+                let context_tokens = attached.generator.context_tokens();
+                *self.model_generator.lock().await = Some(attached);
+                PrepareEvent::Ready { context_tokens }
+            }
+            Err(error) => {
+                error!("prepare_model_generator: {error:#}");
+                PrepareEvent::Error(HostFailure::of(&error))
+            }
+        };
+        if events.send(last).await.is_err() {
+            info!("prepare_model_generator: the caller left before the generator was ready");
+        }
+    }
+    /// Generate with the model `address` names, on this machine, for another
+    /// instance. The events end with `Done` or `Error`; dropping the receiver
+    /// stops the decode.
+    ///
+    /// Nothing is downloaded: a model this machine does not have is refused
+    /// with `MODEL_NOT_INSTALLED`, and [`Self::prepare_model_generator`]
+    /// fetches it with progress. Always this machine's own worker or Ollama,
+    /// whatever this instance's own generation location is, for the reason
+    /// [`Self::embed_texts_with_model`] gives.
+    pub async fn generate_with_model(
+        &self,
+        address: GeneratorAddress,
+        request: GenerationRequest,
+    ) -> Result<mpsc::UnboundedReceiver<GenerateEvent>, ConsumerError> {
+        let generator = self.model_generator(&address).await?;
+        // Unbounded because a worker's tokens are delivered from inside the
+        // runtime, where waiting for room is not possible. What it can hold
+        // is one generation's text.
+        let (events_tx, events_rx) = mpsc::unbounded_channel();
+        tokio::task::spawn_blocking(move || {
+            let generated = generator.generate_stream(request, &mut |token| match events_tx
+                .send(GenerateEvent::Token(token.to_string()))
+            {
+                Ok(()) => std::ops::ControlFlow::Continue(()),
+                Err(_) => std::ops::ControlFlow::Break(()),
+            });
+            let last = match generated {
+                Ok(generated) => GenerateEvent::Done {
+                    tokens: generated.tokens,
+                    stop: generated.stop,
+                    timings: generator.last_timings(),
+                    runtime: generator.runtime(),
+                },
+                Err(error) => {
+                    error!("generate_with_model: {error:#}");
+                    GenerateEvent::Error(HostFailure::of(&error))
+                }
+            };
+            if events_tx.send(last).is_err() {
+                info!("generate_with_model: the caller left before the end");
+            }
+        });
+        Ok(events_rx)
+    }
+    /// The generator for `address` on this machine, attached if it is not the
+    /// one already held.
+    async fn model_generator(
+        &self,
+        address: &GeneratorAddress,
+    ) -> Result<Arc<dyn Generator>, ConsumerError> {
+        let settings = self.settings().await;
+        let machine = Self::generation_machine(&settings);
+        let mut held = self.model_generator.lock().await;
+        if let Some(attached) = held
+            .as_ref()
+            .filter(|attached| attached.address == *address && attached.machine == machine)
+        {
+            return Ok(Arc::clone(&attached.generator));
+        }
+        let location = self.local_generation_location(&settings);
+        let installed = generate_dispatch::list_models(&location, address.engine, &self.model_dir)
+            .await
+            .map_err(|error| format!("{error:#}"))?
+            .iter()
+            .any(|model| model.model_id == address.model.model_id() && model.is_cached);
+        if !installed {
+            return Err(ConsumerError::new(
+                ConsumerErrorCode::ModelNotInstalled,
+                format!(
+                    "{} model {} is not installed on this host",
+                    address.engine.as_str(),
+                    address.model.model_id()
+                ),
+            ));
+        }
+        // Present, so there is no download to report.
+        let (progress, _) = mpsc::channel(1);
+        let attached = self
+            .attach_model_generator(address, progress)
+            .await
+            .map_err(|error| format!("Could not load {}: {error:#}", address.model.model_id()))?;
+        let generator = Arc::clone(&attached.generator);
+        *held = Some(attached);
+        Ok(generator)
+    }
+    async fn attach_model_generator(
+        &self,
+        address: &GeneratorAddress,
+        progress: mpsc::Sender<EmbedProgress>,
+    ) -> anyhow::Result<ModelGenerator> {
+        let settings = self.settings().await;
+        let generator = generate_dispatch::attach_generator(
+            &self.local_generation_location(&settings),
+            address.clone(),
+            &self.model_dir,
+            progress,
+        )
+        .await?;
+        Ok(ModelGenerator {
+            address: address.clone(),
+            machine: Self::generation_machine(&settings),
+            generator,
+        })
+    }
+    fn generation_machine(settings: &Settings) -> (String, String) {
+        (
+            Self::generation_device(&settings.generation),
+            settings.generation.ollama_url.clone(),
+        )
     }
     pub async fn fetch_generation_model_size(&self, model_id: &str) -> anyhow::Result<u64> {
         let settings = self.generation_settings().await;
@@ -221,7 +418,8 @@ impl AppContext {
 
         // Read after taking the lock: the settings that matter are the current
         // ones, not the ones in force when this load was queued.
-        let settings = self.generation_settings().await;
+        let all_settings = self.settings().await;
+        let settings = &all_settings.generation;
         if !settings.enabled {
             *self.generator.lock() = None;
             return Ok(GeneratorLoad::NotConfigured);
@@ -239,16 +437,22 @@ impl AppContext {
             Arc::clone(&self.events),
             progress_rx,
         ));
-        let attach = generate_dispatch::attach_generator(
-            settings.engine,
-            model.clone(),
-            self.generate_manager.clone(),
-            Self::generation_device(&settings),
-            &self.model_dir,
-            &settings.ollama_url,
-            settings.context_tokens,
-            progress_tx,
-        )
+        let attach = async {
+            let location = self.generation_location(&all_settings)?;
+            generate_dispatch::attach_generator(
+                &location,
+                GeneratorAddress {
+                    engine: settings.engine,
+                    model: model.clone(),
+                    context_tokens: settings
+                        .context_tokens
+                        .filter(|_| settings.engine == GenerationEngine::Ollama),
+                },
+                &self.model_dir,
+                progress_tx,
+            )
+            .await
+        }
         .await;
         let _ = forward.await;
         let generator = match attach {
@@ -273,13 +477,13 @@ impl AppContext {
             return Ok(GeneratorLoad::Superseded);
         }
 
-        *self.generator.lock() = Some(generator);
+        *self.generator.lock() = Some(wilkes_core::generate::with_request_logging(generator));
 
         // Generation and embedding share the worker lifecycle default. Do not
         // read a second persisted timeout here: older builds wrote 60 seconds
         // into generation settings, causing a reload every minute even though
         // the common worker residency is five minutes.
-        if settings.engine == GenerationEngine::Candle {
+        if settings.engine == GenerationEngine::Candle && !all_settings.remote_generation.enabled {
             let _ = self
                 .generate_manager
                 .send(ManagerCommand::SetTimeout(

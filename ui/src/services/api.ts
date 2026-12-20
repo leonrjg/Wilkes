@@ -70,7 +70,8 @@ import type {
   SearchResultsSummaryInput,
   ExternalMcpStatus,
   HttpApiStatus,
-  RemoteEmbeddingStatus,
+  RemoteHostStatus,
+  RemoteTask,
   LanFileReceived,
   LanPeer,
   LanSharingStatus,
@@ -331,14 +332,15 @@ export interface SearchApi {
   ): Promise<HttpApiStatus>;
   /** Replace the token the HTTP API requires, when it requires one, revoking the old one. */
   rotateHttpApiToken?(): Promise<HttpApiStatus>;
-  /** Desktop-only: run embeddings on another Wilkes instance. `token` replaces
+  /** Desktop-only: run a task on another Wilkes instance. `token` replaces
    *  the stored one, `""` removes it, and `null` keeps it. */
-  getRemoteEmbeddingStatus?(): Promise<RemoteEmbeddingStatus>;
-  configureRemoteEmbedding?(
+  getRemoteHostStatus?(task: RemoteTask): Promise<RemoteHostStatus>;
+  configureRemoteHost?(
+    task: RemoteTask,
     enabled: boolean,
     address: string,
     token: string | null,
-  ): Promise<RemoteEmbeddingStatus>;
+  ): Promise<RemoteHostStatus>;
   /** Desktop-only: sending files to other Wilkes instances on the local
    *  network. Off by default; the peer list is empty while it is off. */
   getLanSharingStatus?(): Promise<LanSharingStatus>;

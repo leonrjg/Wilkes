@@ -79,7 +79,8 @@ import type {
   SearchLogEntry,
   ExternalMcpStatus,
   HttpApiStatus,
-  RemoteEmbeddingStatus,
+  RemoteHostStatus,
+  RemoteTask,
   LanFileReceived,
   LanPeer,
   LanSharingStatus,
@@ -340,16 +341,18 @@ export class TauriSearchApi implements SearchApi {
     return invoke<HttpApiStatus>("rotate_http_api_token");
   }
 
-  async getRemoteEmbeddingStatus(): Promise<RemoteEmbeddingStatus> {
-    return invoke<RemoteEmbeddingStatus>("get_remote_embedding_status");
+  async getRemoteHostStatus(task: RemoteTask): Promise<RemoteHostStatus> {
+    return invoke<RemoteHostStatus>("get_remote_host_status", { task });
   }
 
-  async configureRemoteEmbedding(
+  async configureRemoteHost(
+    task: RemoteTask,
     enabled: boolean,
     address: string,
     token: string | null,
-  ): Promise<RemoteEmbeddingStatus> {
-    return invoke<RemoteEmbeddingStatus>("configure_remote_embedding", {
+  ): Promise<RemoteHostStatus> {
+    return invoke<RemoteHostStatus>("configure_remote_host", {
+      task,
       enabled,
       address,
       token,

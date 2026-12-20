@@ -91,27 +91,67 @@ pub struct LanSharingSettings {
     pub enabled: bool,
 }
 
-/// Where this instance's embeddings are computed.
+/// Whether a task runs on another Wilkes instance, and which.
 ///
-/// With this on, every embedding this installation needs — an index build, a
-/// search query, a managed corpus — is computed by the Wilkes instance at
-/// `address`, over its HTTP API, with the model this instance selected. The
-/// library, the index and extraction stay here; only text and vectors cross.
+/// With this on, everything this installation needs of the task — for
+/// embedding: an index build, a search query, a managed corpus; for
+/// generation: every answer, label and completion — is computed by the Wilkes
+/// instance at `address`, over its HTTP API, with the model this instance
+/// selected. The library, the index and extraction stay here; only text and
+/// vectors cross.
 ///
 /// The host's bearer token is stored apart from these settings, for the
 /// reason [`crate::token_file`] gives. There is no fallback to this machine:
-/// with the host unreachable, embedding is unavailable until the setting is
+/// with the host unreachable, the task is unavailable until the setting is
 /// turned off.
 ///
 /// Installation-wide rather than per workspace, because it describes the
-/// machine, not a library.
+/// machine, not a library. One per [`RemoteTask`], because the machine that
+/// suits one model need not suit another.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RemoteEmbeddingSettings {
+pub struct RemoteHostSettings {
     #[serde(default)]
     pub enabled: bool,
     /// The host's HTTP API: a base URL such as `http://mini.local:2020`.
     #[serde(default)]
     pub address: String,
+}
+
+/// What can be run on another Wilkes instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteTask {
+    Embedding,
+    Generation,
+}
+
+impl RemoteTask {
+    /// The [`Settings`] field that holds this task's [`RemoteHostSettings`].
+    pub fn settings_key(self) -> &'static str {
+        match self {
+            Self::Embedding => "remote_embedding",
+            Self::Generation => "remote_generation",
+        }
+    }
+
+    /// The file that keeps the host's bearer token, under the installation's
+    /// data directory. Beside the settings rather than in them, because the
+    /// settings are served to any client of the HTTP API.
+    pub fn token_filename(self) -> &'static str {
+        match self {
+            Self::Embedding => "remote-embedding-token",
+            Self::Generation => "remote-generation-token",
+        }
+    }
+}
+
+impl Settings {
+    pub fn remote_host(&self, task: RemoteTask) -> &RemoteHostSettings {
+        match task {
+            RemoteTask::Embedding => &self.remote_embedding,
+            RemoteTask::Generation => &self.remote_generation,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -235,7 +275,10 @@ pub struct Settings {
     pub lan_sharing: LanSharingSettings,
     /// Running embeddings on another Wilkes instance instead of this one.
     #[serde(default)]
-    pub remote_embedding: RemoteEmbeddingSettings,
+    pub remote_embedding: RemoteHostSettings,
+    /// Running text generation on another Wilkes instance instead of this one.
+    #[serde(default)]
+    pub remote_generation: RemoteHostSettings,
     /// Local text generation. Off by default; every affordance that depends on
     /// it is invisible until it is both enabled and ready.
     #[serde(default)]
@@ -413,7 +456,8 @@ impl Default for Settings {
             external_mcp: ExternalMcpSettings::default(),
             http_api: HttpApiSettings::default(),
             lan_sharing: LanSharingSettings::default(),
-            remote_embedding: RemoteEmbeddingSettings::default(),
+            remote_embedding: RemoteHostSettings::default(),
+            remote_generation: RemoteHostSettings::default(),
             generation: GenerationSettings::default(),
             retrieval: RetrievalSettings::default(),
             image_analysis: ImageAnalysisSettings::default(),

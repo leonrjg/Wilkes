@@ -217,4 +217,28 @@ describe("GenerationPanel", () => {
       });
     });
   });
+
+  it("leaves the device and the Ollama server to the other Wilkes when it generates", async () => {
+    const remote = { remote_generation: { enabled: true, address: "http://mini:2020" } };
+    const { rerender } = render(
+      <GenerationPanel
+        api={api}
+        settings={{ ...SETTINGS, ...remote, generation: { ...SETTINGS.generation, enabled: true } }}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    await screen.findByText("Default Model");
+    expect(screen.queryByText("Device")).not.toBeInTheDocument();
+
+    rerender(
+      <GenerationPanel
+        api={api}
+        settings={{ ...SETTINGS, ...remote, generation: { ...SETTINGS.generation, engine: "ollama" } }}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    expect(screen.queryByLabelText("Ollama URL")).not.toBeInTheDocument();
+    // The window is the model's, not the machine's, so it is still set here.
+    expect(screen.getByLabelText("Ollama context window")).toBeInTheDocument();
+  });
 });

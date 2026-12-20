@@ -47,6 +47,69 @@ pub(crate) async fn load_generation_model_handler(
 }
 
 #[derive(Deserialize)]
+pub(crate) struct GeneratorCapabilitiesQuery {
+    pub(crate) engine: GenerationEngine,
+}
+
+/// What this Wilkes can generate with, for another one that would generate
+/// here. Unlike `/api/generation/models`, which is the list this instance's
+/// own settings choose from, and so another host's when it generates there.
+pub(crate) async fn generator_capabilities_handler(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<GeneratorCapabilitiesQuery>,
+) -> Result<Json<Vec<wilkes_core::types::GeneratorDescriptor>>, (StatusCode, Json<ErrorBody>)> {
+    state
+        .context()
+        .local_generator_capabilities(query.engine)
+        .await
+        .map(Json)
+        .map_err(|e| server_err(format!("{e:#}")))
+}
+
+/// Make a generator ready on this machine for another Wilkes, downloading its
+/// model if it is missing: `progress` events, ended by `ready`, which names
+/// the context window, or `error`. This instance's own generator is untouched.
+pub(crate) async fn prepare_generator_handler(
+    State(state): State<Arc<AppState>>,
+    Json(address): Json<GeneratorAddress>,
+) -> impl IntoResponse {
+    let (events_tx, events_rx) = tokio::sync::mpsc::channel(64);
+    let context = state.context();
+    let preparing =
+        tokio::spawn(async move { context.prepare_model_generator(address, events_tx).await });
+    stream_to_caller(
+        ReceiverStream::new(events_rx),
+        Some(preparing),
+        host_sse_event,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GenerateBody {
+    pub(crate) generator: GeneratorAddress,
+    pub(crate) request: GenerationRequest,
+}
+
+/// Generate text for another Wilkes with the model it names: `token` events,
+/// ended by `done` or `error`. Closing the connection stops the decode.
+pub(crate) async fn generate_handler(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<GenerateBody>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorBody>)> {
+    let events = state
+        .context()
+        .generate_with_model(body.generator, body.request)
+        .await
+        .map_err(consumer_err)?;
+    Ok(stream_to_caller(
+        UnboundedReceiverStream::new(events),
+        None,
+        host_sse_event,
+    ))
+}
+
+#[derive(Deserialize)]
 pub(crate) struct ExplainRelatedBody {
     pub(crate) request_id: String,
     pub(crate) anchor_path: String,

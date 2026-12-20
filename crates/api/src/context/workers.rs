@@ -157,8 +157,11 @@ impl AppContext {
         .await;
         Ok(())
     }
+    /// End whatever is being generated, wherever that is: the worker here, and
+    /// any request another Wilkes is answering.
     pub fn kill_generation_worker(&self) {
         self.generate_manager.request_shutdown();
+        self.remote_generation_seal.interrupt();
     }
     pub fn kill_recognition_worker(&self) {
         self.recognize_manager.request_shutdown();
@@ -169,6 +172,7 @@ impl AppContext {
         for manager in self.managers() {
             manager.request_shutdown();
         }
+        self.remote_generation_seal.interrupt();
     }
     /// What a cancellation does to the workers: kill without a grace period,
     /// and let nothing start another until the cancelled work has stopped.
@@ -176,17 +180,18 @@ impl AppContext {
     /// The generation worker is killed like the others but not sealed. No
     /// build submits to it, and sealing it would answer the user's next
     /// question with a dead worker for as long as the cancelled build took to
-    /// finish writing — a cancel taking a feature down with it.
+    /// finish writing — a cancel taking a feature down with it. Generation on
+    /// a remote host is not touched at all: there is no process here to end.
     pub fn seal_all_workers(&self) {
         self.worker_manager.seal();
         self.recognize_manager.seal();
-        self.remote_seal.seal();
+        self.remote_embedding_seal.seal();
         self.generate_manager.request_shutdown();
     }
     pub(super) fn unseal_all_workers(&self) {
         self.worker_manager.unseal();
         self.recognize_manager.unseal();
-        self.remote_seal.unseal();
+        self.remote_embedding_seal.unseal();
     }
     /// Wait, at exit only, for a stopped build to finish publishing what it
     /// indexed.
