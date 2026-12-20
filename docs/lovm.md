@@ -104,7 +104,7 @@ For a configuration (embedder, style embedder, reader, dictionary), each availab
 | Corroborating | above chance | at least 0.65 |
 | Uninformative (listed, not used) | below that | below that |
 
-- The band is read from the lower bound of the score's confidence interval, over at least 30 planted documents per signal.
+- The band is read from the lower bound of the score's confidence interval, over at least 24 planted documents or labelled items per signal. The tones have the fewest, 24 held-out sentences each; they are also put to their control sets of 40 to 80.
 - Each planter makes three documents of an essay, 36 over the bundled twelve. Established takes 35 or more, all of them right.
 - A signal graded by how often it ranks the planted unit first is given up on once it has been tried on at least 24 documents, at the end of an essay, and was right on two of them at most. It is listed as uninformative, with the score it had. One that is right two times in five is given up on once in a thousand; one that is right one time in five, once in nine.
 - A signal that has a control set takes the lower of its planted-flaw score and its control score.

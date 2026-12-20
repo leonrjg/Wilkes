@@ -417,6 +417,27 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    /// With fewer, a tone would have no tier however well it is told apart.
+    #[test]
+    fn a_tone_is_graded_on_enough_held_out_items() {
+        // The worker splits them, so the share is read from there.
+        let worker = include_str!("../../../worker/wilkes_python_worker/readouts.py");
+        let share: f64 = worker
+            .lines()
+            .find_map(|line| line.strip_prefix("HELD_OUT = "))
+            .and_then(|share| share.parse().ok())
+            .expect("the worker names the share it holds out");
+        for axis in Axis::ALL {
+            let items = sets().contrast_items(axis);
+            let pairs: HashSet<&str> = items.iter().map(|item| item.group.as_str()).collect();
+            let held_out = 2 * (pairs.len() as f64 * share).round() as usize;
+            assert!(
+                held_out >= super::super::statistics::MIN_DOCUMENTS,
+                "{axis:?} is graded on {held_out}"
+            );
+        }
+    }
+
     #[test]
     fn the_bundled_sets_hold_what_the_planters_and_fits_rely_on() {
         let sets = sets();

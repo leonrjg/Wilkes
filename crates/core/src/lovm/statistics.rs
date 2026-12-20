@@ -8,11 +8,12 @@ const Z: f64 = 1.959_964;
 /// Resamples behind an AUC's interval.
 const RESAMPLES: usize = 1000;
 
-/// Planted documents a score has to rest on before it sets a tier.
-pub const MIN_DOCUMENTS: usize = 30;
+/// Planted documents, or labelled items, a score has to rest on before it sets
+/// a tier. No more than the held-out items of a tone, the smallest set there is.
+pub const MIN_DOCUMENTS: usize = 24;
 
-/// Planted documents after which a signal may be given up on. Fewer than set a
-/// tier, so that one given up on can have none.
+/// Planted documents after which a signal may be given up on. It then has no
+/// tier, however many it was tried on.
 const TRIED: usize = 24;
 
 /// Times a signal may have ranked the planted unit first by then and still be
@@ -214,7 +215,6 @@ mod tests {
         assert!(!is_hopeless(0, TRIED - 1));
         assert!(is_hopeless(HOPELESS, TRIED));
         assert!(!is_hopeless(HOPELESS + 1, TRIED));
-        assert!(TRIED < MIN_DOCUMENTS);
     }
 
     #[test]
@@ -242,7 +242,8 @@ mod tests {
         assert_eq!(tier(Auc, 0.80, 0.0, 40), Tier::Tentative);
         assert_eq!(tier(Auc, 0.65, 0.0, 40), Tier::Corroborating);
         assert_eq!(tier(Auc, 0.64, 0.0, 40), Tier::Uninformative);
-        assert_eq!(tier(Auc, 0.99, 0.0, 29), Tier::Uninformative);
+        assert_eq!(tier(Auc, 0.99, 0.0, MIN_DOCUMENTS), Tier::Established);
+        assert_eq!(tier(Auc, 0.99, 0.0, MIN_DOCUMENTS - 1), Tier::Uninformative);
     }
 
     #[test]
