@@ -1,10 +1,15 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { Text } from "@codemirror/state";
 import { describe, expect, it, vi } from "vitest";
+
+vi.unmock("@codemirror/state");
+
 import { analysisOf } from "../test/lovm";
 import type { EditorAnalysis } from "../lib/lovm/analysis";
 import LovmLine from "./LovmLine";
 
 const SENTENCES = ["One.", "Two.", "Three.", "Four.", "Five."];
+const doc = Text.of([SENTENCES.join(" ")]);
 const analysis = {
   ...analysisOf(SENTENCES.join(" "), SENTENCES, { 1: { badge: "stumble" }, 2: { badge: "great", tentative: true } }),
   positions: "editor",
@@ -12,32 +17,33 @@ const analysis = {
 
 function mount(current: number | null = 1) {
   const handlers = { onHover: vi.fn(), onGoTo: vi.fn(), onExplain: vi.fn() };
-  render(<LovmLine analysis={analysis} verdicts={analysis.verdicts} current={current} {...handlers} />);
+  render(<LovmLine analysis={analysis} doc={doc} verdicts={analysis.verdicts} current={current} {...handlers} />);
   const line = screen.getByRole("slider", { name: "Reader's line across the document" });
   line.getBoundingClientRect = () => ({ left: 0, width: 400 }) as DOMRect;
   return { line, ...handlers };
 }
 
 describe("LovmLine", () => {
-  it("has a point per sentence and says where the caret's sentence stands", () => {
+  it("has a point for each mark and the caret, and says where the caret's sentence stands", () => {
     const { line } = mount();
-    expect(line.querySelectorAll("[data-sentence]")).toHaveLength(5);
+    expect(line.querySelectorAll("[data-sentence]")).toHaveLength(2);
     expect(line).toHaveAttribute("aria-valuenow", "2");
-    expect(line).toHaveAttribute("aria-valuetext", "Sentence 2 of 5 · Stumble · losing the thread (-0.40)");
-    expect(screen.getByTestId("lovm-line-readout")).toHaveTextContent("Sentence 2 of 5 · Stumble");
+    expect(line).toHaveAttribute("aria-valuetext", "Sentence 2 of 5 · Stumble · losing the thread");
+    expect(screen.queryByTestId("lovm-line-readout")).not.toBeInTheDocument();
   });
 
   it("picks out the sentence pointed at, and goes to one clicked", () => {
     const { line, onHover, onGoTo, onExplain } = mount();
     fireEvent.pointerMove(line, { clientX: 205 });
     expect(onHover).toHaveBeenLastCalledWith(2);
-    expect(screen.getByTestId("lovm-line-readout")).toHaveTextContent("Sentence 3 of 5 · Great (tentative)");
+    expect(screen.getByTestId("lovm-line-readout")).toHaveTextContent("Three.Sentence 3 of 5 · Great (tentative)");
     fireEvent.click(line);
     expect(onGoTo).toHaveBeenCalledWith(2);
     fireEvent.doubleClick(line);
     expect(onExplain).toHaveBeenCalledWith(2);
     fireEvent.pointerLeave(line);
     expect(onHover).toHaveBeenLastCalledWith(null);
+    expect(screen.queryByTestId("lovm-line-readout")).not.toBeInTheDocument();
   });
 
   it("is moved along and opened from the keyboard", () => {

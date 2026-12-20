@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReaderState } from "../lib/lovm";
-import { stateChanges } from "./LovmReview";
+import { stateChanges } from "./LovmReaderState";
 
 const state = (patch: Partial<ReaderState>): ReaderState => ({
   paragraph: 0, position: 0, thesis: null, open_promises: [], unresolved: [], unknown_terms: [], audience: null,

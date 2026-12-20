@@ -1,0 +1,319 @@
+import { useCallback, useState, type ReactNode } from "react";
+import { ChevronRight } from "react-feather";
+import type { ReaderEvent, SentenceUnit, SignalStatus, TextSpan, Verdict } from "../lib/lovm";
+import { eventsOfSentence } from "../lib/lovm/analysis";
+import { BADGES, DISMISS_REASONS, TIERS, badgeLabel, detailOf, findingOf, isAboutWords } from "../lib/lovm/labels";
+import { errorMessage } from "../lib/lovm/session";
+import type { LovmAssistant } from "../hooks/useLovm";
+import { useGenerationStream, type GenerationStreamPhase } from "../hooks/useGenerationStream";
+import { api } from "../services";
+import { BadgeGlyph, LOVM_BUTTON, LOVM_FIELD, LOVM_HEADING, LOVM_PRIMARY, Passage } from "./LovmShared";
+import { PaneError } from "./PaneError";
+
+function Streamed({ phase, retry, waiting, failed }: {
+  phase: GenerationStreamPhase;
+  retry(): void;
+  waiting: string;
+  failed: string;
+}) {
+  if (phase.kind === "absent") return null;
+  if (phase.kind === "failed") {
+    return <PaneError title={failed} detail={phase.error} action={{ label: "Try again", onClick: retry }} />;
+  }
+  return (
+    <p aria-live="polite" className="whitespace-pre-wrap leading-relaxed text-[var(--text-main)]">
+      {phase.kind === "queued" ? <span className="italic text-[var(--text-dim)]">{waiting}</span> : phase.text}
+      {phase.kind === "streaming" && <span className="animate-pulse">▍</span>}
+    </p>
+  );
+}
+
+function standing(rank: number): string {
+  const share = Math.round(rank * 100);
+  return share >= 100 ? "the highest in this document" : `higher than ${share}% of this document`;
+}
+
+/** What a finding rests on, signal by signal. */
+function Evidence({ event, signals }: { event: ReaderEvent; signals: ReadonlyMap<string, SignalStatus> }) {
+  const sources = new Set(event.support.filter((support) => support.agrees).map((support) => support.source)).size;
+  return (
+    <div className="space-y-1 text-[10px] text-[var(--text-dim)]">
+      <p>{sources === 1 ? "1 source" : `${sources} sources agree`} · strength {Math.round(event.strength * 100)}%</p>
+      <ul className="space-y-1">
+        {event.support.map((support) => (
+          <li key={support.signal}>
+            <span className="text-[var(--text-muted)]">{signals.get(support.signal)?.claim ?? support.signal}</span>
+            {" "}
+            <span title={TIERS[support.tier].meaning}>({TIERS[support.tier].label.toLowerCase()})</span>
+            {": "}
+            {support.score.toFixed(2)}, {standing(support.rank)}
+            {!support.agrees && ", does not agree"}
+            {support.baseline !== null && (
+              <>
+                {", "}
+                {Math.abs(support.baseline).toFixed(1)} standard deviations {support.baseline < 0 ? "below" : "above"} your usual
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** One thing that happened to the reader, and why it is thought to have: in
+ *  words where a language model can give them, and the measurements. */
+export function Finding({ assistant, event, signals, leading = false }: {
+  assistant: LovmAssistant;
+  event: ReaderEvent;
+  signals: ReadonlyMap<string, SignalStatus>;
+  /** The one the mark was given for, which the card already names. */
+  leading?: boolean;
+}) {
+  const { session, snapshot, canWrite } = assistant;
+  const [open, setOpen] = useState(false);
+  const start = useCallback(
+    (requestId: string) => session.inOrder(() => api.lovmExplain(requestId, session.path, event.id)),
+    [session, event.id],
+  );
+  const { phase, retry } = useGenerationStream({
+    enabled: open && canWrite,
+    requestKey: event.id,
+    task: "event_explanation",
+    start,
+  });
+  const detail = detailOf(event);
+  const finding = findingOf(event, snapshot.doc.sliceString(event.span.start, event.span.end));
+
+  return (
+    <li className="space-y-1">
+      {!leading && (
+        <p className="text-[var(--text-main)]">
+          {finding}
+          {event.tentative && <span className="text-[var(--text-dim)]"> · tentative</span>}
+        </p>
+      )}
+      {detail && <p className="text-[var(--text-muted)] [overflow-wrap:anywhere]">{detail}</p>}
+      {event.related && <Passage assistant={assistant} span={event.related} />}
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`Why: ${finding}`}
+        onClick={() => setOpen((shown) => !shown)}
+        className="inline-flex items-center gap-1 text-[var(--text-dim)] hover:text-[var(--text-main)]"
+      >
+        <ChevronRight size={10} aria-hidden="true" className={open ? "rotate-90" : ""} />
+        Why
+      </button>
+      {open && (
+        <div className="space-y-1.5 border-l border-[var(--border-strong)] pl-2">
+          <Streamed phase={phase} retry={retry} waiting="Putting it into words…" failed="No explanation" />
+          <Evidence event={event} signals={signals} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The sentence with the words its findings are about picked out. */
+export function MarkedSentence({ text, start, words }: { text: string; start: number; words: TextSpan[] }) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const span of [...words].sort((a, b) => a.start - b.start)) {
+    const from = Math.max(at, span.start - start);
+    const to = Math.min(text.length, span.end - start);
+    if (from >= to) continue;
+    const picked = text.slice(from, to);
+    const lead = picked.length - picked.trimStart().length;
+    parts.push(text.slice(at, from + lead));
+    parts.push(
+      <mark
+        key={from}
+        className="bg-transparent font-medium text-[var(--text-main)] underline decoration-[var(--lovm-tone)] decoration-2 underline-offset-2"
+      >
+        {picked.trimStart()}
+      </mark>,
+    );
+    at = to;
+  }
+  parts.push(text.slice(at));
+  return <>{parts}</>;
+}
+
+function useRewrite({ session, snapshot, acceptRewrite }: LovmAssistant, sentence: SentenceUnit) {
+  const [original, setOriginal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const start = useCallback(
+    (requestId: string) => session.inOrder(() => api.lovmRetry(requestId, session.path, sentence.id)),
+    [session, sentence.id],
+  );
+  const { phase, retry } = useGenerationStream({
+    enabled: original !== null,
+    requestKey: `${sentence.id}:${original}`,
+    task: "sentence_retry",
+    start,
+  });
+  const rewrite = phase.kind === "done" ? phase.text.trim() : "";
+  return {
+    asked: original !== null,
+    phase,
+    retry,
+    rewrite,
+    refusal,
+    ask() {
+      setRefusal(null);
+      setOriginal(snapshot.doc.sliceString(sentence.span.start, sentence.span.end));
+      retry();
+    },
+    accept() {
+      const refused = acceptRewrite(sentence.id, original!, rewrite);
+      if (refused) setRefusal(refused);
+      else setOriginal(null);
+    },
+    drop: () => setOriginal(null),
+  };
+}
+
+function Dismissing({ badge, busy, onCancel, onDismiss }: {
+  badge: string;
+  busy: boolean;
+  onCancel(): void;
+  onDismiss(reason: string): void;
+}) {
+  const [reason, setReason] = useState("");
+  return (
+    <form
+      aria-label={`Dismiss ${badge}`}
+      className="space-y-1.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (reason.trim()) onDismiss(reason.trim());
+      }}
+    >
+      <h4 className={LOVM_HEADING}>Why it does not apply</h4>
+      <div className="flex flex-wrap gap-1.5">
+        {DISMISS_REASONS.map((common) => (
+          <button key={common} type="button" disabled={busy} onClick={() => onDismiss(common)} className={LOVM_BUTTON}>
+            {common}
+          </button>
+        ))}
+      </div>
+      <div className="flex gap-1.5">
+        <input
+          type="text"
+          aria-label="Another reason"
+          placeholder="Another reason…"
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          className={LOVM_FIELD}
+        />
+        {reason.trim()
+          ? <button type="submit" disabled={busy} className={LOVM_BUTTON}>Dismiss</button>
+          : <button type="button" onClick={onCancel} className={LOVM_BUTTON}>Cancel</button>}
+      </div>
+    </form>
+  );
+}
+
+/** A mark opened: what happened to the reader, at which words, and what can be
+ *  done about it. */
+export default function LovmMark({ assistant, sentence, verdict, signals, readOnly }: {
+  assistant: LovmAssistant;
+  sentence: SentenceUnit;
+  verdict: Verdict;
+  signals: ReadonlyMap<string, SignalStatus>;
+  readOnly: boolean;
+}) {
+  const { session, snapshot, settings, canWrite } = assistant;
+  const rewriting = useRewrite(assistant, sentence);
+  const [dismissing, setDismissing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const events = eventsOfSentence(snapshot.analysis!, sentence.id, settings.show_tentative);
+  const [lead] = events;
+  const textOf = ({ start, end }: TextSpan) => snapshot.doc.sliceString(start, end);
+  const { tone, meaning } = BADGES[verdict.badge];
+
+  const dismiss = (reason: string) => {
+    setBusy(true);
+    setError(null);
+    session.dismiss(sentence.id, verdict.badge, reason)
+      .catch((cause) => {
+        console.error("LOVM could not dismiss a badge:", cause);
+        setError(errorMessage(cause));
+      })
+      .finally(() => {
+        setBusy(false);
+        setDismissing(false);
+      });
+  };
+
+  return (
+    <div
+      className={`lovm-${tone} space-y-2 rounded-md border border-[var(--border-strong)] border-l-2 border-l-[var(--lovm-tone)] bg-[var(--bg-app)] p-2.5`}
+    >
+      <div className="flex gap-2">
+        <BadgeGlyph badge={verdict.badge} tentative={verdict.tentative} />
+        <div className="min-w-0">
+          <h3 className="text-xs font-medium leading-snug text-[var(--text-main)] [overflow-wrap:anywhere]">
+            {lead ? findingOf(lead, textOf(lead.span)) : meaning}
+          </h3>
+          <p title={meaning} className="text-[10px] text-[var(--text-dim)]">{badgeLabel(verdict.badge, verdict)}</p>
+        </div>
+      </div>
+      <p className="leading-relaxed text-[var(--text-muted)]">
+        <MarkedSentence
+          text={textOf(sentence.span)}
+          start={sentence.span.start}
+          words={events.filter((event) => isAboutWords(event.kind)).map((event) => event.span)}
+        />
+      </p>
+      {snapshot.edited.has(sentence.id) && (
+        <p className="text-[var(--text-dim)]">Edited since it was read. The reader gets to it when you pause.</p>
+      )}
+      <ul className="space-y-2">
+        {events.map((event) => (
+          <Finding key={event.id} assistant={assistant} event={event} signals={signals} leading={event === lead} />
+        ))}
+      </ul>
+
+      {rewriting.asked && (
+        <div className="space-y-1.5 rounded bg-[var(--bg-active)] p-2">
+          <h4 className={LOVM_HEADING}>Rewrite</h4>
+          <Streamed phase={rewriting.phase} retry={rewriting.retry} waiting="Rewriting…" failed="No rewrite" />
+          {rewriting.phase.kind === "done" && rewriting.rewrite === "" && (
+            <p className="text-[var(--text-muted)]">The model gave nothing back.</p>
+          )}
+          {rewriting.refusal && <p role="alert" className="text-[var(--accent-red)]">{rewriting.refusal}</p>}
+          <div className="flex flex-wrap gap-1.5">
+            {rewriting.rewrite !== "" && rewriting.refusal === null && (
+              <button type="button" onClick={rewriting.accept} className={LOVM_PRIMARY}>Use this</button>
+            )}
+            {rewriting.phase.kind === "done" && (
+              <button type="button" onClick={rewriting.ask} className={LOVM_BUTTON}>Another</button>
+            )}
+            <button type="button" onClick={rewriting.drop} className={LOVM_BUTTON}>Keep mine</button>
+          </div>
+        </div>
+      )}
+      {dismissing
+        ? (
+          <Dismissing
+            badge={BADGES[verdict.badge].label}
+            busy={busy}
+            onCancel={() => setDismissing(false)}
+            onDismiss={dismiss}
+          />
+        )
+        : !rewriting.asked && (
+          <div className="flex flex-wrap gap-1.5">
+            {canWrite && !readOnly && (
+              <button type="button" onClick={rewriting.ask} className={LOVM_BUTTON}>Suggest a rewrite</button>
+            )}
+            <button type="button" onClick={() => setDismissing(true)} className={LOVM_BUTTON}>Dismiss…</button>
+          </div>
+        )}
+      {error && <PaneError title="Could not dismiss the mark" detail={error} onDismiss={() => setError(null)} />}
+    </div>
+  );
+}

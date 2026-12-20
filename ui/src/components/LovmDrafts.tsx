@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { Badge, VerdictChange } from "../lib/lovm";
 import type { LovmAssistant } from "../hooks/useLovm";
+import { BADGES } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
-import { BadgeName, LOVM_BUTTON, LOVM_HEADING } from "./LovmSentence";
+import { BadgeGlyph, LOVM_BUTTON, LOVM_HEADING, LOVM_LINK } from "./LovmShared";
 import { PaneError } from "./PaneError";
 import { TextInputDialog } from "./TextInputDialog";
 
@@ -19,7 +20,9 @@ function Changes({ title, changes, assistant }: {
   assistant: LovmAssistant;
 }) {
   if (changes.length === 0) return null;
-  const name = (badge: Badge | null) => (badge ? <BadgeName badge={badge} /> : <span>Nothing marked</span>);
+  const name = (badge: Badge | null) => (badge
+    ? <span className="inline-flex items-center gap-1.5 text-[var(--text-main)]"><BadgeGlyph badge={badge} />{BADGES[badge].label}</span>
+    : <span>Nothing marked</span>);
   return (
     <section className="space-y-1">
       <h4 className={LOVM_HEADING}>{title} ({changes.length})</h4>
@@ -83,7 +86,7 @@ export default function LovmDrafts({ assistant }: { assistant: LovmAssistant }) 
       </button>
       {error && <PaneError {...error} onDismiss={() => setError(null)} />}
       {drafts.length === 0
-        ? <p className="text-[var(--text-muted)]">Save a version to see later what your edits changed for the reader.</p>
+        ? <p className="text-[var(--text-muted)]">Save the draft as it is now, and compare later to see which marks your edits cleared and which they added.</p>
         : (
           <ul className="space-y-1.5">
             {drafts.map((draft) => (
@@ -95,7 +98,7 @@ export default function LovmDrafts({ assistant }: { assistant: LovmAssistant }) 
                     type="button"
                     disabled={busy !== null}
                     aria-label={`Compare with ${draft.name}`}
-                    onClick={() => void run(`compare:${draft.id}`, "Could not compare the drafts", () => session.compareDraft(draft.id))}
+                    onClick={() => void run(`compare:${draft.id}`, "Could not compare the versions", () => session.compareDraft(draft.id))}
                     className={LOVM_BUTTON}
                   >
                     {busy === `compare:${draft.id}` ? "Comparing…" : "Compare"}
@@ -106,7 +109,7 @@ export default function LovmDrafts({ assistant }: { assistant: LovmAssistant }) 
                         <button
                           type="button"
                           disabled={busy !== null}
-                          onClick={() => void run(`delete:${draft.id}`, "Could not delete the draft", () => session.deleteDraft(draft.id))
+                          onClick={() => void run(`delete:${draft.id}`, "Could not delete the version", () => session.deleteDraft(draft.id))
                             .then(() => setDeleting(null))}
                           className={`${LOVM_BUTTON} text-[var(--accent-red)]`}
                         >
@@ -139,12 +142,12 @@ export default function LovmDrafts({ assistant }: { assistant: LovmAssistant }) 
             <button
               type="button"
               onClick={() => session.clearComparison()}
-              className="shrink-0 text-[var(--accent-blue)] hover:underline"
+              className={`shrink-0 ${LOVM_LINK}`}
             >
               Close
             </button>
           </div>
-          {same && <p className="text-[var(--text-muted)]">The same badges as then.</p>}
+          {same && <p className="text-[var(--text-muted)]">The same marks as then.</p>}
           <Changes title="Appeared" changes={comparison.appeared} assistant={assistant} />
           <Changes title="Cleared" changes={comparison.cleared} assistant={assistant} />
           <Changes title="Changed" changes={comparison.changed} assistant={assistant} />
@@ -155,11 +158,11 @@ export default function LovmDrafts({ assistant }: { assistant: LovmAssistant }) 
         open={naming}
         title="Save this version"
         label="Name"
-        initialValue={`Draft ${drafts.length + 1}`}
+        initialValue={`Version ${drafts.length + 1}`}
         confirmLabel="Save"
         busy={busy === "save"}
         onCancel={() => setNaming(false)}
-        onSubmit={(name) => void run("save", "Could not save the draft", () => session.saveDraft(name))
+        onSubmit={(name) => void run("save", "Could not save the version", () => session.saveDraft(name))
           .then(() => setNaming(false))}
       />
     </div>

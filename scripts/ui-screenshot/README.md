@@ -20,6 +20,10 @@ node scripts/ui-screenshot/shot.mjs http://127.0.0.1:4812/ /tmp/wilkes-shots/aft
 THEME=light node scripts/ui-screenshot/shot.mjs http://127.0.0.1:4812/ /tmp/wilkes-shots/light 900 notes.md
 ```
 
+For a panel beside the document rather than its top, shoot the whole window
+with `CLIP=full HEIGHT=900`, and use a `{"wait": "<expression>"}` step for
+anything a model has to finish first.
+
 `shot.mjs` writes `<prefix>-0.png`, `-1.png`, … (one after opening and one
 after each step) and prints the reader bar's height. Its header documents the
 steps it understands. To take a different part of the page, change the clip in

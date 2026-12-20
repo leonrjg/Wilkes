@@ -134,6 +134,15 @@ body,
   --lovm-tone: var(--text-muted);
 }
 
+/* The tint of a lens: one hue for the text it colours and for the scale that
+   names it in the bar. */
+:root {
+  --lovm-lens-hue: 139, 92, 246;
+}
+.lovm-lens-scale {
+  background: linear-gradient(to right, rgba(var(--lovm-lens-hue), 0.05), rgba(var(--lovm-lens-hue), 0.6));
+}
+
 * {
   scrollbar-color: var(--border-strong) var(--bg-sidebar);
   scrollbar-width: auto;

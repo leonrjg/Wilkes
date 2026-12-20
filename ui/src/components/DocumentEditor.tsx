@@ -35,6 +35,7 @@ interface Props {
   semanticReady: boolean;
   generationReady: boolean;
   onSaved?: () => void;
+  onOpenLovmSettings?: () => void;
 }
 
 export default function DocumentEditor({
@@ -44,6 +45,7 @@ export default function DocumentEditor({
   semanticReady,
   generationReady,
   onSaved,
+  onOpenLovmSettings,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -73,6 +75,7 @@ export default function DocumentEditor({
     caret: buffer?.cursor ?? 0,
     generationReady,
     readOnly,
+    onOpenSettings: onOpenLovmSettings ?? null,
   });
 
   useEffect(() => ensureBuffer(documentPath, content), [content, documentPath, ensureBuffer]);
@@ -388,7 +391,7 @@ export default function DocumentEditor({
         </button>
       </div>
       {lovm && <LovmBar assistant={lovm} />}
-      <div className="relative flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row">
         <div
           ref={containerRef}
           // Markdown takes the page's own background from the live preview, as

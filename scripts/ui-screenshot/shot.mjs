@@ -8,9 +8,11 @@
 //   {"click": "<aria-label>"}   click the element with that aria-label
 //   {"hover": "<aria-label>"}   dispatch mouseover on it
 //   {"js": "<expression>"}      evaluate in the page
+//   {"wait": "<expression>"}    until it is truthy in the page, for up to 90 s
 // It also prints the reader bar's height after each shot.
 //
-// THEME=light|dark forces the theme. Needs Node 22+ (built-in WebSocket)
+// THEME=light|dark forces the theme. CLIP=full shoots the whole window rather
+// than the top of the document, HEIGHT=<px> tall (800 unless set). Needs Node 22+ (built-in WebSocket)
 // and Google Chrome in /Applications. See README.md for serving and seeding.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -23,11 +25,12 @@ if (!url || !out || !width || !fileName) {
   process.exit(2);
 }
 const steps = stepsJson ? JSON.parse(stepsJson) : [];
+const height = Number(process.env.HEIGHT ?? 800);
 const port = 9300 + Math.floor(Math.random() * 500);
 const profile = mkdtempSync(join(tmpdir(), "wilkes-shot-"));
 const chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [
   "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-  `--window-size=${width},800`, "--hide-scrollbars", "about:blank",
+  `--window-size=${width},${height}`, "--hide-scrollbars", "about:blank",
 ], { stdio: "ignore" });
 // Chrome keeps writing its profile until it has exited.
 const finish = async (code) => {
@@ -59,7 +62,7 @@ const send = (method, params = {}) => new Promise((r) => {
 const evalJs = async (expression) =>
   (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
 
-await send("Emulation.setDeviceMetricsOverride", { width: Number(width), height: 800, deviceScaleFactor: 2, mobile: false });
+await send("Emulation.setDeviceMetricsOverride", { width: Number(width), height, deviceScaleFactor: 2, mobile: false });
 await send("Page.enable");
 await send("Page.navigate", { url });
 await sleep(3000);
@@ -92,12 +95,15 @@ const shoot = async () => {
     return { x: r.x, y: Math.max(0, r.y - 110), w: r.width, h: 150 };
   })()`);
   const { result } = await send("Page.captureScreenshot", {
-    format: "png", clip: { x: rect.x, y: rect.y, width: rect.w, height: rect.h, scale: 1 },
+    format: "png",
+    ...(process.env.CLIP === "full"
+      ? {}
+      : { clip: { x: rect.x, y: rect.y, width: rect.w, height: rect.h, scale: 1 } }),
   });
   const file = `${out}-${n++}.png`;
   writeFileSync(file, Buffer.from(result.data, "base64"));
-  const height = await evalJs(`document.querySelector('[role=tabpanel]').previousElementSibling.getBoundingClientRect().height`);
-  console.log(`${file}: reader bar ${height}px`);
+  const barHeight = await evalJs(`document.querySelector('[role=tabpanel]').previousElementSibling.getBoundingClientRect().height`);
+  console.log(`${file}: reader bar ${barHeight}px`);
 };
 await shoot();
 for (const step of steps) {
@@ -107,6 +113,13 @@ for (const step of steps) {
   }
   if (step.hover) await evalJs(`document.querySelector('[aria-label=${JSON.stringify(step.hover)}]')?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))`);
   if (step.js) await evalJs(step.js);
+  if (step.wait) {
+    const until = Date.now() + 90_000;
+    while (!(await evalJs(step.wait))) {
+      if (Date.now() > until) { console.error(`gave up waiting for ${step.wait}`); await shoot(); await finish(1); }
+      await sleep(150);
+    }
+  }
   await sleep(800);
   await shoot();
 }

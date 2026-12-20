@@ -1,206 +1,195 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown } from "react-feather";
+import { ChevronDown, ChevronUp, X } from "react-feather";
 import type { Lens, LensAvailability } from "../lib/lovm";
-import { lensLabel, TONE_AXES } from "../lib/lovm/labels";
+import { LENS_OBSTACLES, TONE_AXES } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
-import type { LovmAssistant, LovmPanelTab } from "../hooks/useLovm";
+import type { LovmAssistant } from "../hooks/useLovm";
 import LovmLine from "./LovmLine";
+import { LOVM_HEADING, LOVM_LINK } from "./LovmShared";
 import { PaneError } from "./PaneError";
 
-const BUTTON = "rounded border border-[var(--border-main)] px-1.5 py-0.5 text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-40";
-const PRESSED = "aria-pressed:bg-[var(--bg-active)] aria-pressed:text-[var(--text-main)]";
+const BUTTON = "inline-flex items-center gap-1 rounded border border-[var(--border-main)] px-1.5 py-0.5 text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-40 aria-pressed:bg-[var(--bg-active)] aria-pressed:text-[var(--text-main)]";
+const STEP = "rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] disabled:opacity-40";
 
-const TABS: { tab: LovmPanelTab; label: string; title: string }[] = [
-  { tab: "sentence", label: "Explain", title: "Explain the sentence at the caret (⌘⇧E)" },
-  { tab: "review", label: "Review", title: "Walk through the sentences that changed what the reader holds (⌘⇧. and ⌘⇧,)" },
-  { tab: "brief", label: "Brief", title: "The thesis, audience, tone, outline and notes the draft is read against" },
-  { tab: "drafts", label: "Drafts", title: "Save this version and compare with earlier ones" },
-];
+const DEPENDENCY_LABEL = "What this sentence rests on";
 
-function lensValue(lens: Lens | null): string {
-  if (!lens) return "";
-  return lens.kind === "tone" ? `tone:${lens.axis}` : lens.kind;
+function lensName(lens: Lens): string {
+  if (lens.kind === "predictability") return "Predictability";
+  if (lens.kind === "dependency") return DEPENDENCY_LABEL;
+  return TONE_AXES.find(({ axis }) => axis === lens.axis)?.label ?? lens.axis;
 }
 
-function readingStatus({ snapshot, verdicts }: LovmAssistant): string {
+/** What the reader is doing, when that is not waiting for the writer. */
+function activity({ snapshot }: LovmAssistant): string | null {
   const { status, analysis, revision } = snapshot;
-  if (status === "failed") return "Not read";
+  if (status === "failed") return null;
   if (status === "opening" || !analysis) return "Reading…";
   if (analysis.revision < revision || analysis.running.some((cadence) => cadence !== "idle")) return "Reading…";
-  if (analysis.running.length > 0) return "Reading closely…";
-  return verdicts.length === 1 ? "1 sentence marked" : `${verdicts.length} sentences marked`;
+  return analysis.running.length > 0 ? "Reading closely…" : null;
 }
 
 /** What the last reading changed about the one before it. */
-function readingChange({ snapshot }: LovmAssistant): string | null {
+function readingChange({ snapshot }: LovmAssistant): string | undefined {
   const analysis = snapshot.analysis;
-  if (!analysis) return null;
+  if (!analysis) return undefined;
   const parts = [
     analysis.established.length > 0 && `${analysis.established.length} new`,
     analysis.revised.length > 0 && `${analysis.revised.length} revised`,
     analysis.withdrawn.length > 0 && `${analysis.withdrawn.length} resolved`,
   ].filter(Boolean);
-  return parts.length > 0 ? parts.join(" · ") : null;
+  return parts.length > 0 ? `Since the last reading: ${parts.join(", ")}` : undefined;
 }
 
-/** The strip between the editor's own toolbar and the text: the line across
- *  the piece, and everything the assistant can be asked for. */
+/** How the draft stands, and the way through its marks. */
+function Status({ assistant }: { assistant: LovmAssistant }) {
+  const { snapshot, verdicts, measurement, remarks } = assistant;
+  const working = activity(assistant);
+  const { running, trust } = measurement;
+  const marks = snapshot.analysis && (trust === "measured" || verdicts.length > 0)
+    ? verdicts.length === 1 ? "1 mark" : `${verdicts.length || "No"} marks`
+    : null;
+  const doing = running
+    ? `Measuring the reader${running.total > 0 ? `, ${running.done} of ${running.total}` : "…"}`
+    : working
+      ?? (remarks.enabled && remarks.waiting > 0 && !remarks.error
+        ? remarks.waiting === 1 ? "1 remark to write" : `${remarks.waiting} remarks to write`
+        : null);
+  return (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {snapshot.status === "failed" && <span className="text-[var(--text-muted)]">Not read</span>}
+      {marks && <span title={readingChange(assistant)} className="font-medium text-[var(--text-main)]">{marks}</span>}
+      {verdicts.length > 0 && (
+        <span className="flex">
+          <button type="button" aria-label="Previous mark" title="Previous mark (⌘⇧,)" onClick={() => assistant.step(-1)} className={STEP}>
+            <ChevronUp size={12} />
+          </button>
+          <button type="button" aria-label="Next mark" title="Next mark (⌘⇧.)" onClick={() => assistant.step(1)} className={STEP}>
+            <ChevronDown size={12} />
+          </button>
+        </span>
+      )}
+      {doing && (
+        <span className="flex items-center gap-1.5 text-[var(--text-dim)]">
+          <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent-blue)]" />
+          {doing}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Said in the line's place when the reader cannot mark anything: a draft with
+ *  no marks would otherwise look like a good one. */
+function Untrusted({ assistant }: { assistant: LovmAssistant }) {
+  const { measurement: { trust, running }, openSettings } = assistant;
+  return (
+    <p role="note" className="min-w-0 text-[var(--text-muted)]">
+      {trust === "unmeasured"
+        ? running
+          ? "Marks appear once the reader has been measured."
+          : "The reader marks nothing until it has been measured on these models."
+        : "No signal is reliable enough on these models to mark anything."}
+      {openSettings && !running && (
+        <>
+          {" "}
+          <button type="button" onClick={openSettings} className={LOVM_LINK}>
+            {trust === "unmeasured" ? "Measure it in Settings" : "Open Settings"}
+          </button>
+        </>
+      )}
+    </p>
+  );
+}
+
+/** The strip between the editor's own toolbar and the text: how the draft
+ *  stands, the line across it, and what to show in the text. Everything there
+ *  is to say is in the panel it opens. */
 export default function LovmBar({ assistant }: { assistant: LovmAssistant }) {
-  const { session, snapshot, verdicts, current, panel, remarks, settings } = assistant;
+  const { session, snapshot, verdicts, current, panel, remarks, measurement } = assistant;
   const { analysis, lens } = snapshot;
-  const [viewOpen, setViewOpen] = useState(false);
   const [idleError, setIdleError] = useState<string | null>(null);
-  const viewRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!viewOpen) return;
-    const close = (event: PointerEvent) => {
-      if (!viewRef.current?.contains(event.target as Node)) setViewOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, [viewOpen]);
-
-  const chooseLens = (value: string) => {
-    if (value === "") session.setLens(null);
-    else if (value === "predictability") session.setLens({ kind: "predictability" });
-    else if (value === "dependency") {
-      if (current) session.setLens({ kind: "dependency", sentence: current.id });
-    } else session.setLens({ kind: "tone", axis: value.slice("tone:".length) });
+  const readClosely = () => {
+    setIdleError(null);
+    session.runIdle().catch((cause) => {
+      console.error("LOVM could not read closely:", cause);
+      setIdleError(`Could not read closely: ${errorMessage(cause)}`);
+    });
   };
 
   const error = snapshot.error ?? assistant.settingsError ?? idleError
     ?? (remarks.error && `Could not write a remark: ${remarks.error}`);
-  const change = readingChange(assistant);
+  const untrusted = verdicts.length === 0
+    && (measurement.trust === "unmeasured" || measurement.trust === "unreliable");
+  const failures = analysis?.failures.length ?? 0;
 
   return (
     <section
       aria-label="Reader"
-      className="border-b border-[var(--border-main)] bg-[var(--bg-header)] text-[10px]"
+      className="relative border-b border-[var(--border-main)] bg-[var(--bg-header)] px-2 py-1 text-[10px]"
     >
-      {analysis && (
-        <LovmLine
-          analysis={analysis}
-          verdicts={verdicts}
-          current={current?.id ?? null}
-          onHover={assistant.setHovered}
-          onGoTo={assistant.goToSentence}
-          onExplain={(sentence) => {
-            assistant.goToSentence(sentence);
-            assistant.openPanel("sentence");
-          }}
-        />
-      )}
-      <div className="relative flex flex-wrap items-center gap-1.5 px-2 pb-1.5 pt-1">
-        <span className="text-[var(--text-muted)]">{readingStatus(assistant)}</span>
-        {change && <span className="text-[var(--text-dim)]">{change}</span>}
-        {analysis && analysis.failures.length > 0 && (
-          <button
-            type="button"
-            onClick={() => assistant.openPanel("review")}
-            title={analysis.failures.map((failure) => `${failure.signal}: ${failure.message}`).join("\n")}
-            className="text-[var(--accent-amber)] underline"
-          >
-            {analysis.failures.length === 1 ? "1 signal failed" : `${analysis.failures.length} signals failed`}
-          </button>
-        )}
-        {remarks.enabled && remarks.waiting > 0 && !remarks.error && (
-          <span className="text-[var(--text-dim)]">
-            {remarks.waiting === 1 ? "1 remark to write" : `${remarks.waiting} remarks to write`}
-          </span>
-        )}
-        {snapshot.lensWaiting && <span className="text-[var(--text-dim)]">Tint follows the next reading</span>}
-        <span className="flex-1" />
-        <label className="relative">
-          <select
-            aria-label="Tint the text by"
-            value={lensValue(lens)}
-            disabled={!analysis}
-            onChange={(event) => chooseLens(event.target.value)}
-            className="appearance-none rounded border border-[var(--border-main)] bg-[var(--bg-app)] py-0.5 pl-1.5 pr-5 text-[var(--text-muted)]"
-          >
-            <option value="">No lens</option>
-            {analysis && (
-              <>
-                <LensOption value="predictability" label="Predictability" availability={analysis.lenses.predictability} />
-                {TONE_AXES.map(({ axis, label }) => (
-                  <LensOption key={axis} value={`tone:${axis}`} label={label} availability={analysis.lenses.tone[axis]} />
-                ))}
-                <LensOption
-                  value="dependency"
-                  label="What this sentence rests on"
-                  availability={analysis.lenses.dependency}
-                  disabled={!current && lens?.kind !== "dependency"}
-                />
-              </>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Status assistant={assistant} />
+        <div className="order-last min-w-0 basis-full px-1 @xl:order-none @xl:flex-1 @xl:basis-0">
+          {untrusted
+            ? <Untrusted assistant={assistant} />
+            : analysis && (
+              <LovmLine
+                analysis={analysis}
+                doc={snapshot.doc}
+                verdicts={verdicts}
+                current={current?.id ?? null}
+                onHover={assistant.setHovered}
+                onGoTo={assistant.goToSentence}
+                onExplain={(sentence) => {
+                  assistant.goToSentence(sentence);
+                  assistant.openPanel("marks");
+                }}
+              />
             )}
-          </select>
-          <ChevronDown size={10} className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2" />
-        </label>
-        <div
-          ref={viewRef}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && viewOpen) {
-              event.stopPropagation();
-              setViewOpen(false);
-            }
-          }}
-        >
-          <button
-            type="button"
-            aria-expanded={viewOpen}
-            onClick={() => setViewOpen((open) => !open)}
-            className={`${BUTTON} inline-flex items-center gap-1`}
-          >
-            Show <ChevronDown size={10} />
-          </button>
-          {viewOpen && (
-            // Hung from the row: its button can end up anywhere on it.
-            <div className="absolute right-2 top-full z-30 w-56 space-y-1.5 rounded border border-[var(--border-main)] bg-[var(--bg-sidebar)] p-2 shadow-xl">
-              <Toggle
-                label="Tentative signals"
-                checked={settings.show_tentative}
-                onChange={assistant.setShowTentative}
-              />
-              {assistant.canWrite && (
-                <Toggle label="Remarks in the margin" checked={remarks.enabled} onChange={remarks.setEnabled} />
-              )}
-              <Toggle
-                label="What the reader expects next"
-                checked={assistant.showExpected}
-                onChange={assistant.setShowExpected}
-              />
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {failures > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                assistant.setShowFailures(true);
+                assistant.openPanel("marks");
+              }}
+              title={analysis!.failures.map((failure) => `${failure.signal}: ${failure.message}`).join("\n")}
+              className="text-[var(--accent-amber)] hover:underline"
+            >
+              {failures === 1 ? "1 check failed" : `${failures} checks failed`}
+            </button>
+          )}
+          {lens && (
+            <span className="inline-flex items-center gap-1.5 rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-1.5 py-0.5 text-[var(--text-main)]">
+              <span aria-hidden="true" className="lovm-lens-scale h-2 w-6 rounded-sm" />
+              <span title="The stronger the tint, the more of it, compared with the rest of the document">
+                {lensName(lens)}
+                {snapshot.lensWaiting && <span className="text-[var(--text-dim)]"> · with the next reading</span>}
+              </span>
               <button
                 type="button"
-                disabled={snapshot.status !== "open"}
-                title="Run the slow checks now: what each paragraph is for, and what it rests on"
-                onClick={() => {
-                  setViewOpen(false);
-                  setIdleError(null);
-                  session.runIdle().catch((cause) => {
-                    console.error("LOVM could not read closely:", cause);
-                    setIdleError(`Could not read closely: ${errorMessage(cause)}`);
-                  });
-                }}
-                className={`${BUTTON} w-full`}
+                aria-label="Remove the tint"
+                onClick={() => session.setLens(null)}
+                className="text-[var(--text-dim)] hover:text-[var(--text-main)]"
               >
-                Read closely now
+                <X size={10} />
               </button>
-            </div>
+            </span>
           )}
-        </div>
-        {TABS.map(({ tab, label, title }) => (
+          <ViewMenu assistant={assistant} onReadClosely={readClosely} />
           <button
-            key={tab}
             type="button"
-            title={title}
-            aria-pressed={panel === tab}
-            onClick={() => (panel === tab ? assistant.closePanel() : assistant.openPanel(tab))}
-            className={`${BUTTON} ${PRESSED}`}
+            title="What happened to the reader, and what to do about it (⌘⇧E)"
+            aria-pressed={panel !== null}
+            onClick={() => (panel === null ? assistant.openPanel("marks") : assistant.closePanel())}
+            className={BUTTON}
           >
-            {label}
+            Review
           </button>
-        ))}
+        </div>
       </div>
       {error && (
         <PaneError
@@ -208,23 +197,121 @@ export default function LovmBar({ assistant }: { assistant: LovmAssistant }) {
           action={snapshot.error || remarks.error
             ? { label: "Try again", onClick: () => (snapshot.error ? session.retry() : remarks.retry()) }
             : undefined}
-          className="mx-2 mb-1.5"
+          className="my-1"
         />
       )}
     </section>
   );
 }
 
-function LensOption({ value, label, availability, disabled = false }: {
-  value: string;
-  label: string;
-  availability: LensAvailability;
-  disabled?: boolean;
-}) {
+/** What is drawn in the text besides the marks themselves. */
+function ViewMenu({ assistant, onReadClosely }: { assistant: LovmAssistant; onReadClosely(): void }) {
+  const { session, snapshot, settings, remarks, current } = assistant;
+  const { analysis, lens } = snapshot;
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
+
+  const tint = (label: string, choice: Lens | null, availability: LensAvailability = "ready", needsSentence = false) => {
+    const obstacle = LENS_OBSTACLES[availability] ?? (needsSentence && !current ? "Put the caret in a sentence" : null);
+    return (
+      <label
+        key={label}
+        className={`flex items-baseline gap-2 ${obstacle ? "text-[var(--text-dim)]" : "cursor-pointer text-[var(--text-main)]"}`}
+      >
+        <input
+          type="radio"
+          name="lovm-tint"
+          aria-label={label}
+          checked={choice === null ? lens === null : lens !== null && lensName(lens) === label}
+          disabled={obstacle !== null}
+          onChange={() => session.setLens(choice)}
+          className="h-3 w-3 shrink-0 translate-y-0.5 accent-[var(--accent-blue)]"
+        />
+        <span className="min-w-0">
+          {label}
+          {obstacle && <span className="block text-[10px]">{obstacle}</span>}
+        </span>
+      </label>
+    );
+  };
+
   return (
-    <option value={value} disabled={disabled || availability !== "ready"}>
-      {lensLabel(label, availability)}
-    </option>
+    <div
+      ref={ref}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.stopPropagation();
+        setOpen(false);
+        button.current?.focus();
+      }}
+    >
+      <button ref={button} type="button" aria-expanded={open} onClick={() => setOpen((shown) => !shown)} className={BUTTON}>
+        View <ChevronDown size={10} aria-hidden="true" />
+      </button>
+      {open && (
+        // Hung from the bar: its button can end up anywhere along it.
+        <div className="absolute right-2 top-full z-40 mt-1 max-h-[60vh] w-60 space-y-2.5 overflow-y-auto rounded-md border border-[var(--border-main)] bg-[var(--bg-sidebar)] p-2.5 text-[11px] shadow-xl">
+          <fieldset className="space-y-1.5">
+            <legend className={`mb-1 ${LOVM_HEADING}`}>In the text</legend>
+            <Toggle label="Tentative marks" checked={settings.show_tentative} onChange={assistant.setShowTentative} />
+            {assistant.canWrite && (
+              <Toggle label="The reader's remarks" checked={remarks.enabled} onChange={remarks.setEnabled} />
+            )}
+            <Toggle label="What the reader expects next" checked={assistant.showExpected} onChange={assistant.setShowExpected} />
+          </fieldset>
+          {analysis && (
+            <fieldset className="space-y-1.5">
+              <legend className={`mb-1 ${LOVM_HEADING}`}>Tint the text by</legend>
+              {tint("Nothing", null)}
+              {tint("Predictability", { kind: "predictability" }, analysis.lenses.predictability)}
+              {TONE_AXES.map(({ axis, label }) => tint(label, { kind: "tone", axis }, analysis.lenses.tone[axis]))}
+              {tint(
+                DEPENDENCY_LABEL,
+                { kind: "dependency", sentence: current?.id ?? -1 },
+                analysis.lenses.dependency,
+                lens?.kind !== "dependency",
+              )}
+            </fieldset>
+          )}
+          <div className="space-y-1.5 border-t border-[var(--border-main)] pt-2">
+            <button
+              type="button"
+              disabled={snapshot.status !== "open"}
+              title="Run the slow checks now: what each paragraph is for, and what it rests on"
+              onClick={() => {
+                setOpen(false);
+                onReadClosely();
+              }}
+              className={`block ${LOVM_LINK}`}
+            >
+              Read closely now
+            </button>
+            {assistant.openSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  assistant.openSettings!();
+                }}
+                className={`block ${LOVM_LINK}`}
+              >
+                LOVM settings…
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

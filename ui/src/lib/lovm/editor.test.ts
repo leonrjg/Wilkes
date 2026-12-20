@@ -125,11 +125,24 @@ describe("the editor's marks", () => {
     expect(host.explain).toHaveBeenCalledTimes(2);
   });
 
+  it("underlines the words a mark is about, and not the space before them", () => {
+    const at = Array.from("# One 😀 thing.\n\nTwo").length;
+    const snapshot = snapshotOf({
+      0: { badge: "filler", kind: "filler" },
+      1: { badge: "stumble", event: { span: { start: at, end: at + " **bold**".length }, detail: "expected: red" } },
+    });
+    const { words, badges } = marksOf(snapshot, { tentative: true, remarks: false });
+    expect(words.map(({ span }) => TEXT.slice(span.start, span.end))).toEqual(["**bold**"]);
+    expect(badges.map(({ finding }) => finding)).toEqual([
+      "This restates the sentence before it", "The reader did not expect “**bold**”",
+    ]);
+  });
+
   it("tints by a lens and picks out the sentences in focus", () => {
     const { view } = mount();
     view.dispatch({
       effects: [
-        setLovmMarks.of({ badges: [], lens: [{ span: { start: 2, end: 5 }, value: 0.5 }] }),
+        setLovmMarks.of({ badges: [], words: [], lens: [{ span: { start: 2, end: 5 }, value: 0.5 }] }),
         setLovmFocus.of({ current: { start: 16, end: 20 }, hovered: { start: 36, end: 42 } }),
       ],
     });

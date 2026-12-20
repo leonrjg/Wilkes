@@ -1271,6 +1271,7 @@ export default function App() {
           <PreviewPane
             onOpenFolder={openFolderAction}
             onOpenSemanticSettings={() => openSettings("semantic-models")}
+            onOpenLovmSettings={() => openSettings("lovm")}
           />
         </div>
 

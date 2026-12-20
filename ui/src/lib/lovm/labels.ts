@@ -1,4 +1,4 @@
-import type { Badge, Cadence, EventKind, LensAvailability, ReaderEngine, ReaderOperation, Tier } from "../lovm";
+import type { Badge, Cadence, EventKind, LensAvailability, ReaderEngine, ReaderEvent, ReaderOperation, Tier } from "../lovm";
 
 /** Whether a verdict is something to keep, to look at, to fix, or only to know. */
 export type Tone = "good" | "caution" | "problem" | "neutral";
@@ -24,34 +24,34 @@ export const BADGES: Record<Badge, { symbol: string; label: string; meaning: str
 };
 
 export const EVENTS: Record<EventKind, string> = {
-  predictable_run: "Predictable run",
-  surprisal_spike: "Unexpected word",
+  predictable_run: "Anyone would have written this",
+  surprisal_spike: "Unexpected words",
   ambiguous_reference: "Unclear what this refers to",
   unfamiliar_term: "Unfamiliar term",
-  promise_opened: "Promise opened",
-  promise_delivered: "Promise delivered",
-  promise_dangling: "Promise never delivered",
-  thesis_drift: "Far from the thesis",
-  flow_break: "Rough transition",
+  promise_opened: "The reader now expects something from you",
+  promise_delivered: "This delivers something promised earlier",
+  promise_dangling: "Promised here and never delivered",
+  thesis_drift: "This is far from the thesis",
+  flow_break: "The transition here is rough",
   unused_paragraph: "Nothing later rests on this",
-  redundancy: "Repeats an earlier passage",
-  filler: "Restates the sentence before",
-  hedged: "Hedged",
-  voice_shift: "Different voice",
-  doubt: "Doubtful claim",
+  redundancy: "The reader has read this already",
+  filler: "This restates the sentence before it",
+  hedged: "The claim backs away from itself",
+  voice_shift: "This does not sound like the rest",
+  doubt: "The reader doubts this claim",
   uncovered_claim: "Nothing in the library covers this claim",
   unused_note: "A note is not used",
-  depended_on: "Later text rests on this",
-  thesis_jump: "The thesis becomes clear",
+  depended_on: "Later text rests on this, and it was not expected",
+  thesis_jump: "Here the reader works out your thesis",
   ending_off_topic: "The ending leaves the opening's subject",
   ending_disagrees: "The ending disagrees with the thesis",
 };
 
 export const TIERS: Record<Tier, { label: string; meaning: string }> = {
-  established: { label: "Established", meaning: "Raises a badge on its own." },
-  tentative: { label: "Tentative", meaning: "Raises a badge marked tentative." },
-  corroborating: { label: "Corroborating", meaning: "Only strengthens or weakens what another signal raised." },
-  uninformative: { label: "Uninformative", meaning: "Not used." },
+  established: { label: "Established", meaning: "Trusted on its own." },
+  tentative: { label: "Tentative", meaning: "Right often enough to show. Its marks are outlined, and can be hidden." },
+  corroborating: { label: "Corroborating", meaning: "Only strengthens or weakens what another signal found." },
+  uninformative: { label: "Uninformative", meaning: "Did no better than chance on these models, so it is not used." },
 };
 
 export const CADENCES: Record<Cadence, string> = {
@@ -77,12 +77,38 @@ export const OPERATIONS: Record<ReaderOperation, string> = {
   prefix_reuse: "fast re-reading",
 };
 
-/** A lens in the menu, with what keeps it from being chosen. */
-export function lensLabel(label: string, availability: LensAvailability): string {
-  if (availability === "unmeasured") return `${label} (measure the signals in Settings first)`;
-  if (availability === "unsupported") return `${label} (not with this reader)`;
-  return label;
+/** What keeps a lens from being chosen. */
+export const LENS_OBSTACLES: Record<LensAvailability, string | null> = {
+  ready: null,
+  unmeasured: "Measure the signals first",
+  unsupported: "Not with this reader",
+};
+
+/** The kinds that point at words rather than at a whole sentence or
+ *  paragraph, and what is said of those words. */
+const ABOUT_WORDS: Partial<Record<EventKind, (words: string) => string>> = {
+  unfamiliar_term: (words) => `The reader does not know ${words}`,
+  surprisal_spike: (words) => `The reader did not expect ${words}`,
+  ambiguous_reference: (words) => `${words} could stand for more than one thing`,
+};
+
+export const isAboutWords = (kind: EventKind): boolean => kind in ABOUT_WORDS;
+
+/** What happened to the reader, with the words it happened at: the first thing
+ *  a writer is told. `words` is the text of the event's own span. */
+export function findingOf(event: Pick<ReaderEvent, "kind">, words: string): string {
+  return ABOUT_WORDS[event.kind]?.(`“${words.trim()}”`) ?? EVENTS[event.kind];
 }
+
+/** What an event's detail adds to its finding, if it does: a term's is the
+ *  term, which the finding already quotes. */
+export function detailOf({ kind, detail }: Pick<ReaderEvent, "kind" | "detail">): string | null {
+  if (!detail || kind === "unfamiliar_term") return null;
+  return detail.charAt(0).toUpperCase() + detail.slice(1);
+}
+
+/** The reasons a mark is most often wrong, for dismissing it without typing. */
+export const DISMISS_REASONS = ["I meant it", "My readers will follow", "The reader is wrong"];
 
 /** What a badge is announced as. */
 export function badgeLabel(badge: Badge, marks: { tentative: boolean; provisional: boolean }): string {

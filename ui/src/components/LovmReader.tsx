@@ -263,7 +263,10 @@ export default function LovmReader({ api, settings, models, status: machine, ins
           type="button"
           disabled={busy || !selected}
           onClick={act}
-          className="w-full rounded-lg bg-[var(--accent-blue)] py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[var(--accent-blue-hover)] active:scale-[0.98] disabled:opacity-50"
+          // The one in use needs nothing done to it.
+          className={current && ready
+            ? "w-full rounded-lg border border-[var(--border-main)] py-1.5 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] disabled:opacity-50"
+            : "w-full rounded-lg bg-[var(--accent-blue)] py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[var(--accent-blue-hover)] active:scale-[0.98] disabled:opacity-50"}
         >
           {action}
         </button>

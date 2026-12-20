@@ -95,6 +95,8 @@ describe("LovmSettingsPanel", () => {
     return result;
   };
 
+  const unfold = (name: string) => fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`), expanded: false }));
+
   it("asks nothing of the backend while it is hidden", async () => {
     await mount(SETTINGS, false);
     for (const ask of ["listReaderModels", "lovmStatus", "lovmDictionaries", "lovmSignals", "getEmbedderCapabilities"]) {
@@ -104,8 +106,10 @@ describe("LovmSettingsPanel", () => {
 
   it("switches reading on, and says what is missing for the rest", async () => {
     await mount();
-    expect(screen.getByText(/Not ready\. No voice shifts/)).toBeInTheDocument();
-    expect(screen.getByText(/No explanations, remarks or rewrites/)).toBeInTheDocument();
+    const extras = within(screen.getByRole("list", { name: "Models that add to it" }));
+    expect(extras.getByText("Embedding model").closest("li")).toHaveTextContent("Ready");
+    expect(extras.getByText("Style embedder").closest("li")).toHaveTextContent("Optional. Choose one under Voice, below.");
+    expect(extras.getByText("Language model").closest("li")).toHaveTextContent("Optional. Choose one under Generation, LLMs.");
     await act(async () => fireEvent.click(screen.getByLabelText("Read my drafts while I edit them")));
     expect(onUpdateSettings).toHaveBeenCalledWith({ lovm: { ...SETTINGS.lovm, enabled: true } });
   });
@@ -222,7 +226,8 @@ describe("LovmSettingsPanel", () => {
 
   it("downloads a dictionary and shows what it is, with its fit once measured", async () => {
     await mount({ ...SETTINGS, reader: { ...SETTINGS.reader, enabled: true, model: "org/reader" } });
-    expect(screen.getByText("500 MB · Apache-2.0 · org/sae")).toBeInTheDocument();
+    unfold("Feature dictionary");
+    expect(screen.getByText("500 MB · Apache-2.0 · org/sae")).toBeVisible();
     expect(screen.getByText(/Trained on org\/other, not on your reader org\/reader/)).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Dictionary" })).toBeDisabled();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Download Dictionary" })));
@@ -238,6 +243,7 @@ describe("LovmSettingsPanel", () => {
 
   it("fills the style slot after its download, and not with a model of unknown width", async () => {
     await mount();
+    unfold("Voice");
     fireEvent.click(screen.getByRole("button", { name: /Custom/ }));
     expect(screen.getByRole("button", { name: "Use for voice" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /^Style/ }));
@@ -254,6 +260,7 @@ describe("LovmSettingsPanel", () => {
   it("chooses the writer's earlier documents from the library", async () => {
     useSettingsStore.setState({ fileList: [{ path: "/w/essay.md", title: "My essay" }, { path: "/w/old.md" }] as never });
     await mount();
+    unfold("Your earlier writing 1 document");
     fireEvent.change(screen.getByLabelText("Find a document you wrote"), { target: { value: "essay" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "My essay" })));
     expect(onUpdateSettings).toHaveBeenLastCalledWith({ lovm: { ...SETTINGS.lovm, baseline: ["/w/old.md", "/w/essay.md"] } });
@@ -261,21 +268,57 @@ describe("LovmSettingsPanel", () => {
     expect(onUpdateSettings).toHaveBeenLastCalledWith({ lovm: { ...SETTINGS.lovm, baseline: [] } });
   });
 
-  it("lists every signal with its claim, score, tier and what it lacks", async () => {
+  it("groups the signals by what they are worth, with their scores and what they lack", async () => {
     await mount();
-    const row = (claim: string) => within(screen.getByText(claim).closest("li")!);
-    expect(row("This token is a stumble").getByText("Ranked first in 94%, at least 91%, 40 documents")).toBeInTheDocument();
-    expect(row("This token is a stumble").getByText("Established")).toBeInTheDocument();
-    expect(row("A rough transition").getByText("AUC 0.88, at least 0.81, 40 documents")).toBeInTheDocument();
-    expect(row("This does not sound like the rest").getByText("Not available. Needs a style embedder")).toBeInTheDocument();
-    expect(row("This does not sound like the rest").getByText("Not measured")).toBeInTheDocument();
-    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    const group = (name: RegExp) => screen.getByRole("button", { name }).closest("section")!;
+    expect(group(/^Established 1$/)).toHaveTextContent("This token is a stumbleRanked first in 94%, at least 91%, 40 documents");
+    expect(group(/^Tentative 1$/)).toHaveTextContent("A rough transitionAUC 0.88, at least 0.81, 40 documents");
+    expect(screen.getByText("This does not sound like the rest")).not.toBeVisible();
+    unfold("Not available 1");
+    expect(screen.getByText("This does not sound like the rest").closest("li")).toHaveTextContent("Needs a style embedder");
+    expect(screen.getByText("This does not sound like the rest")).toBeVisible();
   });
 
-  it("says plainly when the tiers are for another configuration", async () => {
+  const steps = () => within(screen.getByRole("list", { name: "Setup" })).getAllByRole("listitem")
+    .map((step) => within(step).getByRole("img").getAttribute("aria-label"));
+
+  it("puts measuring among what is left to do until it has been done", async () => {
+    api.lovmSignals.mockResolvedValue({ ...REPORT, current: false, signals: REPORT.signals.map((signal) => ({ ...signal, tier: null, score: null })) });
+    await mount();
+    expect(steps()).toEqual(["Done", "To do"]);
+    expect(screen.getByText(/The reader marks nothing until it is/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Measure the signals" })).toBeEnabled();
+  });
+
+  it("cannot measure without a reader", async () => {
+    api.lovmStatus.mockResolvedValue({
+      reader: false, embedder: true, style_embedder: false, generator: false, reader_engines: ["transformers"], memory_bytes: 24 * GB,
+    });
+    await mount();
+    expect(steps()[0]).toBe("To do");
+    expect(screen.getByRole("button", { name: "Measure again" })).toBeDisabled();
+  });
+
+  it("says plainly when the tiers are unfinished or out of date", async () => {
     api.lovmSignals.mockResolvedValue({ ...REPORT, current: false });
     await mount();
-    expect(screen.getByRole("note")).toHaveTextContent("These tiers are not for the models chosen now.");
+    expect(steps()).toEqual(["Done", "To do"]);
+    expect(screen.getByText(/unfinished, or for an older version of the test texts/)).toBeInTheDocument();
+  });
+
+  it("knows a run has ended that ended while it was hidden", async () => {
+    const { rerender } = await mount();
+    act(() => handlers.validation!({ phase: "signals", item: "flow", done: 3, total: 12, error: null }));
+    const show = (visible: boolean) => rerender(
+      <LovmSettingsPanel api={api} settings={SETTINGS} onUpdateSettings={onUpdateSettings} visible={visible} />,
+    );
+    show(false);
+    await act(async () => handlers.validation!({ phase: "done", item: null, done: 12, total: 12, error: null }));
+    expect(api.lovmSignals).toHaveBeenCalledOnce();
+    show(true);
+    await act(async () => {});
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(api.lovmSignals).toHaveBeenCalledTimes(2);
   });
 
   it("runs the validation, shows how far it is, and cancels it", async () => {
@@ -284,11 +327,11 @@ describe("LovmSettingsPanel", () => {
     expect(api.lovmValidate).toHaveBeenCalledOnce();
     act(() => handlers.validation!({ phase: "signals", item: "flow", done: 3, total: 12, error: null }));
     expect(screen.getByRole("status")).toHaveTextContent("Scoring signals: flow (3 of 12)");
-    expect(screen.getByRole("progressbar", { name: "Validation progress" })).toHaveAttribute("aria-valuenow", "3");
+    expect(screen.getByRole("progressbar", { name: "Measurement progress" })).toHaveAttribute("aria-valuenow", "3");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
     expect(api.lovmCancelValidation).toHaveBeenCalledOnce();
     await act(async () => handlers.validation!({ phase: "cancelled", item: null, done: 3, total: 12, error: null }));
-    expect(screen.queryByRole("progressbar", { name: "Validation progress" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar", { name: "Measurement progress" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Measure again" })).toBeEnabled();
     await waitFor(() => expect(api.lovmSignals).toHaveBeenCalledTimes(2));
   });

@@ -10,6 +10,7 @@ import type {
   Verdict,
   VerdictChange,
 } from "../lovm";
+import { isAboutWords } from "./labels";
 import { CodePointIndex } from "./offsets";
 
 /** An analysis whose offsets are editor positions (UTF-16 units) in the text
@@ -172,6 +173,22 @@ export function eventsOfSentence(analysis: Analysis, sentence: number, showTenta
     ? verdict.events.flatMap((id) => byId.get(id) ?? [])
     : analysis.events.filter((event) => event.sentence === sentence);
   return events.filter((event) => showTentative || !event.tentative);
+}
+
+/** The event a verdict's badge was given for. */
+export function leadingEvent(analysis: Analysis, verdict: Verdict): ReaderEvent | null {
+  return analysis.events.find((event) => event.id === verdict.events[0]) ?? null;
+}
+
+/** The very words the marks shown are about, where they are about words. */
+export function pinpoints(analysis: Analysis, showTentative: boolean): { event: ReaderEvent; verdict: Verdict }[] {
+  return visibleVerdicts(analysis, showTentative).flatMap((verdict) => {
+    const lead = leadingEvent(analysis, verdict);
+    if (!lead || !isAboutWords(lead.kind)) return [];
+    return eventsOfSentence(analysis, verdict.sentence, showTentative)
+      .filter((event) => isAboutWords(event.kind))
+      .map((event) => ({ event, verdict }));
+  });
 }
 
 /** The sentence the caret is in. At the end of one, or in the space after it

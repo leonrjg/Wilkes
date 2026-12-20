@@ -154,6 +154,21 @@ async fn a_draft_is_read_as_it_is_typed_and_an_old_edit_does_not_come_back() {
     assert!(analyses(&events).iter().all(|a| a.revision != 1));
 }
 
+/// Or the editor would show what the quick pass found as all there is.
+#[tokio::test]
+async fn a_slow_pass_is_announced_before_it_reads() {
+    let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
+    let path = library.path().canonicalize().unwrap().join("draft.md");
+    std::fs::write(&path, TEXT).unwrap();
+    let events: Recorded = Default::default();
+    let (ctx, _) = reading_ctx(dir.path(), path.parent().unwrap(), &events).await;
+    ctx.lovm_open(path.clone(), TEXT.into()).await.unwrap();
+    ctx.lovm_run_idle(path).unwrap();
+    for cadence in [Cadence::Pause, Cadence::Idle] {
+        wait_for(&events, |a| a.running.contains(&cadence)).await;
+    }
+}
+
 #[tokio::test]
 async fn a_lens_the_reader_cannot_show_yet_is_refused_with_what_to_do() {
     use wilkes_core::lovm::types::{Lens, LensAvailability};

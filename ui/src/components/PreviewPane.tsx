@@ -136,6 +136,7 @@ interface PreviewPaneProps {
   standalone?: boolean;
   onOpenFolder?: () => void;
   onOpenSemanticSettings?: () => void;
+  onOpenLovmSettings?: () => void;
 }
 
 /** Narrowest a pane may be dragged, in pixels. */
@@ -150,6 +151,7 @@ export default function PreviewPane({
   standalone = false,
   onOpenFolder,
   onOpenSemanticSettings,
+  onOpenLovmSettings,
 }: PreviewPaneProps) {
   const panes = useViewerStore((state) => state.panes);
   const focusPane = useViewerStore((state) => state.focusPane);
@@ -235,7 +237,7 @@ export default function PreviewPane({
               className="h-full min-h-0 min-w-0"
               style={{ flex: `${weightOf(pane.id)} 1 0%` }}
             >
-              <ViewerPaneView standalone={standalone} paneId={pane.id} />
+              <ViewerPaneView standalone={standalone} paneId={pane.id} onOpenLovmSettings={onOpenLovmSettings} />
             </div>
             {next && (
               <div
@@ -263,9 +265,10 @@ interface ViewerPaneViewProps {
   standalone: boolean;
   /** Null when no document is open, and so there are no panes. */
   paneId: string | null;
+  onOpenLovmSettings?: () => void;
 }
 
-function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
+function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneViewProps) {
   const activeTab = useViewerStore((state) => (paneId ? paneActiveTab(state, paneId) : null));
   // Only the focused pane's document is the application's active document.
   const focused = useViewerStore((state) => paneId !== null && state.focusedPaneId === paneId);
@@ -1141,6 +1144,7 @@ function ViewerPaneView({ standalone, paneId }: ViewerPaneViewProps) {
                 documentPath={selectedMatch.path}
                 semanticReady={semanticReady}
                 generationReady={generationReady}
+                onOpenLovmSettings={onOpenLovmSettings}
               />
             ) : displayData && "Text" in displayData ? (
               <CodeViewer

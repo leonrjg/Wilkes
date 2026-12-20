@@ -148,19 +148,23 @@ It emits events as they are established, revised or withdrawn.
 
 ### 3.10 Editor surfaces
 
-In the document editor:
+In the text:
 
-- a badge after each sentence, solid for established events and outlined for tentative ones;
+- a badge after each sentence, filled for established events and outlined for tentative ones;
+- an underline on the very words a badge is about, where its event is about words (an unfamiliar term, a surprisal spike, an ambiguous reference);
 - margin remarks beside the sentences that caused them;
-- the line above the text, with a point per sentence, linked to the text both ways;
 - lenses that tint the text by one signal (predictability, a tone feature, what a chosen sentence depends on);
-- the expected continuation at the caret;
-- an explanation for the selected sentence: its events, the evidence, and how many sources agree;
-- a review walkthrough of the sentences that changed the reader state;
-- retry: rewrite a flagged sentence and see it graded again;
-- draft comparison: badges that appeared, cleared or changed between two versions;
-- dismissing a badge with a reason, kept with the document;
-- the brief editor, and a switch for tentative signals.
+- the expected continuation at the caret.
+
+Above the text, one row: the number of marks and the way to the next and the previous, the line across the piece with a point at each mark, linked to the text both ways, what is drawn in the text (View), and the panel (Review). When the signals have not been measured on the models in use, or none of them is reliable on these, the row says so in place of the line: a draft without marks must not pass for a good one when the reader could not have made any. A pause or idle pass is announced as it starts, so that what a quick pass found is not taken for all there is.
+
+In the panel:
+
+- **Marks**: every mark in the order of the text, by kind if wanted, each led by what happened to the reader and at which words. The one at the caret is open where it stands in the list: its sentence, why (in words, with the evidence and how many sources agree), a rewrite to accept or not, which is then graded again, and dismissing it with a reason, kept with the document. Below them are the dismissed ones, the checks that failed, and what the reader holds at the caret.
+- **Brief**: the brief editor, which keeps what is typed and says what each field is used for. Thesis and source notes are read by signals; the audience is shown beside the one the text reads as written for; tone and outline are not used yet.
+- **Versions**: badges that appeared, cleared or changed between a saved version and the text as it is.
+
+In the settings: the two steps that make it work, choosing a reader and measuring the signals on it, then the models that add to it, then the signals by tier.
 
 ### 3.11 Style embedder
 

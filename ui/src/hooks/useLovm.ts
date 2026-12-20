@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import type { LovmSettings, SentenceUnit, TextSpan, Verdict } from "../lib/lovm";
+import type { Badge, LovmSettings, SentenceUnit, TextSpan, Verdict } from "../lib/lovm";
 import { sentenceAt, visibleVerdicts } from "../lib/lovm/analysis";
 import { lovmEditor, marksOf, setLovmFocus, setLovmMarks, type LovmEditorHost } from "../lib/lovm/editor";
 import { LovmSession, errorMessage, type LovmSnapshot } from "../lib/lovm/session";
@@ -10,8 +10,9 @@ import { api } from "../services";
 import { useReaderStore } from "../stores/useReaderStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useGenerationStream } from "./useGenerationStream";
+import { useSignalMeasurement, type SignalMeasurement } from "./useSignalMeasurement";
 
-export type LovmPanelTab = "sentence" | "review" | "brief" | "drafts";
+export type LovmPanelTab = "marks" | "brief" | "versions";
 
 const NO_SNAPSHOT = () => null;
 const NO_SUBSCRIPTION = () => () => {};
@@ -90,8 +91,17 @@ export interface LovmAssistant {
   /** Why the last change to those settings did not save. */
   settingsError: string | null;
   setShowTentative(show: boolean): void;
+  /** What the signals are worth on the models in use. */
+  measurement: SignalMeasurement;
+  openSettings: (() => void) | null;
   /** What the writer is shown, in document order. */
   verdicts: Verdict[];
+  /** Whether the checks that failed are listed, under the marks. */
+  showFailures: boolean;
+  setShowFailures(show: boolean): void;
+  /** The one kind of mark being gone through, or null for all of them. */
+  only: Badge | null;
+  setOnly(badge: Badge | null): void;
   /** The sentence the caret is in: the one everything here is about. */
   current: SentenceUnit | null;
   caret: number;
@@ -124,12 +134,14 @@ export function useLovm({
   caret,
   generationReady,
   readOnly,
+  onOpenSettings = null,
 }: {
   documentPath: string;
   view: EditorView | null;
   caret: number;
   generationReady: boolean;
   readOnly: boolean;
+  onOpenSettings?: (() => void) | null;
 }): { extension: Extension; assistant: LovmAssistant | null } {
   const readerReady = useReaderStore((state) => state.ready);
   const settings = useSettingsStore((state) => state.settings?.lovm ?? null);
@@ -138,12 +150,20 @@ export function useLovm({
     session ? session.subscribe : NO_SUBSCRIPTION,
     session ? session.getSnapshot : NO_SNAPSHOT,
   );
+  // What the tiers depend on; any of it changing is another configuration.
+  const reader = useSettingsStore((state) => state.settings?.reader ?? null);
+  const configuration = session
+    ? JSON.stringify([reader, settings?.style_embedder, settings?.dictionary, generationReady])
+    : null;
+  const measurement = useSignalMeasurement(api, { revision: configuration });
   const showTentative = settings?.show_tentative ?? false;
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [panel, setPanel] = useState<LovmPanelTab | null>(null);
   const [panelTakesFocus, setPanelTakesFocus] = useState(false);
   const [hovered, setHovered] = useState<number | null>(null);
   const [showExpected, setShowExpected] = useState(true);
+  const [showFailures, setShowFailures] = useState(false);
+  const [only, setOnly] = useState<Badge | null>(null);
 
   const analysis = snapshot?.analysis ?? null;
   const verdicts = useMemo(
@@ -167,7 +187,9 @@ export function useLovm({
     if (!analysis) return false;
     const at = new Map(analysis.sentences.map((sentence) => [sentence.id, sentence.span.start]));
     const from = current?.span.start ?? caret;
-    const ahead = verdicts.filter(({ sentence }) => (at.get(sentence)! - from) * direction > 0);
+    const ahead = verdicts
+      .filter(({ badge }) => only === null || badge === only)
+      .filter(({ sentence }) => (at.get(sentence)! - from) * direction > 0);
     const next = direction === 1 ? ahead[0] : ahead[ahead.length - 1];
     if (next) goToSentence(next.sentence);
     // With nowhere further to go the key still belongs to the assistant.
@@ -188,11 +210,11 @@ export function useLovm({
     },
     explain: (sentence) => {
       goToSentence(sentence);
-      openPanel("sentence");
+      openPanel("marks");
     },
     explainCaret: () => {
       if (!session) return false;
-      openPanel("sentence", true);
+      openPanel("marks", true);
       return true;
     },
     step,
@@ -281,7 +303,13 @@ export function useLovm({
           settings,
           settingsError,
           setShowTentative,
+          measurement,
+          openSettings: onOpenSettings,
           verdicts,
+          showFailures,
+          setShowFailures,
+          only,
+          setOnly,
           current,
           caret,
           canWrite: generationReady,
@@ -290,6 +318,8 @@ export function useLovm({
           openPanel,
           closePanel: () => {
             setPanel(null);
+            // Nothing says so once the panel is closed.
+            setOnly(null);
             view?.focus();
           },
           setHovered,

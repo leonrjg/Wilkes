@@ -1,10 +1,13 @@
-import { useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import type { Text } from "@codemirror/state";
 import type { Verdict } from "../lib/lovm";
 import type { EditorAnalysis } from "../lib/lovm/analysis";
 import { BADGES, badgeLabel } from "../lib/lovm/labels";
 
 interface Props {
   analysis: EditorAnalysis;
+  /** The text the analysis is placed in. */
+  doc: Text;
   verdicts: Verdict[];
   /** The sentence the caret is in. */
   current: number | null;
@@ -26,20 +29,24 @@ export function attentionLabel(value: number): string {
 }
 
 /**
- * The reader's line across the piece, with a point per sentence. It is the
+ * The reader's line across the piece: it rises while they follow and falls
+ * when they are lost, with a point at every sentence that has a mark. It is the
  * text seen from above: the sentence the caret is in is marked on it, and
  * pointing at or choosing a place on it does so in the text. One control to
  * the keyboard, moved along like a slider.
  */
-export default function LovmLine({ analysis, verdicts, current, onHover, onGoTo, onExplain }: Props) {
+export default function LovmLine({ analysis, doc, verdicts, current, onHover, onGoTo, onExplain }: Props) {
   const [hovered, setHovered] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
+  const clip = useId();
   const points = useMemo(() => {
     const badges = new Map(verdicts.map((verdict) => [verdict.sentence, verdict]));
+    const spans = new Map(analysis.sentences.map((sentence) => [sentence.id, sentence.span]));
     const order = new Map(analysis.sentences.map((sentence, index) => [sentence.id, index]));
     return analysis.line
       .filter((point) => order.has(point.sentence))
       .sort((a, b) => order.get(a.sentence)! - order.get(b.sentence)!)
-      .map((point) => ({ ...point, verdict: badges.get(point.sentence) ?? null }));
+      .map((point) => ({ ...point, span: spans.get(point.sentence)!, verdict: badges.get(point.sentence) ?? null }));
   }, [analysis, verdicts]);
 
   if (points.length === 0) return null;
@@ -48,13 +55,18 @@ export default function LovmLine({ analysis, verdicts, current, onHover, onGoTo,
   const top = (value: number) => ((1 - value) / 2) * 100;
   const at = points.findIndex((point) => point.sentence === current);
   const shown = hovered ?? (at < 0 ? null : at);
+  // Said beside the line only while it is being used; the caret's place on it
+  // needs no words.
+  const said = hovered ?? (focused ? shown : null);
+  const line = points.map((point, index) => `${left(index)},${top(point.value)}`).join(" ");
+  const area = `${left(0)},50 ${line} ${left(points.length - 1)},50`;
 
   const describe = (index: number) => {
     const { value, verdict } = points[index];
     return [
       `Sentence ${index + 1} of ${points.length}`,
       verdict && badgeLabel(verdict.badge, verdict),
-      `${attentionLabel(value)} (${value.toFixed(2)})`,
+      attentionLabel(value),
     ].filter(Boolean).join(" · ");
   };
 
@@ -91,7 +103,7 @@ export default function LovmLine({ analysis, verdicts, current, onHover, onGoTo,
   };
 
   return (
-    <div className="relative px-3 pb-1 pt-1.5">
+    <div className="relative">
       <div
         role="slider"
         tabIndex={0}
@@ -101,11 +113,13 @@ export default function LovmLine({ analysis, verdicts, current, onHover, onGoTo,
         aria-valuenow={Math.max(0, at) + 1}
         aria-valuetext={at < 0 ? "The caret is outside the sentences read" : describe(at)}
         onKeyDown={onKeyDown}
+        onFocus={(event) => setFocused(event.currentTarget.matches(":focus-visible"))}
+        onBlur={() => setFocused(false)}
         onPointerMove={(event) => hover(nearest(event))}
         onPointerLeave={() => hover(null)}
         onClick={() => hovered !== null && onGoTo(points[hovered].sentence)}
         onDoubleClick={() => hovered !== null && onExplain(points[hovered].sentence)}
-        className="relative h-9 cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]"
+        className="relative h-7 cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]"
       >
         <svg
           aria-hidden="true"
@@ -113,12 +127,18 @@ export default function LovmLine({ analysis, verdicts, current, onHover, onGoTo,
           preserveAspectRatio="none"
           className="absolute inset-0 h-full w-full overflow-visible"
         >
-          <line x1="0" x2="100" y1="50" y2="50" stroke="var(--border-main)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+          <defs>
+            <clipPath id={`${clip}-above`}><rect x="0" y="0" width="100" height="50" /></clipPath>
+            <clipPath id={`${clip}-below`}><rect x="0" y="50" width="100" height="50" /></clipPath>
+          </defs>
+          <polygon points={area} clipPath={`url(#${clip}-above)`} fill="var(--accent-green)" opacity="0.22" />
+          <polygon points={area} clipPath={`url(#${clip}-below)`} fill="var(--accent-amber)" opacity="0.22" />
+          <line x1="0" x2="100" y1="50" y2="50" stroke="var(--border-strong)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
           <polyline
-            points={points.map((point, index) => `${left(index)},${top(point.value)}`).join(" ")}
+            points={line}
             fill="none"
-            stroke="var(--accent-blue)"
-            strokeWidth="2"
+            stroke="var(--text-dim)"
+            strokeWidth="1.25"
             strokeLinejoin="round"
             strokeLinecap="round"
             vectorEffect="non-scaling-stroke"
@@ -131,8 +151,9 @@ export default function LovmLine({ analysis, verdicts, current, onHover, onGoTo,
           )}
         </svg>
         {points.map(({ sentence, value, verdict }, index) => {
-          const size = index === shown ? 10 : verdict ? 8 : 4;
-          const color = verdict ? "var(--lovm-tone)" : "var(--accent-blue)";
+          if (!verdict && index !== shown) return null;
+          const size = index === shown ? 9 : 7;
+          const color = verdict ? "var(--lovm-tone)" : "var(--text-main)";
           return (
             <span
               key={sentence}
@@ -155,9 +176,18 @@ export default function LovmLine({ analysis, verdicts, current, onHover, onGoTo,
           );
         })}
       </div>
-      <p className="min-h-3.5 truncate text-[10px] text-[var(--text-muted)]" data-testid="lovm-line-readout">
-        {shown === null ? "" : describe(shown)}
-      </p>
+      {said !== null && (
+        <div
+          data-testid="lovm-line-readout"
+          aria-hidden="true"
+          // Hung from its place on the line, and never past either end of it.
+          style={{ left: `${left(said)}%`, transform: `translateX(-${left(said)}%)` }}
+          className="pointer-events-none absolute top-full z-30 mt-1 w-64 max-w-full rounded border border-[var(--border-main)] bg-[var(--bg-sidebar)] px-2 py-1.5 text-[10px] shadow-lg"
+        >
+          <p className="line-clamp-2 text-[var(--text-main)]">{doc.sliceString(points[said].span.start, points[said].span.end)}</p>
+          <p className="mt-0.5 text-[var(--text-muted)]">{describe(said)}</p>
+        </div>
+      )}
     </div>
   );
 }

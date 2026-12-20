@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { X } from "react-feather";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Check, X } from "react-feather";
 import type { DictionaryStatus, LovmSettings, LovmStatus, ReaderCapability } from "../lib/lovm";
 import { errorMessage } from "../lib/lovm/session";
 import type { Settings } from "../lib/types";
 import type { SearchApi } from "../services/api";
+import { useSignalMeasurement } from "../hooks/useSignalMeasurement";
 import { useReaderStore } from "../stores/useReaderStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { fileName } from "./DocumentEntryRow";
+import { Disclosure } from "./LovmDisclosure";
 import LovmReader, { useReaderInstall, type ReaderInstall } from "./LovmReader";
-import LovmSignals from "./LovmSignals";
+import LovmSignals, { LovmMeasure } from "./LovmSignals";
 import LovmStyleEmbedder from "./LovmStyleEmbedder";
 import { formatModelBytes } from "./ModelCatalog";
 import ModelDownloadBar from "./ModelDownloadBar";
@@ -26,11 +28,11 @@ interface Props {
 const HEADING = "mb-2 text-[10px] font-medium uppercase tracking-wider text-[var(--text-dim)]";
 const CARD = "rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] p-3";
 
-const ROLES: { role: Exclude<keyof LovmStatus, "reader_engines" | "memory_bytes">; label: string; without: string }[] = [
-  { role: "reader", label: "Reader", without: "Nothing shows in the editor without one." },
-  { role: "embedder", label: "Embedding model", without: "No flow, drift, repetition or filler. Choose one under Semantic, Models." },
-  { role: "style_embedder", label: "Style embedder", without: "No voice shifts." },
-  { role: "generator", label: "Language model", without: "No explanations, remarks or rewrites. Choose one under Generation, LLMs." },
+/** The models that add to what the reader can do alone. */
+const EXTRAS: { role: Exclude<keyof LovmStatus, "reader" | "reader_engines" | "memory_bytes">; label: string; gives: string; where: string }[] = [
+  { role: "embedder", label: "Embedding model", gives: "Rough transitions, drift, repetition and filler", where: "Choose one under Semantic, Models." },
+  { role: "generator", label: "Language model", gives: "Explanations, remarks and rewrites", where: "Choose one under Generation, LLMs." },
+  { role: "style_embedder", label: "Style embedder", gives: "Shifts of voice", where: "Choose one under Voice, below." },
 ];
 
 /** How many documents a search for a baseline lists. */
@@ -90,6 +92,8 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
   }, [api, visible, revision, configuration]);
 
   const shownAs = visible ? `${revision}:${configuration}` : null;
+  const measurement = useSignalMeasurement(api, { revision: shownAs, following: true });
+  const { report: signals, trust } = measurement;
 
   const patchLovm = (patch: Partial<LovmSettings>) => onUpdateSettings({ lovm: { ...lovm, ...patch } });
   const save = (patch: Partial<LovmSettings>) => {
@@ -100,37 +104,62 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
     <div className="flex flex-col gap-5 p-1">
       <section>
         <h3 className={HEADING}>Look over my shoulder</h3>
-        <div className={`space-y-3 ${CARD}`}>
-          <label className="flex cursor-pointer items-center gap-2.5">
+        <div className={CARD}>
+          <label className="flex cursor-pointer items-start gap-2.5">
             <input
               type="checkbox"
+              aria-label="Read my drafts while I edit them"
               checked={lovm.enabled}
               onChange={(event) => save({ enabled: event.target.checked })}
-              className="h-3.5 w-3.5 accent-[var(--accent-blue)]"
+              className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent-blue)]"
             />
-            <span className="text-xs text-[var(--text-main)]">Read my drafts while I edit them</span>
+            <span className="text-xs text-[var(--text-main)]">
+              Read my drafts while I edit them
+              <span className="mt-0.5 block text-[10px] text-[var(--text-dim)]">
+                A model reads the open document as a first-time reader would, and marks where they stumbled, lost the thread or
+                were struck by something.
+              </span>
+            </span>
           </label>
-          <label className="flex cursor-pointer items-center gap-2.5">
+          {status && (
+            <ol aria-label="Setup" className="mt-3 space-y-3 border-t border-[var(--border-main)] pt-3">
+              <Step done={status.reader} title="Choose a reader">
+                <p className="text-[10px] text-[var(--text-dim)]">
+                  {status.reader
+                    ? models.find((model) => model.engine === reader.engine && model.model_id === reader.model)?.display_name
+                      ?? reader.model
+                    : "Pick a model below. Nothing shows in the editor without one."}
+                </p>
+              </Step>
+              <Step done={trust !== null && trust !== "unmeasured" && Boolean(signals?.current)} title="Measure what it can be trusted to find">
+                <LovmMeasure measurement={measurement} ready={status.reader} />
+              </Step>
+            </ol>
+          )}
+          {status && (
+            <ul aria-label="Models that add to it" className="mt-3 space-y-1.5 border-t border-[var(--border-main)] pt-3 text-[10px]">
+              {EXTRAS.map(({ role, label, gives, where }) => (
+                <li key={role} className="flex justify-between gap-3">
+                  <span className="text-[var(--text-muted)]">
+                    {label}
+                    <span className="block text-[var(--text-dim)]">{gives}</span>
+                  </span>
+                  <span className={`shrink-0 text-right ${status[role] ? "font-medium text-[var(--accent-green)]" : "text-[var(--text-dim)]"}`}>
+                    {status[role] ? "Ready" : `Optional. ${where}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <label className="mt-3 flex cursor-pointer items-center gap-2.5 border-t border-[var(--border-main)] pt-3">
             <input
               type="checkbox"
               checked={lovm.show_tentative}
               onChange={(event) => save({ show_tentative: event.target.checked })}
               className="h-3.5 w-3.5 accent-[var(--accent-blue)]"
             />
-            <span className="text-xs text-[var(--text-main)]">Show badges that rest only on tentative signals</span>
+            <span className="text-xs text-[var(--text-main)]">Also show marks the reader is less sure of</span>
           </label>
-          {status && (
-            <ul className="space-y-1 border-t border-[var(--border-main)] pt-3 text-[10px]">
-              {ROLES.map(({ role, label, without }) => (
-                <li key={role} className="flex justify-between gap-3">
-                  <span className="text-[var(--text-muted)]">{label}</span>
-                  <span className={status[role] ? "font-medium text-emerald-500" : "text-right text-[var(--text-dim)]"}>
-                    {status[role] ? "Ready" : `Not ready. ${without}`}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
       </section>
 
@@ -152,21 +181,56 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
         onUpdateSettings={onUpdateSettings}
       />
 
-      <LovmStyleEmbedder api={api} selected={lovm.style_embedder} revision={shownAs} onChange={patchLovm} />
+      {signals && <LovmSignals report={signals} />}
 
-      <Dictionaries
-        api={api}
-        dictionaries={dictionaries}
-        selected={lovm.dictionary}
-        readerModel={reader.model}
-        install={install}
-        onSelect={(dictionary) => save({ dictionary })}
-      />
-
-      <Baseline documents={lovm.baseline} onChange={(baseline) => save({ baseline })} />
-
-      <LovmSignals api={api} revision={shownAs} />
+      <section className="flex flex-col gap-2">
+        <h3 className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-dim)]">Optional</h3>
+        <Disclosure title="Voice" summary={lovm.style_embedder?.model ?? "Off"}>
+          <LovmStyleEmbedder api={api} selected={lovm.style_embedder} revision={shownAs} onChange={patchLovm} />
+        </Disclosure>
+        <Disclosure
+          title="Your earlier writing"
+          summary={lovm.baseline.length === 0 ? "None" : `${lovm.baseline.length} ${lovm.baseline.length === 1 ? "document" : "documents"}`}
+        >
+          <Baseline documents={lovm.baseline} onChange={(baseline) => save({ baseline })} />
+        </Disclosure>
+        <Disclosure
+          title="Feature dictionary"
+          summary={dictionaries.find(({ id }) => id === lovm.dictionary)?.display_name ?? lovm.dictionary ?? "None"}
+        >
+          <Dictionaries
+            api={api}
+            dictionaries={dictionaries}
+            selected={lovm.dictionary}
+            readerModel={reader.model}
+            install={install}
+            onSelect={(dictionary) => save({ dictionary })}
+          />
+        </Disclosure>
+      </section>
     </div>
+  );
+}
+
+function Step({ done, title, children }: { done: boolean; title: string; children: ReactNode }) {
+  return (
+    <li className="flex gap-2.5">
+      <span
+        role="img"
+        aria-label={done ? "Done" : "To do"}
+        className={`mt-px flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+          done
+            ? "border-[var(--accent-green-border)] bg-[var(--accent-green-muted)] text-[var(--accent-green)]"
+            : "border-[var(--border-strong)]"
+        }`}
+      >
+        {done && <Check size={10} />}
+      </span>
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="text-xs text-[var(--text-main)]">{title}</p>
+        {children}
+      </div>
+    </li>
   );
 }
 
@@ -179,8 +243,10 @@ function Dictionaries({ api, dictionaries, selected, readerModel, install, onSel
   onSelect(id: string | null): void;
 }) {
   return (
-    <section>
-      <h3 className={HEADING}>Feature dictionary</h3>
+    <div>
+      <p className="text-[10px] text-[var(--text-dim)]">
+        Splits what some readers hold into separate features, as a second way to notice unfamiliar terms and tone.
+      </p>
       <div role="radiogroup" aria-label="Feature dictionary" className="flex flex-col gap-1">
         <label className="flex cursor-pointer items-center gap-2 p-2 text-[11px] text-[var(--text-main)]">
           <input
@@ -245,7 +311,7 @@ function Dictionaries({ api, dictionaries, selected, readerModel, install, onSel
           <p className="py-2 text-center text-xs text-[var(--text-muted)]">No feature dictionaries found</p>
         )}
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -267,9 +333,7 @@ function Baseline({ documents, onChange }: { documents: string[]; onChange(docum
   }, [documents, files, search]);
 
   return (
-    <section>
-      <h3 className={HEADING}>Your earlier writing</h3>
-      <div className={`space-y-2 ${CARD}`}>
+      <div className="space-y-2">
         <p className="text-[10px] text-[var(--text-dim)]">
           Documents you wrote. Scores are put beside your usual ones, and signals are measured on your own text.
         </p>
@@ -321,6 +385,5 @@ function Baseline({ documents, onChange }: { documents: string[]; onChange(docum
           </ul>
         )}
       </div>
-    </section>
   );
 }

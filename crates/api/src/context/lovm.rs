@@ -425,6 +425,14 @@ impl AppContext {
                 Ok(payload) => events.emit("lovm-analysis", payload),
                 Err(error) => error!("An analysis does not serialize: {error}"),
             };
+            // A slow pass is announced, or what the quick one found would look
+            // like all there is until it ends.
+            if cadence != Cadence::Keystroke && !token.is_cancelled() {
+                let mut session = held.session.lock();
+                let analysis = session.analysis(&calibrations.calibrations, &dependencies);
+                drop(session);
+                emit(&analysis);
+            }
             session::run(
                 &snapshot,
                 cadence,

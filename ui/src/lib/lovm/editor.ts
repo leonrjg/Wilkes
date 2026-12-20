@@ -17,8 +17,8 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import type { Badge, LensSpan, TextSpan } from "../lovm";
-import { visibleVerdicts } from "./analysis";
-import { BADGES, badgeLabel } from "./labels";
+import { leadingEvent, pinpoints, visibleVerdicts } from "./analysis";
+import { BADGES, badgeLabel, findingOf } from "./labels";
 import type { LovmSnapshot } from "./session";
 
 // ── What is drawn ────────────────────────────────────────────────────────────
@@ -29,13 +29,25 @@ export interface BadgeMark {
   badge: Badge;
   tentative: boolean;
   provisional: boolean;
+  /** What happened to the reader there. */
+  finding: string;
   /** The sentence was edited after it was read. */
   edited: boolean;
   remark: string | null;
 }
 
+/** The words a badge is about, where it is about words. */
+export interface WordMark {
+  span: TextSpan;
+  badge: Badge;
+  tentative: boolean;
+  edited: boolean;
+  finding: string;
+}
+
 export interface LovmMarks {
   badges: BadgeMark[];
+  words: WordMark[];
   lens: LensSpan[];
 }
 
@@ -50,19 +62,35 @@ export function marksOf(
   snapshot: LovmSnapshot,
   show: { tentative: boolean; remarks: boolean },
 ): LovmMarks {
-  const { analysis, edited, remarks, lensSpans } = snapshot;
-  if (!analysis) return { badges: [], lens: lensSpans };
+  const { analysis, doc, edited, remarks, lensSpans } = snapshot;
+  if (!analysis) return { badges: [], words: [], lens: lensSpans };
+  const textOf = (span: TextSpan) => doc.sliceString(span.start, span.end);
   const ends = new Map(analysis.sentences.map((sentence) => [sentence.id, sentence.span.end]));
   return {
-    badges: visibleVerdicts(analysis, show.tentative).map((verdict) => ({
-      sentence: verdict.sentence,
-      position: ends.get(verdict.sentence)!,
-      badge: verdict.badge,
-      tentative: verdict.tentative,
-      provisional: verdict.provisional,
-      edited: edited.has(verdict.sentence),
-      remark: show.remarks ? remarks.get(verdict.sentence) ?? null : null,
-    })),
+    badges: visibleVerdicts(analysis, show.tentative).map((verdict) => {
+      const lead = leadingEvent(analysis, verdict);
+      return {
+        sentence: verdict.sentence,
+        position: ends.get(verdict.sentence)!,
+        badge: verdict.badge,
+        tentative: verdict.tentative,
+        provisional: verdict.provisional,
+        finding: lead ? findingOf(lead, textOf(lead.span)) : BADGES[verdict.badge].meaning,
+        edited: edited.has(verdict.sentence),
+        remark: show.remarks ? remarks.get(verdict.sentence) ?? null : null,
+      };
+    }),
+    words: pinpoints(analysis, show.tentative).map(({ event, verdict }) => {
+      const text = textOf(event.span);
+      return {
+        // A token brings the space before it along.
+        span: { start: event.span.start + text.length - text.trimStart().length, end: event.span.end },
+        badge: verdict.badge,
+        tentative: event.tentative,
+        edited: edited.has(verdict.sentence),
+        finding: findingOf(event, text),
+      };
+    }),
     lens: lensSpans,
   };
 }
@@ -83,12 +111,13 @@ class BadgeWidget extends WidgetType {
       && mark.badge === this.mark.badge
       && mark.tentative === this.mark.tentative
       && mark.provisional === this.mark.provisional
+      && mark.finding === this.mark.finding
       && mark.edited === this.mark.edited;
   }
 
   toDOM() {
-    const { badge, sentence, tentative, edited } = this.mark;
-    const { symbol, meaning, tone } = BADGES[badge];
+    const { badge, sentence, tentative, edited, finding } = this.mark;
+    const { symbol, tone } = BADGES[badge];
     const label = badgeLabel(badge, this.mark);
     const button = document.createElement("button");
     button.type = "button";
@@ -103,7 +132,7 @@ class BadgeWidget extends WidgetType {
     ].filter(Boolean).join(" ");
     button.setAttribute(SENTENCE_ATTRIBUTE, String(sentence));
     button.setAttribute("aria-label", `${label}. Explain this sentence`);
-    button.title = edited ? `${label}: ${meaning} Edited since it was read.` : `${label}: ${meaning}`;
+    button.title = `${finding}\n${label}${edited ? ". Edited since it was read." : ""}`;
     button.textContent = symbol;
     return button;
   }
@@ -156,8 +185,23 @@ function lensTint(value: number): Decoration {
   return tint;
 }
 
-function drawMarks({ badges, lens }: LovmMarks): DecorationSet {
+function underline({ badge, tentative, edited, finding }: WordMark): Decoration {
+  return Decoration.mark({
+    class: [
+      "cm-lovm-words",
+      `lovm-${BADGES[badge].tone}`,
+      tentative && "cm-lovm-tentative",
+      edited && "cm-lovm-edited",
+    ].filter(Boolean).join(" "),
+    attributes: { title: finding },
+  });
+}
+
+function drawMarks({ badges, words, lens }: LovmMarks): DecorationSet {
   const ranges: Range<Decoration>[] = [];
+  for (const word of words) {
+    if (word.span.start < word.span.end) ranges.push(underline(word).range(word.span.start, word.span.end));
+  }
   for (const { span, value } of lens) {
     if (span.start < span.end) ranges.push(lensTint(value).range(span.start, span.end));
   }
@@ -286,10 +330,10 @@ const theme = EditorView.baseTheme({
     minWidth: "1.5em",
     margin: "0 2px 0 4px",
     padding: "0 0.35em",
-    border: "1px solid var(--lovm-tone)",
+    border: "1px solid color-mix(in srgb, var(--lovm-tone) 45%, transparent)",
     borderRadius: "0.75em",
-    backgroundColor: "var(--lovm-tone)",
-    color: "var(--bg-app)",
+    backgroundColor: "color-mix(in srgb, var(--lovm-tone) 16%, transparent)",
+    color: "var(--lovm-tone)",
     fontFamily: "var(--default-font-family)",
     fontSize: "11px",
     fontWeight: "700",
@@ -300,9 +344,20 @@ const theme = EditorView.baseTheme({
     verticalAlign: "middle",
     cursor: "pointer",
   },
-  ".cm-line .cm-lovm-badge.cm-lovm-tentative": { backgroundColor: "transparent", color: "var(--lovm-tone)" },
+  ".cm-line .cm-lovm-badge:hover": { borderColor: "var(--lovm-tone)" },
+  ".cm-line .cm-lovm-badge.cm-lovm-tentative": { backgroundColor: "transparent", borderStyle: "dashed" },
   ".cm-line .cm-lovm-badge.cm-lovm-edited": { opacity: "0.45" },
-  ".cm-lovm-lens": { backgroundColor: "rgba(139, 92, 246, calc(var(--lovm-lens) * 0.45))" },
+  ".cm-lovm-words": {
+    // Apart, because WebKit does not read them all from the shorthand.
+    textDecorationLine: "underline",
+    textDecorationThickness: "2px",
+    textDecorationColor: "color-mix(in srgb, var(--lovm-tone) 75%, transparent)",
+    textUnderlineOffset: "3px",
+    textDecorationSkipInk: "none",
+  },
+  ".cm-lovm-words.cm-lovm-tentative": { textDecorationStyle: "dotted" },
+  ".cm-lovm-words.cm-lovm-edited": { textDecorationColor: "transparent" },
+  ".cm-lovm-lens": { backgroundColor: "rgba(var(--lovm-lens-hue), calc(var(--lovm-lens) * 0.45))" },
   ".cm-lovm-current": { backgroundColor: "var(--hl-match-bg)" },
   ".cm-lovm-hovered": { backgroundColor: "var(--hl-active-bg)" },
   ".cm-line .cm-lovm-remark": {

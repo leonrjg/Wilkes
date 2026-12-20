@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.unmock("@codemirror/view");
 vi.unmock("@codemirror/state");
 
-import type { Analysis, LovmSettings, OpenedSession } from "../lib/lovm";
+import type { Analysis, LovmSettings, OpenedSession, ValidationProgress } from "../lib/lovm";
 import type { GenerationStreamEvent, Settings } from "../lib/types";
 import { api } from "../services";
 import { useEditorStore } from "../stores/useEditorStore";
@@ -42,6 +42,9 @@ vi.mock("../services", () => ({
     lovmRemark: vi.fn(),
     lovmRetry: vi.fn(),
     lovmSignals: vi.fn(),
+    lovmValidate: vi.fn(),
+    lovmCancelValidation: vi.fn(),
+    onLovmValidation: vi.fn(),
   },
 }));
 
@@ -57,6 +60,7 @@ const FLAGS = {
 };
 
 let receive: (analysis: Analysis) => void;
+let validation: (progress: ValidationProgress) => void;
 let streams: Set<(event: GenerationStreamEvent) => void>;
 
 const emit = (event: GenerationStreamEvent) => act(async () => {
@@ -64,16 +68,33 @@ const emit = (event: GenerationStreamEvent) => act(async () => {
 });
 const analyse = (analysis: Analysis) => act(async () => receive(analysis));
 
+const openSettings = vi.fn();
+
 async function mount({ settings = LOVM, ready = true, generation = true, language = "markdown", text = TEXT } = {}) {
   useReaderStore.setState({ ready });
   useSettingsStore.setState({ settings: { editor_line_numbers: false, lovm: settings } as Settings });
   const result = render(
-    <DocumentEditor content={text} language={language} documentPath={PATH} semanticReady={false} generationReady={generation} />,
+    <DocumentEditor
+      content={text}
+      language={language}
+      documentPath={PATH}
+      semanticReady={false}
+      generationReady={generation}
+      onOpenLovmSettings={openSettings}
+    />,
   );
   await act(async () => {});
   const dom = result.container.querySelector<HTMLElement>(".cm-editor")!;
   return { ...result, view: () => EditorView.findFromDOM(dom)! };
 }
+
+const panel = () => screen.getByRole("complementary", { name: "Review" });
+const openPanel = (tab?: string) => {
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  if (tab) fireEvent.click(screen.getByRole("tab", { name: tab }));
+};
+const clickBadge = (index: number) =>
+  act(async () => document.querySelectorAll<HTMLElement>(".cm-lovm-badge")[index].click());
 
 const badges = () => [...document.querySelectorAll(".cm-lovm-badge")].map((badge) => badge.getAttribute("aria-label")!.split(".")[0]);
 const caretTo = (view: EditorView, text: string) => act(async () => {
@@ -88,6 +109,10 @@ describe("the draft reader in the document editor", () => {
     for (const method of Object.values(mocked)) (method as any).mockReset().mockResolvedValue(undefined);
     mocked.onLovmAnalysis.mockImplementation(async (handler) => {
       receive = handler;
+      return vi.fn();
+    });
+    mocked.onLovmValidation.mockImplementation(async (handler) => {
+      validation = handler;
       return vi.fn();
     });
     mocked.onGenerationStream.mockImplementation(async (handler) => {
@@ -114,6 +139,8 @@ describe("the draft reader in the document editor", () => {
     const { container } = await mount(options);
     expect(mocked.lovmOpen).not.toHaveBeenCalled();
     expect(mocked.onLovmAnalysis).not.toHaveBeenCalled();
+    expect(mocked.onLovmValidation).not.toHaveBeenCalled();
+    expect(mocked.lovmSignals).not.toHaveBeenCalled();
     expect(screen.queryByRole("region", { name: "Reader" })).not.toBeInTheDocument();
     expect(container.querySelector("[class*=lovm]")).toBeNull();
   });
@@ -161,31 +188,46 @@ describe("the draft reader in the document editor", () => {
     expect(document.querySelector(".cm-lovm-hovered")).toHaveTextContent("One thing.");
   });
 
-  it("explains a clicked badge with its evidence, and in words when asked", async () => {
+  it("opens a clicked badge at what happened and where, with why when asked", async () => {
     await mount();
-    await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
-    await act(async () => document.querySelectorAll<HTMLElement>(".cm-lovm-badge")[1].click());
-    const panel = screen.getByRole("complementary", { name: "This sentence" });
-    expect(panel).toHaveTextContent("Unfamiliar term");
-    expect(panel).toHaveTextContent("qubit");
-    expect(panel).toHaveTextContent("1 source · strength 80%");
-    expect(panel).toHaveTextContent("This token is a stumble (established): 0.91, higher than 97% of this document, 2.1 standard deviations above your usual");
-    await waitFor(() => expect(panel).toHaveTextContent("Could state your thesis42%"));
-    expect(mocked.lovmStateAt).toHaveBeenCalledWith(PATH, Array.from("😀 One thing. ").length);
+    const at = Array.from(TEXT.slice(0, TEXT.indexOf("things"))).length;
+    await analyse(analysisOf(TEXT, SENTENCES, {
+      ...FLAGS, 1: { ...FLAGS[1], event: { span: { start: at, end: at + 6 }, detail: "things" } },
+    }));
+    expect([...document.querySelectorAll(".cm-lovm-words")].map((words) => words.textContent)).toContain("things");
+    await clickBadge(1);
+    expect(within(panel()).getByRole("heading", { name: "The reader does not know “things”" })).toBeInTheDocument();
+    expect(panel().querySelector("mark")).toHaveTextContent("things");
+    expect(panel()).not.toHaveTextContent("strength");
+    expect(mocked.lovmExplain).not.toHaveBeenCalled();
 
-    await act(async () => fireEvent.click(within(panel).getByRole("button", { name: "Explain in words" })));
+    await act(async () => fireEvent.click(within(panel()).getByRole("button", { name: /^Why: / })));
+    expect(panel()).toHaveTextContent("1 source · strength 80%");
+    expect(panel()).toHaveTextContent("This token is a stumble (established): 0.91, higher than 97% of this document, 2.1 standard deviations above your usual");
     const [id, path, event] = mocked.lovmExplain.mock.calls[0];
     expect([path, event]).toEqual([PATH, "event-1"]);
     await emit({ phase: "delta", request_id: id, task: "event_explanation", delta: "Nobody told" });
-    expect(panel).toHaveTextContent("Nobody told▍");
+    expect(panel()).toHaveTextContent("Nobody told▍");
     await emit({ phase: "completed", request_id: id, task: "event_explanation", text: "Nobody told me what it is." });
-    expect(panel).toHaveTextContent("Nobody told me what it is.");
+    expect(panel()).toHaveTextContent("Nobody told me what it is.");
+  });
+
+  it("says what the reader holds at the caret only once asked", async () => {
+    const { view } = await mount();
+    await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
+    await caretTo(view(), "Two");
+    openPanel();
+    expect(mocked.lovmStateAt).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "What the reader holds at the caret" }));
+    await waitFor(() => expect(panel()).toHaveTextContent("Could state your thesis42%"));
+    expect(panel()).toHaveTextContent("Met without knowingqubit");
+    expect(mocked.lovmStateAt).toHaveBeenCalledWith(PATH, Array.from("😀 One thing. ").length);
   });
 
   it("applies a rewrite only when it is accepted, and then shows the new grade", async () => {
     const { view } = await mount();
     await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
-    await act(async () => document.querySelectorAll<HTMLElement>(".cm-lovm-badge")[1].click());
+    await clickBadge(1);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Suggest a rewrite" })));
     const [id] = mocked.lovmRetry.mock.calls[0];
     await emit({ phase: "completed", request_id: id, task: "sentence_retry", text: "Two better things." });
@@ -201,7 +243,7 @@ describe("the draft reader in the document editor", () => {
   it("does not put a rewrite over a sentence that has changed", async () => {
     const { view } = await mount();
     await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
-    await act(async () => document.querySelectorAll<HTMLElement>(".cm-lovm-badge")[1].click());
+    await clickBadge(1);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Suggest a rewrite" })));
     await emit({ phase: "completed", request_id: mocked.lovmRetry.mock.calls[0][0], task: "sentence_retry", text: "Other." });
     const at = TEXT.indexOf("things", TEXT.indexOf("Two"));
@@ -215,46 +257,112 @@ describe("the draft reader in the document editor", () => {
   it("dismisses a badge with a reason, lists it in the review and restores it", async () => {
     await mount();
     await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
-    await act(async () => document.querySelectorAll<HTMLElement>(".cm-lovm-badge")[1].click());
+    await clickBadge(1);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss…" }));
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("button", { name: "Dismiss" })).toBeDisabled();
-    fireEvent.change(within(dialog).getByLabelText("Why it does not apply"), { target: { value: "They know it" } });
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" })));
+    fireEvent.change(screen.getByLabelText("Another reason"), { target: { value: " They know it " } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Dismiss" })));
     expect(mocked.lovmDismiss).toHaveBeenCalledWith(PATH, 1, "stumble", "They know it");
     expect(badges()).toEqual(["Filler", "Great (tentative)"]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(panel()).toHaveTextContent("You dismissed “Stumble” on the sentence at the caret.");
+    fireEvent.click(screen.getByRole("button", { name: "Dismissed (1)" }));
     expect(screen.getByText("They know it")).toBeInTheDocument();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Restore Stumble" })));
     expect(mocked.lovmRestore).toHaveBeenCalledWith(PATH, 1, "stumble");
     expect(badges()).toHaveLength(3);
   });
 
-  it("walks through the marked sentences in order", async () => {
+  it("dismisses a badge for a common reason in one more click", async () => {
+    await mount();
+    await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
+    await clickBadge(0);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss…" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "I meant it" })));
+    expect(mocked.lovmDismiss).toHaveBeenCalledWith(PATH, 0, "filler", "I meant it");
+  });
+
+  it("lists the marks in order and opens the one at the caret where it stands", async () => {
     const { view } = await mount();
     await caretTo(view(), "One");
     await analyse(analysisOf(TEXT, SENTENCES, { 1: FLAGS[1], 2: FLAGS[2] }));
-    fireEvent.click(screen.getByRole("button", { name: "Review" }));
-    const panel = screen.getByRole("complementary", { name: "Review" });
-    expect(panel).toHaveTextContent("2 to go through");
-    await act(async () => fireEvent.click(within(panel).getByRole("button", { name: "Start" })));
-    expect(panel).toHaveTextContent("1 of 2");
-    expect(within(panel).getByRole("button", { name: "Previous" })).toBeDisabled();
+    openPanel();
+    const items = () => within(screen.getByRole("list", { name: "Marks" })).getAllByRole("listitem")
+      .filter((item) => item.parentElement?.getAttribute("aria-label") === "Marks");
+    expect(items()).toHaveLength(2);
+    expect(panel()).toHaveTextContent("The sentence at the caret has no mark.");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Next mark" })));
     expect(view().state.selection.main.head).toBe(TEXT.indexOf("Two"));
-    await act(async () => fireEvent.click(within(panel).getByRole("button", { name: "Next" })));
-    expect(panel).toHaveTextContent("2 of 2");
-    expect(within(panel).getByRole("button", { name: "Next" })).toBeDisabled();
-    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(items()[0]).toHaveAttribute("aria-current", "step");
+    await act(async () => fireEvent.click(within(items()[1]).getByRole("button")));
+    expect(view().state.selection.main.head).toBe(TEXT.indexOf("Three"));
+    expect(items()[1]).toHaveAttribute("aria-current", "step");
+    expect(items()[0]).not.toHaveAttribute("aria-current");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Previous mark" })));
+    expect(view().state.selection.main.head).toBe(TEXT.indexOf("Two"));
+    fireEvent.keyDown(panel(), { key: "Escape" });
     expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+  });
+
+  it("goes through one kind of mark, and through all of them again once closed", async () => {
+    const { view } = await mount();
+    await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
+    await caretTo(view(), "One");
+    openPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Great, 1" }));
+    expect(badges()).toHaveLength(3);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Next mark" })));
+    expect(view().state.selection.main.head).toBe(TEXT.indexOf("Three"));
+    fireEvent.click(screen.getByRole("button", { name: "Close review" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Previous mark" })));
+    expect(view().state.selection.main.head).toBe(TEXT.indexOf("Two"));
+  });
+
+  const report = (signals: ReturnType<typeof signalOf>[]) =>
+    ({ configuration: "c", reference_version: 1, current: true, signals });
+
+  it("does not pass off a reader that was never measured for a good draft", async () => {
+    mocked.lovmSignals.mockResolvedValue(report([signalOf({ tier: null, score: null })]));
+    await mount();
+    await analyse(analysisOf(TEXT, SENTENCES));
+    const bar = screen.getByRole("region", { name: "Reader" });
+    expect(bar).toHaveTextContent("The reader marks nothing until it has been measured on these models.");
+    expect(bar).not.toHaveTextContent("No marks");
+    expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Measure it in Settings" }));
+    expect(openSettings).toHaveBeenCalledOnce();
+    openPanel();
+    expect(panel()).toHaveTextContent("The reader is not measured yet");
+
+    act(() => validation({ phase: "signals", item: "spike", done: 2, total: 9, error: null }));
+    expect(bar).toHaveTextContent("Measuring the reader, 2 of 9");
+    mocked.lovmSignals.mockResolvedValue(report([signalOf()]));
+    await act(async () => validation({ phase: "done", item: null, done: 1, total: 1, error: null }));
+    expect(bar).toHaveTextContent("No marks");
+    expect(panel()).toHaveTextContent("Nothing stopped the reader");
+  });
+
+  it("says when measuring found nothing to rely on", async () => {
+    mocked.lovmSignals.mockResolvedValue(report([signalOf({ tier: "corroborating" })]));
+    await mount();
+    await analyse(analysisOf(TEXT, SENTENCES));
+    expect(screen.getByRole("note")).toHaveTextContent("No signal is reliable enough on these models");
+  });
+
+  it("says how many tentative marks it is keeping back", async () => {
+    await mount({ settings: { ...LOVM, show_tentative: false } });
+    await analyse(analysisOf(TEXT, SENTENCES, { 2: FLAGS[2] }));
+    openPanel();
+    expect(panel()).toHaveTextContent("Nothing stopped the reader1 tentative mark is hidden.");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Show tentative marks" })));
+    expect(mocked.updateSettings).toHaveBeenCalledWith({ lovm: LOVM });
   });
 
   it("writes remarks one at a time beside the sentences they are about", async () => {
     await mount();
     await analyse(analysisOf(TEXT, SENTENCES, { 0: FLAGS[0], 1: FLAGS[1] }));
     expect(mocked.lovmRemark).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
-    await act(async () => fireEvent.click(screen.getByLabelText("Remarks in the margin")));
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    await act(async () => fireEvent.click(screen.getByLabelText("The reader's remarks")));
     expect(mocked.lovmRemark).toHaveBeenCalledOnce();
     await emit({ phase: "completed", request_id: mocked.lovmRemark.mock.calls[0][0], task: "margin_remark", text: "You said that." });
     expect(mocked.lovmRemark.mock.calls.map((call) => call[2])).toEqual([0, 1]);
@@ -267,18 +375,18 @@ describe("the draft reader in the document editor", () => {
   it("offers nothing that writes when no language model is ready", async () => {
     await mount({ generation: false });
     await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
-    await act(async () => document.querySelectorAll<HTMLElement>(".cm-lovm-badge")[1].click());
+    await clickBadge(1);
     expect(screen.queryByRole("button", { name: "Suggest a rewrite" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Explain in words" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
-    expect(screen.queryByLabelText("Remarks in the margin")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Putting it into words…" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    expect(screen.queryByLabelText("The reader's remarks")).not.toBeInTheDocument();
   });
 
   it("saves the switch for tentative signals in the settings", async () => {
     await mount();
     await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
-    await act(async () => fireEvent.click(screen.getByLabelText("Tentative signals")));
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    await act(async () => fireEvent.click(screen.getByLabelText("Tentative marks")));
     expect(mocked.updateSettings).toHaveBeenCalledWith({ lovm: { ...LOVM, show_tentative: false } });
     expect(badges()).toEqual(["Filler", "Stumble"]);
   });
@@ -288,11 +396,11 @@ describe("the draft reader in the document editor", () => {
     await analyse(analysisOf(TEXT, SENTENCES));
     await caretTo(view(), "Three");
     mocked.lovmLens.mockResolvedValue([{ span: { start: 2, end: 5 }, value: 0.9 }]);
-    const select = screen.getByLabelText("Tint the text by");
-    await act(async () => fireEvent.change(select, { target: { value: "dependency" } }));
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "What this sentence rests on" })));
     expect(mocked.lovmLens).toHaveBeenCalledWith(PATH, { kind: "dependency", sentence: 2 });
     expect(document.querySelector(".cm-lovm-lens")).toHaveTextContent("One");
-    await act(async () => fireEvent.change(select, { target: { value: "" } }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Remove the tint" })));
     expect(document.querySelector(".cm-lovm-lens")).toBeNull();
   });
 
@@ -303,10 +411,14 @@ describe("the draft reader in the document editor", () => {
       lenses: { ...lenses, tone: { ...lenses.tone, warmth: "unmeasured" }, dependency: "unsupported" },
     }));
     await caretTo(view(), "Three");
-    expect(screen.getByRole("option", { name: "Predictability" })).toBeEnabled();
-    expect(screen.getByRole("option", { name: "Formality" })).toBeEnabled();
-    expect(screen.getByRole("option", { name: "Warmth (measure the signals in Settings first)" })).toBeDisabled();
-    expect(screen.getByRole("option", { name: "What this sentence rests on (not with this reader)" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    const tint = (name: string) => screen.getByRole("radio", { name });
+    expect(tint("Predictability")).toBeEnabled();
+    expect(tint("Formality")).toBeEnabled();
+    expect(tint("Warmth")).toBeDisabled();
+    expect(tint("Warmth").closest("label")).toHaveTextContent("Measure the signals first");
+    expect(tint("What this sentence rests on")).toBeDisabled();
+    expect(tint("What this sentence rests on").closest("label")).toHaveTextContent("Not with this reader");
   });
 
   it("shows what is expected at the caret until it is switched off", async () => {
@@ -314,27 +426,43 @@ describe("the draft reader in the document editor", () => {
     await act(async () => view().dispatch({ selection: { anchor: TEXT.length } }));
     await analyse(analysisOf(TEXT, SENTENCES, {}, { expected: { position: Array.from(TEXT).length, text: " And so" } }));
     expect(document.querySelector(".cm-expected-ghost")).toHaveTextContent("And so");
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
     await act(async () => fireEvent.click(screen.getByLabelText("What the reader expects next")));
     expect(document.querySelector(".cm-expected-ghost")).toBeNull();
   });
 
-  it("edits the brief", async () => {
+  it("saves the brief as it is written", async () => {
     await mount();
-    fireEvent.click(screen.getByRole("button", { name: "Brief" }));
-    const thesis = screen.getByLabelText("Thesis, in a sentence");
-    expect(thesis).toHaveValue("Old thesis");
-    fireEvent.change(thesis, { target: { value: "New thesis" } });
-    fireEvent.change(screen.getByLabelText(/Outline/), { target: { value: "One\n\n Two " } });
-    fireEvent.change(screen.getByLabelText(/Source notes/), { target: { value: "A note\nover two lines\n\nAnother" } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save brief" })));
-    expect(mocked.lovmSetBrief).toHaveBeenCalledWith(PATH, {
+    openPanel("Brief");
+    vi.useFakeTimers();
+    try {
+      const thesis = screen.getByLabelText(/^Thesis, in a sentence/);
+      expect(thesis).toHaveValue("Old thesis");
+      fireEvent.change(thesis, { target: { value: "New thesis" } });
+      fireEvent.change(screen.getByLabelText(/^Outline/), { target: { value: "One\n\n Two " } });
+      fireEvent.change(screen.getByLabelText(/^Source notes/), { target: { value: "A note\nover two lines\n\nAnother" } });
+      expect(mocked.lovmSetBrief).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(mocked.lovmSetBrief.mock.calls).toEqual([[PATH, {
       thesis: "New thesis", audience: "", tone: "", outline: ["One", "Two"], notes: ["A note\nover two lines", "Another"],
-    });
+    }]]);
     expect(screen.getByRole("status")).toHaveTextContent("Saved");
   });
 
-  it("saves, compares and deletes drafts", async () => {
+  it("keeps what was written in the brief when it is left at once", async () => {
+    await mount();
+    openPanel("Brief");
+    fireEvent.change(screen.getByLabelText(/^Thesis, in a sentence/), { target: { value: "New thesis" } });
+    await act(async () => fireEvent.click(screen.getByRole("tab", { name: "Marks" })));
+    expect(mocked.lovmSetBrief).toHaveBeenCalledWith(PATH, expect.objectContaining({ thesis: "New thesis" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Brief" }));
+    expect(screen.getByLabelText(/^Thesis, in a sentence/)).toHaveValue("New thesis");
+  });
+
+  it("saves, compares and deletes versions", async () => {
     const { view } = await mount();
     mocked.lovmSaveDraft.mockResolvedValue({ id: "d2", name: "Second", saved_at: "2026-12-02T10:00:00Z" });
     mocked.lovmCompareDraft.mockResolvedValue({
@@ -343,7 +471,7 @@ describe("the draft reader in the document editor", () => {
       cleared: [{ sentence: 9, span: null, text: "Gone.", before: "filler", after: null }],
       changed: [],
     });
-    fireEvent.click(screen.getByRole("button", { name: "Drafts" }));
+    openPanel("Versions");
     fireEvent.click(screen.getByRole("button", { name: "Save this version…" }));
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Second" } });
@@ -374,7 +502,7 @@ describe("the draft reader in the document editor", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await analyse(analysisOf(TEXT, SENTENCES, {}, { failures: [{ signal: "spike", message: "no tokens" }] }));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "1 signal failed" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "1 check failed", expanded: undefined })));
     expect(screen.getByRole("alert")).toHaveTextContent("This token is a stumble");
     expect(screen.getByRole("alert")).toHaveTextContent("no tokens");
     error.mockRestore();
