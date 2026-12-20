@@ -36,8 +36,9 @@ pub(crate) trait WorkerSession: Send + Sync {
     async fn shutdown(&self, pid_slot: &AtomicU32, stop: Stop);
 
     /// Ask the worker to stop the request it is currently serving. Only the
-    /// generation mode acts on this; every other mode ignores the line.
-    async fn cancel_active_request(&self) -> Result<(), ()>;
+    /// generation and read modes act on this; every other mode ignores the
+    /// line. `request` names the read withdrawn.
+    async fn cancel_active_request(&self, request: Option<u64>) -> Result<(), ()>;
 }
 
 pub(super) type ActiveProcessSlot = Arc<std::sync::Mutex<Option<Arc<dyn WorkerSession>>>>;
@@ -84,9 +85,12 @@ impl WorkerSession for WorkerProcess {
         WorkerProcess::shutdown(self, pid_slot, stop).await;
     }
 
-    async fn cancel_active_request(&self) -> Result<(), ()> {
-        let line = serde_json::to_string(&CancelSignal { cancel: true })
-            .expect("CancelSignal serialization cannot fail");
+    async fn cancel_active_request(&self, request: Option<u64>) -> Result<(), ()> {
+        let line = serde_json::to_string(&CancelSignal {
+            cancel: true,
+            request,
+        })
+        .expect("CancelSignal serialization cannot fail");
         WorkerProcess::send_out_of_band(self, &line).await
     }
 }
@@ -284,11 +288,11 @@ fn should_restart_worker(
 /// Deliver the cancel signal to whatever worker is active. Takes the slot
 /// rather than `&self` so it can also be called from inside `handle_submit`,
 /// where the runtime is busy driving the request being cancelled.
-async fn deliver_cancel(slot: &ActiveProcessSlot) {
+async fn deliver_cancel(slot: &ActiveProcessSlot, request: Option<u64>) {
     let active = slot.lock().unwrap().clone();
     match active {
         Some(proc) => {
-            if proc.cancel_active_request().await.is_err() {
+            if proc.cancel_active_request(request).await.is_err() {
                 tracing::warn!("WorkerManager: could not deliver cancel signal to the worker");
             }
         }
@@ -434,8 +438,10 @@ impl WorkerRuntime {
                 tracing::info!("WorkerManager: Idle timeout updated to {} seconds.", secs);
             }
             ManagerCommand::CancelActiveRequest => {
-                deliver_cancel(&self.active_process_slot).await;
+                deliver_cancel(&self.active_process_slot, None).await;
             }
+            // Between requests: the read it names has finished.
+            ManagerCommand::CancelRead(_) => {}
             ManagerCommand::Submit { req, reply } => {
                 self.handle_submit(req, reply).await;
             }
@@ -529,7 +535,8 @@ impl WorkerRuntime {
                 biased;
                 result = &mut request => break result,
                 cmd = self.rx.recv(), if !channel_closed => match cmd {
-                    Some(ManagerCommand::CancelActiveRequest) => deliver_cancel(&slot).await,
+                    Some(ManagerCommand::CancelActiveRequest) => deliver_cancel(&slot, None).await,
+                    Some(ManagerCommand::CancelRead(id)) => deliver_cancel(&slot, Some(id)).await,
                     Some(other) => self.deferred.push_back(other),
                     // The sender is gone; stop polling it and let the main loop
                     // observe the closure once the request has finished.
@@ -825,7 +832,7 @@ mod tests {
             self.shutdown_calls.fetch_add(1, Ordering::Relaxed);
         }
 
-        async fn cancel_active_request(&self) -> Result<(), ()> {
+        async fn cancel_active_request(&self, _request: Option<u64>) -> Result<(), ()> {
             self.cancel_calls.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }
@@ -943,6 +950,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
             mode: "embed".to_string(),
@@ -1449,7 +1457,7 @@ mod tests {
 
         async fn shutdown(&self, _pid_slot: &AtomicU32, _stop: Stop) {}
 
-        async fn cancel_active_request(&self) -> Result<(), ()> {
+        async fn cancel_active_request(&self, _request: Option<u64>) -> Result<(), ()> {
             self.cancel_calls.fetch_add(1, Ordering::Relaxed);
             self.until_cancelled.notify_one();
             Ok(())
@@ -1503,6 +1511,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
             mode: "generate".to_string(),
@@ -1643,6 +1652,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
             mode: "embed".to_string(),
@@ -1691,6 +1701,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
             mode: "embed".to_string(),
@@ -1741,6 +1752,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
             mode: "embed".to_string(),
@@ -1838,6 +1850,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
             mode: "embed".to_string(),
@@ -1867,6 +1880,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
             mode: "embed".to_string(),
@@ -1897,6 +1911,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
             mode: "embed".to_string(),
@@ -1933,6 +1948,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
             mode: "embed".to_string(),
@@ -1999,6 +2015,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
             mode: "embed".to_string(),

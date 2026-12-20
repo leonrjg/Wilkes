@@ -76,6 +76,7 @@ impl WorkerEmbedder {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: self.python_env.clone(),
             ignore_repo_code: self.ignore_repo_code,
         };

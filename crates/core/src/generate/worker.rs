@@ -56,6 +56,7 @@ impl WorkerGenerator {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         }

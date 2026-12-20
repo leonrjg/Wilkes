@@ -7,18 +7,31 @@ Outbound shapes mirror WorkerEvent in crates/core/src/worker/ipc.rs.
 When either Rust struct changes, update this file to match.
 """
 
-from typing import List, Optional, TypedDict
+from typing import Any, List, Optional, TypedDict
 
 
 # ── Inbound (Rust → Python, deserialized from stdin JSON) ────────────────────
 
+class ReadRequest(TypedDict, total=False):
+    """Mirrors ReadRequest in crates/core/src/read/mod.rs, whose operations say
+    which of the other fields each one carries."""
+    id: int                         # what a cancel names
+    op: str                         # one of read_handlers.OPERATIONS
+
+
 class WorkerRequest(TypedDict):
-    mode: str                       # "embed" | "info"
+    mode: str                       # "embed" | "info" | "read"
     model: str                      # HuggingFace model ID
     device: str                     # "auto" | "cpu" | "mps" | "cuda"
     texts: Optional[List[str]]      # present in "embed" mode
     batch_size: int                 # present in "embed" mode: texts per forward pass
     ignore_repo_code: bool          # load without the code the model's repository ships
+    read: ReadRequest               # present in "read" mode
+
+
+class CancelSignal(TypedDict, total=False):
+    cancel: bool
+    request: Optional[int]          # the read it withdraws; absent: the running one
 
 
 # ── Outbound (Python → Rust, emitted as JSON lines on stdout) ─────────────────
@@ -44,6 +57,12 @@ def event_unmet(packages: List[str], architecture: bool, detail: str) -> dict:
         "architecture": architecture,
         "detail": detail,
     }}
+
+def event_read(result: Any) -> dict:
+    return {"Read": result}
+
+def event_cancelled() -> dict:
+    return {"Cancelled": None}
 
 def event_done() -> dict:
     return {"Done": None}

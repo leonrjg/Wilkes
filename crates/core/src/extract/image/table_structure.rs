@@ -1054,6 +1054,7 @@ impl TableStructure for WorkerTableStructure {
             recognize: None,
             layout: None,
             table: Some(TableStructureRequest { image_paths }),
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };

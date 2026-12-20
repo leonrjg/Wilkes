@@ -251,6 +251,10 @@ impl ModelLoader for RealModelLoader {
                     background_task: None,
                 })
             }
+            // `WorkerRole::process_kind` sends every read to the Python worker.
+            WorkerRole::Read(engine) => {
+                anyhow::bail!("{} readers run in the Python worker", engine.as_str())
+            }
             WorkerRole::Generate(engine) => {
                 let model = GeneratorModel(key.model.clone());
                 let (progress, forwarder) = bridge_progress(event_tx);
@@ -309,7 +313,7 @@ fn classify_input_line(line: &str) -> WorkerLoopAction {
 
     // The cancel signal is checked first: it is a distinct, tiny shape, and
     // treating it as a malformed request would emit a spurious error.
-    if let Ok(CancelSignal { cancel: true }) = serde_json::from_str::<CancelSignal>(trimmed) {
+    if let Ok(CancelSignal { cancel: true, .. }) = serde_json::from_str::<CancelSignal>(trimmed) {
         return WorkerLoopAction::Cancel;
     }
 
@@ -841,6 +845,7 @@ mod tests {
                     LoadedPayload::LayoutDetector(Arc::new(MockLayoutDetector))
                 }
                 WorkerRole::Table(_) => LoadedPayload::TableStructure(Arc::new(MockTableStructure)),
+                WorkerRole::Read(_) => anyhow::bail!("reads never reach this worker"),
             };
             Ok(LoadedModel {
                 key: key.clone(),
@@ -984,6 +989,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         }

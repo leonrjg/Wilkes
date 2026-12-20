@@ -148,6 +148,7 @@ impl OcrEngine for WorkerOcr {
             recognize: Some(RecognitionRequest { image_paths }),
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };

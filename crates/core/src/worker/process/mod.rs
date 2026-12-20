@@ -270,6 +270,7 @@ exit 0
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };
@@ -338,6 +339,7 @@ echo '"Done"'
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };
@@ -400,6 +402,7 @@ echo '"Done"'
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };
@@ -449,6 +452,7 @@ echo '"Done"'
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };
@@ -504,6 +508,7 @@ exit 0
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };
@@ -550,6 +555,7 @@ exit 0
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };
@@ -597,6 +603,7 @@ exit 0
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };
@@ -647,6 +654,7 @@ exit 0
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };
@@ -723,6 +731,7 @@ exit 0
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };

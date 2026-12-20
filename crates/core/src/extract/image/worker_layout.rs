@@ -158,6 +158,7 @@ impl LayoutModel for WorkerLayout {
             recognize: None,
             layout: Some(LayoutRequest { image_paths }),
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         };

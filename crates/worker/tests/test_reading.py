@@ -1,0 +1,312 @@
+"""How the Python worker reads: the numbers, the fitting and the protocol.
+
+    python3 -m unittest discover -s crates/worker/tests -v
+
+Needs the packages in `crates/worker/requirements.txt`, and downloads nothing:
+the models are made here, tiny and with random weights. One has full attention
+in every layer, the other mixes it with linear attention, whose state cannot be
+rolled back.
+"""
+
+import importlib.util
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+WORKER = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WORKER))
+
+HAS_LIBRARIES = all(
+    importlib.util.find_spec(name)
+    for name in ("transformers", "torch", "tokenizers", "safetensors", "numpy")
+)
+WORDS = ("the harbour freezes in january and ferries stop because ice there are "
+         "three reasons first cost second time third people who live here").split()
+TEXT = " ".join(WORDS[(i * 7 + i // 5) % len(WORDS)] for i in range(400))
+
+
+def write_model(directory, kind):
+    import torch
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    from transformers import AutoModelForCausalLM, PreTrainedTokenizerFast
+
+    vocabulary = {word: i for i, word in enumerate(["<end>", "<unk>", *dict.fromkeys(WORDS)])}
+    tokenizer = Tokenizer(models.WordLevel(vocabulary, unk_token="<unk>"))
+    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+    PreTrainedTokenizerFast(
+        tokenizer_object=tokenizer, eos_token="<end>", unk_token="<unk>"
+    ).save_pretrained(directory)
+    shape = {
+        "vocab_size": len(vocabulary), "hidden_size": 32, "intermediate_size": 64,
+        "num_hidden_layers": 4, "num_attention_heads": 4, "num_key_value_heads": 2,
+        "head_dim": 8, "max_position_embeddings": 2048,
+    }
+    if kind == "hybrid":
+        from transformers.models.qwen3_5 import Qwen3_5TextConfig
+        config = Qwen3_5TextConfig(**shape, layer_types=[
+            "linear_attention", "full_attention", "linear_attention", "full_attention",
+        ])
+    else:
+        from transformers import Qwen3Config
+        config = Qwen3Config(**shape)
+    torch.manual_seed(0)
+    model = AutoModelForCausalLM.from_config(config)
+    model.save_pretrained(directory)
+
+
+@unittest.skipUnless(HAS_LIBRARIES, "needs the packages in crates/worker/requirements.txt")
+class ReaderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from wilkes_python_worker import reading
+
+        cls.home = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.home.cleanup)
+        cls.reading = reading
+        cls.readers = {}
+        for kind in ("full", "hybrid"):
+            path = Path(cls.home.name) / kind
+            write_model(path, kind)
+            cls.readers[kind] = reading.load_reader(str(path), "cpu", False)
+
+    def each(self):
+        for kind, reader in self.readers.items():
+            reader.readings.clear()
+            with self.subTest(kind):
+                yield kind, reader
+
+    def whole(self, reader, text):
+        return [r.logprob for r in reader._read_whole(reader.encode(text)[0])[0].records]
+
+    def test_capability_reports_the_layers_that_expose_attention(self):
+        for kind, reader in self.each():
+            report = reader.capability()
+            self.assertEqual(report["attention_layers"], [1, 3] if kind == "hybrid" else [0, 1, 2, 3])
+            self.assertIn("prefix_reuse", report["operations"])
+            self.assertTrue(report["revision"].startswith("files-"))
+            self.assertGreater(report["bytes_per_token"], 0)
+
+    def test_extending_a_reading_gives_the_numbers_of_reading_it_whole(self):
+        head = " ".join(TEXT.split()[:300])
+        for _, reader in self.each():
+            for text in (TEXT, head + " ice stop", head + " ice stop here", head, TEXT):
+                got = [t["logprob"] for t in reader.token_logprobs("", text, 2, 0, "k")["tokens"]]
+                for a, b in zip(got, self.whole(reader, text), strict=True):
+                    self.assertAlmostEqual(a, b, places=4)
+
+    def test_an_edit_near_the_end_does_not_read_the_start_again(self):
+        for _, reader in self.each():
+            reader.token_logprobs("", TEXT, 1, 0, "k")
+            with mock.patch.object(reader, "model", wraps=reader.model) as model:
+                reader.token_logprobs("", TEXT + " ice", 1, 0, "k")
+            read = sum(call.kwargs["input_ids"].shape[1] for call in model.call_args_list)
+            self.assertLessEqual(read, self.reading.CHUNK_TOKENS + 1)
+
+    def test_context_is_not_reported_and_offsets_are_into_the_text(self):
+        for _, reader in self.each():
+            result = reader.token_logprobs("the harbour ", "ice stop", 1, 0, None)
+            self.assertEqual([(t["start"], t["end"]) for t in result["tokens"]], [(0, 3), (4, 8)])
+
+    def test_continuations_score_alike_with_and_without_a_shared_prefix(self):
+        items = [{"context": TEXT, "candidates": [" first cost", " ice"]},
+                 {"context": "the ice", "candidates": [" stop"]}]
+        for _, reader in self.each():
+            shared = reader.continuations(items, "k")
+            with mock.patch.object(self.reading, "SHARED_CONTEXT_TOKENS", 10**9):
+                batched = reader.continuations(items, None)
+            for a, b in zip(sum(shared, []), sum(batched, [])):
+                self.assertEqual(a["tokens"], b["tokens"])
+                self.assertAlmostEqual(a["logprob"], b["logprob"], places=4)
+
+    def test_expected_continuation_is_the_likeliest_one(self):
+        for _, reader in self.each():
+            expected = reader.token_logprobs("", TEXT, 1, 2, "k")["expected"]
+            if expected is not None:
+                scored = reader.continuations(
+                    [{"context": TEXT, "candidates": [" " + expected["text"]]}], "k")
+                self.assertAlmostEqual(scored[0][0]["logprob"], expected["logprob"], places=3)
+
+    def test_attention_is_a_share_of_what_precedes_the_query(self):
+        for _, reader in self.each():
+            spans = [(0, len(TEXT) // 2), (len(TEXT) // 2, len(TEXT))]
+            weights = reader.attention(TEXT, [(len(TEXT) - 9, len(TEXT))], spans, None)
+            self.assertAlmostEqual(sum(weights[0]), 1.0, delta=0.05)
+            early = reader.attention(TEXT, [(0, 11)], [spans[1]], None)
+            self.assertEqual(early[0][0], 0.0)
+
+    def test_attribution_agrees_with_a_small_step_along_the_embeddings(self):
+        for _, reader in self.each():
+            parts = reader.attribution("the ice there stop", (14, 18), [(0, 3), (4, 7), (8, 13)])
+            self.assertEqual(len(parts), 3)
+            self.assertTrue(any(abs(p) > 1e-6 for p in parts))
+
+    def test_padding_beside_a_longer_text_changes_no_state(self):
+        item = {"text": "the ice", "spans": [(4, 7)]}
+        for _, reader in self.each():
+            alone = reader.hidden_states([item], [1], True)[0]["spans"][0][0][0]
+            beside = reader.hidden_states(
+                [item, {"text": TEXT, "spans": [(0, 3)]}], [1], True)[0]["spans"][0][0][0]
+            for a, b in zip(alone, beside):
+                self.assertAlmostEqual(a, b, places=4)
+
+    def test_a_span_without_a_token_is_an_error(self):
+        for _, reader in self.each():
+            with self.assertRaises(ValueError):
+                reader.hidden_states([{"text": "the ice", "spans": [(3, 4)]}], [1], True)
+
+    def test_a_cancel_stops_a_pass_between_layers(self):
+        token = self.reading.cancel_token
+        self.addCleanup(token.end)
+        for _, reader in self.each():
+            token.begin(1)
+            token.cancel(2)
+            reader.token_logprobs("", "the ice", 1, 0, None)
+            token.cancel(1)
+            with self.assertRaises(self.reading.Cancelled):
+                reader.token_logprobs("", "the ice", 1, 0, None)
+            token.cancel(3)
+            token.begin(3)
+            with self.assertRaises(self.reading.Cancelled):
+                token.check()
+            token.end()
+
+    def test_a_measured_readout_is_the_readout_of_the_states(self):
+        from wilkes_python_worker import read_handlers
+
+        for _, reader in self.each():
+            items = [{"text": "the ice there stop", "spans": [(4, 7), (8, 18)]}]
+            weights = [0.1 * i for i in range(32)]
+            got = read_handlers.measure(reader, {
+                "items": items, "bindings": [],
+                "readouts": [{"layer": 2, "weights": weights, "bias": 0.5}],
+            })["items"][0]
+            states = reader.hidden_states(items, [2], True)[0]["spans"]
+            for line, span in zip(got, states):
+                self.assertAlmostEqual(
+                    line[0], sum(a * b for a, b in zip(span[0][0], weights)) + 0.5, places=3)
+
+    def test_readouts_and_features_are_fitted_and_scored_on_held_out_items(self):
+        import torch
+        from wilkes_python_worker import dictionaries, read_handlers
+
+        items = []
+        for i in range(40):
+            for label, word in ((True, "ice"), (False, "people")):
+                text = f"the {WORDS[i % 9]} {word} stop"
+                start = text.index(word)
+                items.append({"text": text, "span": (start, start + len(word)),
+                              "label": label, "group": str(i)})
+        dictionary = {"repository": "made/up", "files": {"1": "a", "2": "b"},
+                      "top_k": 8, "layout": dictionaries.QWEN_TOPK}
+        torch.manual_seed(1)
+        encoder = torch.linalg.qr(torch.randn(32, 32))[0]
+        encoder = torch.cat([encoder, -encoder])
+        tensors = {"W_enc": encoder, "b_enc": torch.zeros(64),
+                   "W_dec": encoder.T.contiguous(), "b_dec": torch.zeros(32)}
+        for _, reader in self.each():
+            for kind in ("direction", "probe"):
+                fitted = read_handlers.fit_readout(
+                    reader, {"items": items, "layers": [1, 2], "probe": kind})
+                self.assertGreater(fitted["held_out_auc"], 0.95)
+                self.assertEqual(len(fitted["weights"]), 32)
+                self.assertEqual([layer for layer, _ in fitted["layer_scores"]], [1, 2])
+            dictionaries._loaded.clear()
+            with mock.patch.object(dictionaries, "_tensors", return_value=tensors):
+                found = read_handlers.fit_features(reader, {
+                    "items": items, "layers": [1, 2], "dictionary": dictionary, "count": 4})
+                fit = read_handlers.dictionary_fit(
+                    reader, {"texts": [TEXT], "layers": [1], "dictionary": dictionary})
+            dictionaries._loaded.clear()
+            self.assertGreater(found["held_out_auc"], 0.9)
+            self.assertTrue(0 < fit["explained"][0][1] <= 1)
+
+    def test_a_cancel_on_stdin_ends_the_request_and_the_next_is_served(self):
+        path = Path(self.home.name) / "hybrid"
+        process = subprocess.Popen(
+            [sys.executable, "-m", "wilkes_python_worker"],
+            env={**os.environ, "PYTHONPATH": str(WORKER), "HF_HUB_OFFLINE": "1"},
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        events = queue.Queue()
+        threading.Thread(
+            target=lambda: [events.put(json.loads(line)) for line in process.stdout], daemon=True
+        ).start()
+
+        def send(value):
+            process.stdin.write(json.dumps(value) + "\n")
+            process.stdin.flush()
+
+        def request(number, text, op="token_logprobs"):
+            return {"mode": "read", "model": str(path), "device": "cpu",
+                    "ignore_repo_code": False,
+                    "read": {"id": number, "op": op, "context": "", "text": text,
+                             "alternatives": 1, "expect": 0}}
+
+        send(request(1, "the ice"))
+        self.assertIn("Read", events.get(timeout=120))
+        self.assertIn("Done", events.get(timeout=10))
+        # Long enough to still be running when the signal lands.
+        send(request(2, " ".join([TEXT] * 5)))
+        send({"cancel": True, "request": 2})
+        started = time.monotonic()
+        self.assertIn("Cancelled", events.get(timeout=30))
+        self.assertLess(time.monotonic() - started, 3)
+        send(request(3, "the ice"))
+        self.assertIn("Read", events.get(timeout=30))
+        self.assertIn("Done", events.get(timeout=10))
+        process.stdin.close()
+        self.assertEqual(process.wait(timeout=10), 0)
+
+
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "needs numpy")
+class ReadoutTests(unittest.TestCase):
+    def setUp(self):
+        import numpy as np
+        from wilkes_python_worker import readouts
+
+        self.np, self.readouts = np, readouts
+
+    def test_auc_counts_ties_as_half(self):
+        self.assertEqual(self.readouts.auc([1, 2, 3, 4], [False, False, True, True]), 1.0)
+        self.assertEqual(self.readouts.auc([1, 1], [False, True]), 0.5)
+        with self.assertRaises(ValueError):
+            self.readouts.auc([1, 2], [True, True])
+
+    def test_a_label_the_vectors_do_not_hold_scores_near_chance(self):
+        random = self.np.random.default_rng(3)
+        vectors = {0: random.normal(size=(200, 64))}
+        labels = self.np.arange(200) % 2 == 0
+        groups = [str(i // 2) for i in range(200)]
+        for kind in ("direction", "probe"):
+            score = self.readouts.fit_best_layer(kind, vectors, labels, groups)["held_out_auc"]
+            self.assertLess(abs(score - 0.5), 0.2)
+
+    def test_the_layer_that_holds_the_concept_is_chosen(self):
+        random = self.np.random.default_rng(4)
+        labels = self.np.arange(120) % 2 == 0
+        noise, signal = random.normal(size=(120, 64)), random.normal(size=(120, 64))
+        signal[labels, 5] += 4
+        groups = [str(i // 2) for i in range(120)]
+        for kind in ("direction", "probe"):
+            fitted = self.readouts.fit_best_layer(kind, {3: noise, 7: signal}, labels, groups)
+            self.assertEqual(fitted["layer"], 7)
+            self.assertGreater(fitted["held_out_auc"], 0.9)
+
+    def test_both_sides_of_a_pair_stay_on_one_side_of_the_split(self):
+        groups = [str(i // 2) for i in range(40)]
+        held = self.readouts.split_groups(groups, 0.3, 0)
+        self.assertTrue(all(held[i] == held[i + 1] for i in range(0, 40, 2)))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,7 +3,7 @@
 //! # Why this is not per-manager
 //!
 //! A `WorkerManager` holds one worker and supervises one [`WorkerKind`], and
-//! the host builds three of them — embed, generate, recognize — per
+//! the host builds four of them — embed, generate, recognize, read — per
 //! `AppContext`. But an `AppContext` is per *workspace*, and the host opens one
 //! for every workspace anything reaches: the HTTP API opens one per `corpus_id`
 //! it is asked about, a managed import opens one for the corpus and another for
@@ -144,10 +144,11 @@ impl KindResidency {
     }
 }
 
-fn kinds() -> &'static [Arc<KindResidency>; 3] {
-    static KINDS: OnceLock<[Arc<KindResidency>; 3]> = OnceLock::new();
+fn kinds() -> &'static [Arc<KindResidency>; 4] {
+    static KINDS: OnceLock<[Arc<KindResidency>; 4]> = OnceLock::new();
     KINDS.get_or_init(|| {
         [
+            Arc::new(KindResidency::new(RESIDENT_WORKERS_PER_KIND)),
             Arc::new(KindResidency::new(RESIDENT_WORKERS_PER_KIND)),
             Arc::new(KindResidency::new(RESIDENT_WORKERS_PER_KIND)),
             Arc::new(KindResidency::new(RESIDENT_WORKERS_PER_KIND)),
@@ -161,6 +162,7 @@ pub(super) fn for_kind(kind: WorkerKind) -> Arc<KindResidency> {
         WorkerKind::Embed => 0,
         WorkerKind::Generate => 1,
         WorkerKind::Recognize => 2,
+        WorkerKind::Read => 3,
     };
     Arc::clone(&kinds()[index])
 }

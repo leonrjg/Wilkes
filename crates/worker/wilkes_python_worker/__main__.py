@@ -1,10 +1,15 @@
 import sys
 import json
 import logging
+import queue
+import threading
 import traceback
+from typing import Optional
 
 from .ipc import emit
 from .handlers import embed_texts, info
+from .read_handlers import read
+from .reading import cancel_token
 from .protocol import WorkerRequest, event_error
 
 def configure_logging():
@@ -35,7 +40,7 @@ def configure_logging():
 # Mirrors WorkerRequest::redacted_for_log on the Rust side. A payload logged
 # verbatim is megabytes a line — a base64 image especially — and the log is
 # what someone reads to find out whether the worker is doing anything.
-BULK_FIELDS = ("texts", "recognize")
+BULK_FIELDS = ("texts", "recognize", "read")
 
 
 def redacted_for_log(request: WorkerRequest) -> dict:
@@ -45,12 +50,37 @@ def redacted_for_log(request: WorkerRequest) -> dict:
     }
 
 
+def receive(requests: "queue.Queue[Optional[str]]") -> None:
+    """Queue what the host sends, acting on a cancel at once.
+
+    On a thread of its own because a cancel is only useful while a request is
+    being served, which is when the main thread is not reading.
+    """
+    for line in sys.stdin:
+        try:
+            signal = json.loads(line)
+        except ValueError:
+            # Answered where requests are, so that the error ends the request.
+            requests.put(line)
+            continue
+        if isinstance(signal, dict) and signal.get("cancel") is True:
+            cancel_token.cancel(signal.get("request"))
+        else:
+            requests.put(line)
+    # The host is gone, and so is whoever wanted the answer.
+    cancel_token.cancel(None)
+    requests.put(None)
+
+
 def main():
     configure_logging()
-    
+
+    requests: "queue.Queue[Optional[str]]" = queue.Queue()
+    threading.Thread(target=receive, args=(requests,), daemon=True).start()
+
     while True:
-        line = sys.stdin.readline()
-        if not line:
+        line = requests.get()
+        if line is None:
             break
 
         try:
@@ -62,6 +92,8 @@ def main():
                 embed_texts(request)
             elif mode == "info":
                 info(request)
+            elif mode == "read":
+                read(request)
             else:
                 emit(event_error(f"Unknown mode: {mode}"))
         except Exception:

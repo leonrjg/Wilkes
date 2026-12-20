@@ -1,0 +1,199 @@
+"""Read requests: one operation of one reader, answered with one event."""
+
+import traceback
+from functools import lru_cache
+from typing import Any, Dict, List
+
+import numpy as np
+
+from . import dictionaries, readouts
+from .handlers import unmet_need
+from .ipc import emit
+from .protocol import (
+    ReadRequest,
+    WorkerRequest,
+    event_cancelled,
+    event_done,
+    event_error,
+    event_read,
+)
+from .reading import Cancelled, Reader, cancel_token, load_reader, span_tokens
+
+
+@lru_cache(maxsize=1)
+def get_reader(model_id: str, device: str, ignore_repo_code: bool) -> Reader:
+    return load_reader(model_id, device, ignore_repo_code)
+
+
+def read(request: WorkerRequest) -> None:
+    operation: ReadRequest = request["read"]
+    cancel_token.begin(operation["id"])
+    try:
+        if operation["op"] == "dictionary_install":
+            dictionaries.install(operation["dictionary"], operation["layers"])
+            result: dict = {"kind": "installed"}
+        else:
+            reader = get_reader(
+                request["model"], request.get("device", "auto"), request["ignore_repo_code"]
+            )
+            result = OPERATIONS[operation["op"]](reader, operation)
+    except Cancelled:
+        emit(event_cancelled())
+        return
+    except Exception as error:
+        need = unmet_need(error)
+        emit(need if need else event_error(traceback.format_exc()))
+        return
+    finally:
+        cancel_token.end()
+    emit(event_read(result))
+    emit(event_done())
+
+
+def capability(reader: Reader, _: ReadRequest) -> dict:
+    return {"kind": "capability", **reader.capability()}
+
+
+def token_logprobs(reader: Reader, request: ReadRequest) -> dict:
+    return {"kind": "token_logprobs", **reader.token_logprobs(
+        request["context"], request["text"], request["alternatives"],
+        request["expect"], request.get("reading"),
+    )}
+
+
+def continuations(reader: Reader, request: ReadRequest) -> dict:
+    return {
+        "kind": "continuations",
+        "items": reader.continuations(request["items"], request.get("reading")),
+    }
+
+
+def hidden_states(reader: Reader, request: ReadRequest) -> dict:
+    return {
+        "kind": "hidden_states",
+        "items": [
+            item["spans"] for item in
+            reader.hidden_states(request["items"], request["layers"], request["pooled"])
+        ],
+    }
+
+
+def attention(reader: Reader, request: ReadRequest) -> dict:
+    return {"kind": "attention", "weights": reader.attention(
+        request["text"], request["queries"], request["keys"], request.get("layers")
+    )}
+
+
+def attribution(reader: Reader, request: ReadRequest) -> dict:
+    return {"kind": "attribution", "contributions": reader.attribution(
+        request["text"], request["target"], request["sources"]
+    )}
+
+
+def measure(reader: Reader, request: ReadRequest) -> dict:
+    """One number per item, span and probe: the readouts, then the bindings."""
+    import torch
+
+    items, probes, bindings = request["items"], request["readouts"], request["bindings"]
+    layers = sorted({p["layer"] for p in probes} | {b["layer"] for b in bindings})
+    weights = [torch.tensor(p["weights"], device=reader.device) for p in probes]
+    results: List[Any] = [None] * len(items)
+
+    def visit(row: int, offsets: list, states: Dict[int, Any]) -> None:
+        encoded: Dict[tuple, Any] = {}
+        scores = []
+        for span in items[row]["spans"]:
+            tokens = span_tokens(offsets, span)
+            line = [
+                float(states[p["layer"]][tokens].mean(dim=0) @ w) + p["bias"]
+                for p, w in zip(probes, weights)
+            ]
+            for binding in bindings:
+                key = (binding["dictionary"]["repository"], binding["layer"])
+                if key not in encoded:
+                    layer = dictionaries.load(
+                        binding["dictionary"], binding["layer"], reader.device
+                    )
+                    encoded[key] = dictionaries.encode_rows(layer, states[binding["layer"]])
+                active = encoded[key][tokens].mean(dim=0)
+                line.append(sum(float(active[f]) * w for f, w in binding["features"]))
+            scores.append(line)
+        results[row] = scores
+
+    reader.span_states(items, layers, visit)
+    return {"kind": "measure", "items": results}
+
+
+def _labelled(items: List[dict]) -> tuple:
+    return (
+        np.array([item["label"] for item in items], dtype=bool),
+        [item["group"] for item in items],
+    )
+
+
+def fit_readout(reader: Reader, request: ReadRequest) -> dict:
+    items, layers = request["items"], request["layers"]
+    vectors = {
+        layer: np.empty((len(items), reader.config.hidden_size), dtype=np.float64)
+        for layer in layers
+    }
+
+    def visit(row: int, offsets: list, states: Dict[int, Any]) -> None:
+        tokens = span_tokens(offsets, items[row]["span"])
+        for layer in layers:
+            vectors[layer][row] = states[layer][tokens].mean(dim=0).cpu().numpy()
+
+    reader.span_states(items, layers, visit)
+    labels, groups = _labelled(items)
+    cancel_token.check()
+    return {"kind": "readout", **readouts.fit_best_layer(request["probe"], vectors, labels, groups)}
+
+
+def fit_features(reader: Reader, request: ReadRequest) -> dict:
+    items, dictionary = request["items"], request["dictionary"]
+    labels, groups = _labelled(items)
+    activations: Dict[int, np.ndarray] = {}
+    # A layer at a time: each encoder is hundreds of megabytes.
+    for layer in request["layers"]:
+        encoder = dictionaries.load(dictionary, layer, reader.device)
+        rows = np.zeros((len(items), encoder.encoder.shape[0]), dtype=np.float32)
+
+        def visit(row: int, offsets: list, states: Dict[int, Any]) -> None:
+            tokens = span_tokens(offsets, items[row]["span"])
+            rows[row] = dictionaries.encode_rows(
+                encoder, states[layer][tokens]
+            ).mean(dim=0).cpu().numpy()
+
+        reader.span_states(items, [layer], visit)
+        activations[layer] = rows
+    cancel_token.check()
+    return {
+        "kind": "features",
+        **readouts.choose_features(activations, labels, groups, request["count"]),
+    }
+
+
+def dictionary_fit(reader: Reader, request: ReadRequest) -> dict:
+    items = [{"text": text} for text in request["texts"]]
+    explained = []
+    for layer in request["layers"]:
+        check = dictionaries.FitCheck(request["dictionary"], layer, reader.device)
+        # Without the anchor: its state is an outlier many times the size of
+        # any other, and no dictionary is trained on it.
+        reader.span_states(items, [layer], lambda _row, _offsets, s: check.add(s[layer][1:]))
+        explained.append([layer, check.explained()])
+    return {"kind": "dictionary_fit", "explained": explained}
+
+
+OPERATIONS = {
+    "capability": capability,
+    "token_logprobs": token_logprobs,
+    "continuations": continuations,
+    "hidden_states": hidden_states,
+    "attention": attention,
+    "attribution": attribution,
+    "measure": measure,
+    "fit_readout": fit_readout,
+    "fit_features": fit_features,
+    "dictionary_fit": dictionary_fit,
+}

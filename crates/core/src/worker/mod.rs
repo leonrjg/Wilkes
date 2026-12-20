@@ -2,6 +2,7 @@ pub mod embedder;
 pub mod fault;
 pub mod ipc;
 pub mod manager;
+pub(crate) mod model_env;
 mod process;
 mod python_env;
 mod residency;

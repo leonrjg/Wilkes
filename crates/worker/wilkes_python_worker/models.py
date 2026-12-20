@@ -1,7 +1,8 @@
 import logging
 import os
 import threading
-from typing import Any, List
+from contextlib import contextmanager
+from typing import Any, Iterator, List
 from functools import lru_cache
 from .ipc import emit
 from .protocol import event_download_progress
@@ -110,6 +111,22 @@ def watch_download(model_id: str, stop: threading.Event) -> None:
             total = repo_size(model_id)
         emit(event_download_progress(received, total))
 
+@contextmanager
+def watched_download(model_id: str) -> Iterator[None]:
+    """Report what a load inside this block downloads."""
+    stop_watching = threading.Event()
+    watcher = threading.Thread(
+        target=watch_download, args=(model_id, stop_watching), daemon=True
+    )
+    watcher.start()
+    try:
+        yield
+    finally:
+        # Joined, not just signalled: an event written after this request's
+        # terminal event would be read as part of the next request.
+        stop_watching.set()
+        watcher.join()
+
 @lru_cache(maxsize=2)
 def get_model(model_id: str, device: str, ignore_repo_code: bool) -> Any:
     """The model, loaded.
@@ -125,12 +142,7 @@ def get_model(model_id: str, device: str, ignore_repo_code: bool) -> Any:
     }}})
     from sentence_transformers import SentenceTransformer
 
-    stop_watching = threading.Event()
-    watcher = threading.Thread(
-        target=watch_download, args=(model_id, stop_watching), daemon=True
-    )
-    watcher.start()
-    try:
+    with watched_download(model_id):
         try:
             # Try optimized SDPA first
             model = SentenceTransformer(
@@ -147,11 +159,6 @@ def get_model(model_id: str, device: str, ignore_repo_code: bool) -> Any:
                 trust_remote_code=not ignore_repo_code,
                 model_kwargs=NATIVE_PRECISION
             )
-    finally:
-        # Joined, not just signalled: an event written after this request's
-        # terminal event would be read as part of the next request.
-        stop_watching.set()
-        watcher.join()
     # The host adds every prefix, because only it knows which side of a search
     # a text is on. Left set, this would go in front of the host's, and a model
     # that defaults to its document prompt would embed queries as documents.

@@ -14,7 +14,7 @@ use super::DEFAULT_IDLE_TIMEOUT_SECS;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct WorkerStatus {
     pub active: bool,
-    /// "embed", "generate" or "recognize". A sibling of `engine`, not a
+    /// "embed", "generate", "recognize" or "read". A sibling of `engine`, not a
     /// replacement: the UI reads `engine`, and overloading it would break that.
     ///
     /// Set from the manager's `WorkerKind` at construction and never cleared:
@@ -104,6 +104,10 @@ pub enum ManagerCommand {
     /// Killing would cost a full model reload and throw away the KV cache,
     /// making cancel more expensive than letting the generation finish.
     CancelActiveRequest,
+    /// Withdraw one read, by the id it carries. Harmless when it has already
+    /// finished; one still queued is dropped when its turn comes, because its
+    /// caller is gone.
+    CancelRead(u64),
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -244,6 +248,13 @@ impl WorkerManager {
         let _ = self.try_send(ManagerCommand::CancelActiveRequest);
     }
 
+    /// Ask the worker to abandon read `id`, if it is still at it.
+    pub fn cancel_read(&self, id: u64) {
+        if let Err(e) = self.try_send(ManagerCommand::CancelRead(id)) {
+            tracing::warn!("WorkerManager: could not withdraw read {id}: {e}");
+        }
+    }
+
     /// Stop the worker between requests, giving it the roof knock.
     ///
     /// What a caller uses when it is *done* with the worker — the end of a
@@ -357,6 +368,7 @@ mod tests {
             (WorkerKind::Embed, "embed"),
             (WorkerKind::Generate, "generate"),
             (WorkerKind::Recognize, "recognize"),
+            (WorkerKind::Read, "read"),
         ] {
             let (manager, _event_rx, loop_fut) = WorkerManager::new(paths.clone(), kind);
             let _loop_handle = tokio::spawn(loop_fut);
@@ -512,6 +524,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         });
@@ -577,6 +590,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         });

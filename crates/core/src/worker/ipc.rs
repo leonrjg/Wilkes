@@ -9,6 +9,7 @@ use crate::generate::{
     GenerationEngine, GenerationRequest, GenerationRuntime, GenerationTimings, StopReason,
 };
 use crate::models::progress::EmbedProgress;
+use crate::read::{ReadRequest, ReadResult, ReaderEngine};
 use crate::types::EmbeddingEngine;
 use crate::worker::EnvNeeds;
 
@@ -32,6 +33,11 @@ pub enum WorkerRole {
     /// this one crop by crop, and a process per model would restart on every
     /// alternation.
     Table(RecognitionEngine),
+    /// Reading a text with a causal language model: how expected each token
+    /// is, and what the model holds while it reads. A kind of its own because
+    /// its model is neither of the others' and is asked between keystrokes,
+    /// which a process shared with generation would answer late.
+    Read(ReaderEngine),
 }
 
 /// What a *manager* is for, without the engine. A manager supervises one role
@@ -44,6 +50,7 @@ pub enum WorkerKind {
     Embed,
     Generate,
     Recognize,
+    Read,
 }
 
 /// Which executable serves a role.
@@ -68,6 +75,7 @@ impl WorkerKind {
             WorkerKind::Embed => "embed",
             WorkerKind::Generate => "generate",
             WorkerKind::Recognize => "recognize",
+            WorkerKind::Read => "read",
         }
     }
 }
@@ -81,6 +89,7 @@ impl WorkerRole {
             WorkerRole::Recognize(_) | WorkerRole::Layout(_) | WorkerRole::Table(_) => {
                 WorkerKind::Recognize
             }
+            WorkerRole::Read(_) => WorkerKind::Read,
         }
     }
 
@@ -96,6 +105,7 @@ impl WorkerRole {
             WorkerRole::Recognize(engine)
             | WorkerRole::Layout(engine)
             | WorkerRole::Table(engine) => engine.as_str(),
+            WorkerRole::Read(engine) => engine.as_str(),
         }
     }
 
@@ -116,6 +126,7 @@ impl WorkerRole {
             WorkerRole::Recognize(_) | WorkerRole::Layout(_) | WorkerRole::Table(_) => {
                 WorkerProcessKind::WorkerBin
             }
+            WorkerRole::Read(ReaderEngine::Transformers) => WorkerProcessKind::Sidecar,
         }
     }
 
@@ -125,7 +136,8 @@ impl WorkerRole {
             WorkerRole::Generate(_)
             | WorkerRole::Recognize(_)
             | WorkerRole::Layout(_)
-            | WorkerRole::Table(_) => None,
+            | WorkerRole::Table(_)
+            | WorkerRole::Read(_) => None,
         }
     }
 }
@@ -137,6 +149,7 @@ enum TaggedRole {
     Recognize(RecognitionEngine),
     Layout(RecognitionEngine),
     Table(RecognitionEngine),
+    Read(ReaderEngine),
 }
 
 /// Accepts both the tagged form this version writes and the bare engine string
@@ -157,6 +170,7 @@ impl serde::Serialize for WorkerRole {
             WorkerRole::Recognize(engine) => TaggedRole::Recognize(*engine),
             WorkerRole::Layout(engine) => TaggedRole::Layout(*engine),
             WorkerRole::Table(engine) => TaggedRole::Table(*engine),
+            WorkerRole::Read(engine) => TaggedRole::Read(*engine),
         };
         tagged.serialize(serializer)
     }
@@ -170,6 +184,7 @@ impl<'de> serde::Deserialize<'de> for WorkerRole {
             RoleRepr::Tagged(TaggedRole::Recognize(engine)) => WorkerRole::Recognize(engine),
             RoleRepr::Tagged(TaggedRole::Layout(engine)) => WorkerRole::Layout(engine),
             RoleRepr::Tagged(TaggedRole::Table(engine)) => WorkerRole::Table(engine),
+            RoleRepr::Tagged(TaggedRole::Read(engine)) => WorkerRole::Read(engine),
             RoleRepr::Legacy(engine) => WorkerRole::Embed(engine),
         })
     }
@@ -232,6 +247,9 @@ pub struct WorkerRequest {
     /// Used by "table" mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<TableStructureRequest>,
+    /// Used by "read" mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadRequest>,
     /// The Python environment this request has to run in, `None` being the
     /// base one. Which process serves the request, like `role`, so it is read
     /// by the host and never sent: a running worker cannot change environment.
@@ -278,6 +296,8 @@ impl WorkerRequest {
                 request.image_paths.len()
             ))],
         });
+        // A draft, whole, on every keystroke: named by what is asked of it.
+        redacted.read = self.read.as_ref().map(ReadRequest::redacted_for_log);
         redacted
     }
 }
@@ -295,11 +315,16 @@ fn default_device() -> String {
 }
 
 /// Out-of-band line the host writes to worker stdin to stop an in-flight
-/// generation. Confined to generation mode: embed and info never poll for it,
+/// request. Generation and reading act on it; embed and info never poll for it,
 /// so their framing is untouched.
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct CancelSignal {
     pub cancel: bool,
+    /// The read it withdraws, absent meaning whatever is running. Reads are
+    /// withdrawn by every edit, so one can land after its read has finished
+    /// and must not take down the read that followed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<u64>,
 }
 
 /// Lines emitted by the worker to stdout.
@@ -382,6 +407,10 @@ pub enum WorkerEvent {
     /// glyphs are all decided by the host, because they are extraction rather
     /// than inference and the host is what owns the extraction recipe.
     Regions(Vec<ImageRecognition>),
+    /// What a read request found. Emitted before its terminal event.
+    Read(ReadResult),
+    /// Terminal event of a request the host withdrew.
+    Cancelled,
     /// Index build completed successfully.
     Done,
     /// Index build failed.
@@ -407,6 +436,7 @@ impl WorkerEvent {
         matches!(
             self,
             WorkerEvent::Done
+                | WorkerEvent::Cancelled
                 | WorkerEvent::Error(_)
                 | WorkerEvent::Unmet(_)
                 | WorkerEvent::Gone(_)
@@ -434,6 +464,7 @@ mod tests {
             recognize: None,
             layout: None,
             table: None,
+            read: None,
             python_env: None,
             ignore_repo_code: false,
         }
@@ -718,7 +749,11 @@ mod tests {
 
     #[test]
     fn cancel_signal_is_a_single_line() {
-        let line = serde_json::to_string(&CancelSignal { cancel: true }).unwrap();
+        let line = serde_json::to_string(&CancelSignal {
+            cancel: true,
+            request: None,
+        })
+        .unwrap();
         assert_eq!(line, r#"{"cancel":true}"#);
         assert!(serde_json::from_str::<WorkerRequest>(&line).is_err());
     }
