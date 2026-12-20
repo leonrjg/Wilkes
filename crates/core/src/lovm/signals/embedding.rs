@@ -196,8 +196,7 @@ fn redundancy(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
                 .map(|j| (cosine(&vectors[i], &vectors[j]), j))
                 .max_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(near, j)| {
-                    Scored::new(Unit::Paragraph(i), near)
-                        .related(pass.document.paragraphs[j].span)
+                    Scored::new(Unit::Paragraph(i), near).related(pass.document.paragraphs[j].span)
                 })
         })
         .collect())
@@ -359,8 +358,7 @@ fn structure(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     Ok((1..vectors.len())
         .map(|i| {
             let before: Vec<&Vec<f32>> = vectors[i.saturating_sub(REACH)..i].iter().collect();
-            let after: Vec<&Vec<f32>> =
-                vectors[i..(i + REACH).min(vectors.len())].iter().collect();
+            let after: Vec<&Vec<f32>> = vectors[i..(i + REACH).min(vectors.len())].iter().collect();
             Scored::new(
                 Unit::Paragraph(i),
                 -cosine(&mean_of(&before), &mean_of(&after)),

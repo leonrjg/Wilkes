@@ -136,12 +136,72 @@ pub struct Term {
     pub frames: Vec<String>,
 }
 
+/// What a statement is about, as far as doubting it goes: a reader is far
+/// better at some kinds than at others, so each is validated by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatementKind {
+    /// A fact about something with a name.
+    Entity,
+    /// A comparison of sizes or counts.
+    Numeric,
+    /// Anything else.
+    General,
+}
+
+/// Words that count or compare. "Than" is what nearly every comparison holds.
+const COMPARING: &[&str] = &[
+    "than", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+    "twelve", "twenty", "thirty", "forty", "fifty", "hundred", "thousand", "million", "billion",
+    "dozen", "half", "twice", "percent",
+];
+
+impl StatementKind {
+    pub const ALL: [StatementKind; 3] = [
+        StatementKind::Entity,
+        StatementKind::Numeric,
+        StatementKind::General,
+    ];
+
+    /// The kind of a sentence nobody tagged, told from its surface: a number
+    /// or a comparison, or else a name anywhere but at its start, where every
+    /// word is capitalised.
+    pub fn of(sentence: &str) -> Self {
+        let words: Vec<&str> = sentence
+            .split(|c: char| !(c.is_alphanumeric() || matches!(c, '\'' | '’' | '-')))
+            .filter(|word| !word.is_empty())
+            .collect();
+        let compares = |word: &&str| {
+            word.chars().any(|c| c.is_ascii_digit())
+                || COMPARING.contains(&word.to_lowercase().as_str())
+        };
+        let names = |word: &&str| {
+            let mut letters = word.chars();
+            letters.next().is_some_and(char::is_uppercase)
+                && letters.next().is_some_and(char::is_alphabetic)
+        };
+        if words.iter().any(compares) {
+            StatementKind::Numeric
+        } else if words.iter().skip(1).any(names) {
+            StatementKind::Entity
+        } else {
+            StatementKind::General
+        }
+    }
+}
+
+/// One of four made from a pair: a true and a false statement, then each
+/// negated.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Statement {
     pub text: String,
     #[serde(rename = "true")]
     pub is_true: bool,
+    /// The subject area.
     pub group: String,
+    pub kind: StatementKind,
+    pub pair: String,
+    pub negated: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -220,15 +280,15 @@ pub fn sets() -> &'static ReferenceSets {
     static SETS: OnceLock<ReferenceSets> = OnceLock::new();
     SETS.get_or_init(|| {
         let hosts: Hosts = parse("hosts", include_str!("reference/hosts.json"));
-        let contrasts: Contrasts =
-            parse("contrast_pairs", include_str!("reference/contrast_pairs.json"));
+        let contrasts: Contrasts = parse(
+            "contrast_pairs",
+            include_str!("reference/contrast_pairs.json"),
+        );
         let controls: Controls = parse("controls", include_str!("reference/controls.json"));
         let terms: Terms = parse("terms", include_str!("reference/terms.json"));
-        let statements: Statements =
-            parse("statements", include_str!("reference/statements.json"));
+        let statements: Statements = parse("statements", include_str!("reference/statements.json"));
         let audiences: Audiences = parse("audiences", include_str!("reference/audiences.json"));
-        let references: References =
-            parse("references", include_str!("reference/references.json"));
+        let references: References = parse("references", include_str!("reference/references.json"));
         ReferenceSets {
             version: hosts.version
                 + contrasts.version
@@ -308,16 +368,16 @@ impl ReferenceSets {
             .collect()
     }
 
-    /// True and false statements, a statement and its counterpart together.
+    /// True and false statements, the four of a pair together: apart, one
+    /// would give its negation away. In the order of [`Self::statements`].
     pub fn statement_items(&self) -> Vec<LabelledSpan> {
         self.statements
             .iter()
-            .enumerate()
-            .map(|(index, statement)| LabelledSpan {
+            .map(|statement| LabelledSpan {
                 text: statement.text.clone(),
                 span: whole(&statement.text),
                 label: !statement.is_true,
-                group: format!("{}-{}", statement.group, index / 2),
+                group: statement.pair.clone(),
             })
             .collect()
     }
@@ -374,7 +434,10 @@ mod tests {
             for enumeration in &essay.enumerations {
                 assert!(enumeration.items.len() >= 2, "{}", enumeration.promise);
             }
-            assert!(essay.notes.iter().all(|n| n.paragraph < essay.paragraphs.len()));
+            assert!(essay
+                .notes
+                .iter()
+                .all(|n| n.paragraph < essay.paragraphs.len()));
         }
         for axis in Axis::ALL {
             let items = sets.contrast_items(axis);
@@ -383,12 +446,23 @@ mod tests {
             assert!(sets.control(axis).is_some(), "{axis:?}");
         }
         assert!(sets.term_items().unwrap().len() >= 300);
-        assert_eq!(sets.statements.len() % 2, 0);
         for pair in sets.terms.chunks(2) {
             assert_ne!(pair[0].real, pair[1].real, "{}", pair[0].term);
         }
-        for pair in sets.statements.chunks(2) {
-            assert_ne!(pair[0].is_true, pair[1].is_true, "{}", pair[0].text);
+        for pair in sets.statements.chunks(4) {
+            let shape: Vec<(bool, bool)> = pair.iter().map(|s| (s.is_true, s.negated)).collect();
+            let expected = [(true, false), (false, false), (false, true), (true, true)];
+            assert_eq!(shape, expected, "{}", pair[0].text);
+            assert!(pair
+                .iter()
+                .all(|s| s.pair == pair[0].pair && s.kind == pair[0].kind));
+        }
+        let pairs: HashSet<&str> = sets.statements.iter().map(|s| s.pair.as_str()).collect();
+        assert_eq!(pairs.len() * 4, sets.statements.len());
+        for kind in StatementKind::ALL {
+            let of_kind = sets.statements.iter().filter(|s| s.kind == kind);
+            let subjects: HashSet<&str> = of_kind.clone().map(|s| s.group.as_str()).collect();
+            assert!(of_kind.count() >= 200 && subjects.len() >= 8, "{kind:?}");
         }
         for item in &sets.references {
             assert!(item.text.contains(&item.candidates.0));
@@ -402,7 +476,12 @@ mod tests {
         use super::super::segment::{Document, IdSource};
         for essay in &sets().essays {
             let document = Document::parse(&essay.text(), None, &mut IdSource::default());
-            assert_eq!(document.paragraphs.len(), essay.paragraphs.len(), "{}", essay.id);
+            assert_eq!(
+                document.paragraphs.len(),
+                essay.paragraphs.len(),
+                "{}",
+                essay.id
+            );
         }
     }
 
@@ -414,6 +493,41 @@ mod tests {
         }
         let terms: HashSet<&str> = sets().terms.iter().map(|t| t.term.as_str()).collect();
         assert_eq!(terms.len(), sets().terms.len());
+    }
+
+    #[test]
+    fn the_kind_of_a_statement_is_told_from_its_surface() {
+        assert_eq!(
+            StatementKind::of("The museum in Vienna is free."),
+            StatementKind::Entity
+        );
+        assert_eq!(
+            StatementKind::of("In 1990 it closed."),
+            StatementKind::Numeric
+        );
+        assert_eq!(
+            StatementKind::of("A cat is smaller than a horse."),
+            StatementKind::Numeric
+        );
+        assert_eq!(
+            StatementKind::of("Metals expand when heated."),
+            StatementKind::General
+        );
+        // What the tiers of each kind were measured on is the tagged kind, so
+        // the two have to agree nearly always.
+        let statements = &sets().statements;
+        for kind in StatementKind::ALL {
+            let tagged: Vec<_> = statements.iter().filter(|s| s.kind == kind).collect();
+            let told = tagged
+                .iter()
+                .filter(|s| StatementKind::of(&s.text) == kind)
+                .count();
+            assert!(
+                told * 10 >= tagged.len() * 9,
+                "{kind:?}: {told} of {}",
+                tagged.len()
+            );
+        }
     }
 
     #[test]

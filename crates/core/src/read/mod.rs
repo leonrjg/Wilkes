@@ -492,8 +492,8 @@ pub struct ScoredContinuation {
 pub struct FittedReadout {
     #[serde(flatten)]
     pub readout: LinearReadout,
-    /// Score and label of every item kept out of the fit.
-    pub held_out_scores: Vec<(f64, bool)>,
+    /// Every item kept out of the fit: its position among them, and its score.
+    pub held_out_scores: Vec<(usize, f64)>,
     /// Cross-validated score of every layer tried.
     pub layer_scores: Vec<(usize, f64)>,
 }
@@ -502,7 +502,8 @@ pub struct FittedReadout {
 pub struct FoundFeatures {
     pub layer: usize,
     pub features: Vec<(usize, f64)>,
-    pub held_out_scores: Vec<(f64, bool)>,
+    /// As in [`FittedReadout`].
+    pub held_out_scores: Vec<(usize, f64)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

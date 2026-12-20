@@ -3,7 +3,7 @@
 //! judgements a generator is asked for.
 
 use super::super::planters::Plant;
-use super::super::reference::{Axis, LabelledSet};
+use super::super::reference::{Axis, LabelledSet, StatementKind};
 use super::super::segment::{content_key, Document};
 use super::super::types::{Cadence, EventKind, SignalUnit, Span};
 use super::{Concept, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS};
@@ -49,8 +49,12 @@ const HEDGING: [Signal; 2] = tone!(
     "This sentence is hedged",
     Some(EventKind::Hedged)
 );
-const CONCRETENESS: [Signal; 2] =
-    tone!(Concreteness, "concreteness", "This sentence is concrete", None);
+const CONCRETENESS: [Signal; 2] = tone!(
+    Concreteness,
+    "concreteness",
+    "This sentence is concrete",
+    None
+);
 const FORMALITY: [Signal; 2] = tone!(Formality, "formality", "This sentence is formal", None);
 const WARMTH: [Signal; 2] = tone!(Warmth, "warmth", "This sentence is warm", None);
 
@@ -88,16 +92,40 @@ pub(super) const SIGNALS: &[Signal] = &[
     WARMTH[0],
     WARMTH[1],
     Signal {
-        id: "doubt.readout",
-        claim: "The reader doubts this claim",
+        id: "doubt.entity",
+        claim: "The reader doubts this claim about something named",
         unit: SignalUnit::Sentence,
         cadence: Cadence::Pause,
         needs: &[STATES, Need::Readout(Concept::Doubt)],
         source: Source::States,
         event: Some(EventKind::Doubt),
         floor: ALWAYS,
-        trial: Trial::HeldOut(Concept::Doubt),
-        compute: |pass| sentences(pass, Concept::Doubt, Means::Readout),
+        trial: Trial::HeldOutStatements(StatementKind::Entity),
+        compute: |pass| doubted(pass, Some(StatementKind::Entity)),
+    },
+    Signal {
+        id: "doubt.numeric",
+        claim: "The reader doubts this number or comparison",
+        unit: SignalUnit::Sentence,
+        cadence: Cadence::Pause,
+        needs: &[STATES, Need::Readout(Concept::Doubt)],
+        source: Source::States,
+        event: Some(EventKind::Doubt),
+        floor: ALWAYS,
+        trial: Trial::HeldOutStatements(StatementKind::Numeric),
+        compute: |pass| doubted(pass, Some(StatementKind::Numeric)),
+    },
+    Signal {
+        id: "doubt.general",
+        claim: "The reader doubts this general claim",
+        unit: SignalUnit::Sentence,
+        cadence: Cadence::Pause,
+        needs: &[STATES, Need::Readout(Concept::Doubt)],
+        source: Source::States,
+        event: Some(EventKind::Doubt),
+        floor: ALWAYS,
+        trial: Trial::HeldOutStatements(StatementKind::General),
+        compute: |pass| doubted(pass, Some(StatementKind::General)),
     },
     Signal {
         id: "claim.check",
@@ -167,15 +195,30 @@ fn measure(
         .collect())
 }
 
-/// Each sentence read on its own, as the items the concept was fitted on are.
-/// Only those not measured before are sent.
 fn sentences(pass: &Pass<'_>, concept: Concept, means: Means) -> anyhow::Result<Vec<Scored>> {
+    sentences_where(pass, concept, means, |_| true)
+}
+
+/// How far the reader doubts each claim of one kind, or of any. One probe
+/// serves them all; what differs is how far it is to be trusted.
+fn doubted(pass: &Pass<'_>, kind: Option<StatementKind>) -> anyhow::Result<Vec<Scored>> {
+    sentences_where(pass, Concept::Doubt, Means::Readout, |text| {
+        // A question asserts nothing that could be doubted.
+        !text.trim_end().ends_with('?') && kind.is_none_or(|k| StatementKind::of(text) == k)
+    })
+}
+
+/// Each sentence `wanted`, read on its own as the items the concept was fitted
+/// on are. Only those not measured before are sent.
+fn sentences_where(
+    pass: &Pass<'_>,
+    concept: Concept,
+    means: Means,
+    wanted: impl Fn(&str) -> bool,
+) -> anyhow::Result<Vec<Scored>> {
     let document = pass.document;
-    // A question asserts nothing that could be doubted.
     let asked: Vec<usize> = (0..document.sentences.len())
-        .filter(|&i| {
-            concept != Concept::Doubt || !document.sentences[i].text.trim_end().ends_with('?')
-        })
+        .filter(|&i| wanted(&document.sentences[i].text))
         .collect();
     let scores = cached(pass, concept, means, &asked, |i| {
         let text = document.sentences[i].text.clone();
@@ -333,10 +376,10 @@ fn unsupported(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     ) else {
         anyhow::bail!("Checking a claim needs a generator and a library");
     };
-    let mut doubted = sentences(pass, Concept::Doubt, Means::Readout)?;
-    doubted.sort_by(|a, b| b.score.total_cmp(&a.score));
-    doubted.truncate(CHECKED_CLAIMS);
-    let indices: Vec<usize> = doubted
+    let mut claims = doubted(pass, None)?;
+    claims.sort_by(|a, b| b.score.total_cmp(&a.score));
+    claims.truncate(CHECKED_CLAIMS);
+    let indices: Vec<usize> = claims
         .iter()
         .filter_map(|scored| match scored.unit {
             Unit::Sentence(i) => Some(i),
@@ -352,7 +395,13 @@ fn unsupported(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     let mut scores = Vec::new();
     for ((index, text), near) in indices.iter().zip(&texts).zip(passages) {
         let mut sources: Vec<String> = near.into_iter().map(|n| n.text).collect();
-        sources.extend(pass.brief.notes.iter().filter(|n| !n.trim().is_empty()).cloned());
+        sources.extend(
+            pass.brief
+                .notes
+                .iter()
+                .filter(|n| !n.trim().is_empty())
+                .cloned(),
+        );
         if sources.is_empty() {
             continue;
         }

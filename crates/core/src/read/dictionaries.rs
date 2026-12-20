@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use super::engines::dispatch::readers_dir;
+use super::engines::dispatch::{full_precision, readers_dir};
 use super::store::{read_json, write_json};
 use super::{
     unexpected, DictionaryFiles, DictionaryLayout, ReadOperation, ReadResult, Reader,
@@ -74,6 +74,12 @@ pub fn dictionary(id: &str) -> Option<&'static Dictionary> {
 }
 
 impl Dictionary {
+    /// Whether it was trained on this model, or on the one this is a quantised
+    /// copy of. How well it then describes it is what [`Self::fit`] says.
+    pub fn describes(&self, model_id: &str) -> bool {
+        full_precision(model_id) == self.reader
+    }
+
     pub fn files(&self) -> DictionaryFiles {
         DictionaryFiles {
             repository: self.repository.to_string(),
@@ -178,9 +184,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_dictionary_serves_quantised_copies_of_its_reader() {
+        let chosen = dictionary("qwen3.5-2b-w32k-l0-50").unwrap();
+        assert!(chosen.describes("Qwen/Qwen3.5-2B-Base"));
+        assert!(chosen.describes("nikimoriOne/Qwen3.5-2B-Base-4bit"));
+        assert!(!chosen.describes("Qwen/Qwen3.5-4B-Base"));
+        assert!(!chosen.describes("somebody/else"));
+    }
+
+    #[test]
     fn every_dictionary_names_a_listed_reader_and_layers_it_covers() {
         for dictionary in DICTIONARIES {
-            assert!(dictionary.layers.iter().all(|l| *l < dictionary.layers_covered));
+            assert!(dictionary
+                .layers
+                .iter()
+                .all(|l| *l < dictionary.layers_covered));
             let files = dictionary.files();
             assert_eq!(files.files.len(), dictionary.layers.len());
             assert!(files.files.values().all(|f| f.ends_with(".sae.pt")));
@@ -202,9 +220,10 @@ mod tests {
             data_dir: dir.path().to_path_buf(),
         };
         let dictionary = &DICTIONARIES[0];
-        let repo = paths
-            .hub_cache()
-            .join(format!("models--{}", dictionary.repository.replace('/', "--")));
+        let repo = paths.hub_cache().join(format!(
+            "models--{}",
+            dictionary.repository.replace('/', "--")
+        ));
         let snapshot = repo.join("snapshots/abc");
         std::fs::create_dir_all(&snapshot).unwrap();
         std::fs::create_dir_all(repo.join("refs")).unwrap();

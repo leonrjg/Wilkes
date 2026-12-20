@@ -64,6 +64,8 @@ struct ModelInfo {
     size_bytes: u64,
     /// Of the weight files alone.
     weight_bytes: u64,
+    /// The full-precision model these are the weights of, for a quantised one.
+    quantised_from: Option<&'static str>,
     is_recommended: bool,
 }
 
@@ -80,6 +82,7 @@ const MODELS: &[ModelInfo] = &[
         context_length: 262_144,
         size_bytes: 4_571_206_192,
         weight_bytes: 4_548_221_488,
+        quantised_from: None,
         is_recommended: true,
     },
     ModelInfo {
@@ -92,6 +95,7 @@ const MODELS: &[ModelInfo] = &[
         context_length: 262_144,
         size_bytes: 1_769_913_749,
         weight_bytes: 1_746_942_600,
+        quantised_from: None,
         is_recommended: false,
     },
     ModelInfo {
@@ -104,6 +108,7 @@ const MODELS: &[ModelInfo] = &[
         context_length: 262_144,
         size_bytes: 9_342_824_751,
         weight_bytes: 9_319_828_056,
+        quantised_from: None,
         is_recommended: false,
     },
     ModelInfo {
@@ -116,6 +121,7 @@ const MODELS: &[ModelInfo] = &[
         context_length: 32_768,
         size_bytes: 3_452_692_285,
         weight_bytes: 3_441_185_608,
+        quantised_from: None,
         is_recommended: false,
     },
     ModelInfo {
@@ -128,6 +134,7 @@ const MODELS: &[ModelInfo] = &[
         context_length: 32_768,
         size_bytes: 1_203_641_805,
         weight_bytes: 1_192_135_096,
+        quantised_from: None,
         is_recommended: false,
     },
     ModelInfo {
@@ -140,6 +147,7 @@ const MODELS: &[ModelInfo] = &[
         context_length: 262_144,
         size_bytes: 5_058_555_903,
         weight_bytes: 5_038_162_608,
+        quantised_from: Some("Qwen/Qwen3.5-9B-Base"),
         is_recommended: false,
     },
     ModelInfo {
@@ -152,6 +160,7 @@ const MODELS: &[ModelInfo] = &[
         context_length: 262_144,
         size_bytes: 2_387_577_308,
         weight_bytes: 2_367_239_144,
+        quantised_from: Some("Qwen/Qwen3.5-4B-Base"),
         is_recommended: true,
     },
     ModelInfo {
@@ -164,6 +173,7 @@ const MODELS: &[ModelInfo] = &[
         context_length: 262_144,
         size_bytes: 1_079_480_427,
         weight_bytes: 1_059_404_951,
+        quantised_from: Some(DEFAULT_MODEL),
         is_recommended: false,
     },
 ];
@@ -176,6 +186,15 @@ impl ModelInfo {
             Attention::OneIn(n) => (n - 1..self.layers).step_by(n).collect(),
         }
     }
+}
+
+/// The full-precision model `model_id` is a quantised copy of, or itself.
+pub(super) fn full_precision(model_id: &str) -> &str {
+    MODELS
+        .iter()
+        .find(|info| info.model_id == model_id)
+        .and_then(|info| info.quantised_from)
+        .unwrap_or(model_id)
 }
 
 /// What installing a model found out, kept so that attaching it again does not
@@ -286,7 +305,15 @@ async fn install(
         // Nothing withdraws an install: what ends one early is the worker
         // being killed, which the read reports.
         let never = CancellationToken::new();
-        match submit(manager, &target, ReadOperation::Capability, Some(progress), &never).await? {
+        match submit(
+            manager,
+            &target,
+            ReadOperation::Capability,
+            Some(progress),
+            &never,
+        )
+        .await?
+        {
             ReadResult::Capability(report) => Ok(report),
             other => Err(unexpected(&other)),
         }
@@ -419,9 +446,15 @@ esac
         tokio::spawn(run);
         for _ in 0..2 {
             let (tx, _rx) = tokio::sync::mpsc::channel(8);
-            let reader = attach(ReaderEngine::Transformers, "org/reader", manager.clone(), "cpu".into(), tx)
-                .await
-                .unwrap();
+            let reader = attach(
+                ReaderEngine::Transformers,
+                "org/reader",
+                manager.clone(),
+                "cpu".into(),
+                tx,
+            )
+            .await
+            .unwrap();
             assert_eq!(reader.report().layers, 2);
             assert!(reader.identity().id().starts_with("reader-"));
         }
@@ -429,7 +462,15 @@ esac
         assert_eq!(asked.lines().count(), 1);
         // Another device is another measurement.
         let (tx, _rx) = tokio::sync::mpsc::channel(8);
-        attach(ReaderEngine::Transformers, "org/reader", manager, "mps".into(), tx).await.unwrap();
+        attach(
+            ReaderEngine::Transformers,
+            "org/reader",
+            manager,
+            "mps".into(),
+            tx,
+        )
+        .await
+        .unwrap();
         let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
         assert_eq!(asked.lines().count(), 2);
     }
@@ -444,9 +485,15 @@ esac
         tokio::spawn(run);
         for device in ["cpu", "mps"] {
             let (tx, _rx) = tokio::sync::mpsc::channel(8);
-            attach(ReaderEngine::Mlx, "org/reader", manager.clone(), device.into(), tx)
-                .await
-                .unwrap();
+            attach(
+                ReaderEngine::Mlx,
+                "org/reader",
+                manager.clone(),
+                device.into(),
+                tx,
+            )
+            .await
+            .unwrap();
         }
         let record = recorded(&paths, "org/reader").unwrap().unwrap();
         assert_eq!(record.requested_device, "auto");
@@ -475,7 +522,15 @@ esac
             WorkerManager::new(paths, crate::worker::ipc::WorkerKind::Read);
         tokio::spawn(run);
         let (tx, _rx) = tokio::sync::mpsc::channel(8);
-        let reader = attach(ReaderEngine::Transformers, "org/reader", manager, "cpu".into(), tx).await.unwrap();
+        let reader = attach(
+            ReaderEngine::Transformers,
+            "org/reader",
+            manager,
+            "cpu".into(),
+            tx,
+        )
+        .await
+        .unwrap();
 
         let cancel = CancellationToken::new();
         let (slow, token) = (Arc::clone(&reader), cancel.clone());
@@ -511,7 +566,15 @@ esac
             WorkerManager::new(paths, crate::worker::ipc::WorkerKind::Read);
         tokio::spawn(run);
         let (tx, _rx) = tokio::sync::mpsc::channel(8);
-        let reader = attach(ReaderEngine::Transformers, "org/reader", manager, "cpu".into(), tx).await.unwrap();
+        let reader = attach(
+            ReaderEngine::Transformers,
+            "org/reader",
+            manager,
+            "cpu".into(),
+            tx,
+        )
+        .await
+        .unwrap();
         let error = tokio::task::spawn_blocking(move || {
             reader.attention("a b", vec![(0, 1)], vec![(2, 3)], &CancellationToken::new())
         })

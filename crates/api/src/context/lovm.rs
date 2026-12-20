@@ -146,14 +146,14 @@ impl AppContext {
         })
     }
 
-    /// The dictionary in use, when it is the attached reader's own.
+    /// The dictionary in use, when it describes the attached reader.
     fn selected_dictionary(
         settings: &Settings,
         reader: Option<&Arc<dyn wilkes_core::read::Reader>>,
     ) -> Option<&'static Dictionary> {
         let chosen = dictionary(settings.lovm.dictionary.as_deref()?)?;
         reader
-            .is_some_and(|reader| reader.model_id() == chosen.reader)
+            .is_some_and(|reader| chosen.describes(reader.model_id()))
             .then_some(chosen)
     }
 
@@ -725,7 +725,7 @@ impl AppContext {
             DICTIONARIES
                 .iter()
                 .map(|d| {
-                    let fit = match reader.as_ref().filter(|r| r.model_id() == d.reader) {
+                    let fit = match reader.as_ref().filter(|r| d.describes(r.model_id())) {
                         Some(reader) => d.fit(&paths, &reader.identity())?,
                         None => None,
                     };
@@ -758,7 +758,7 @@ impl AppContext {
             .lock()
             .clone()
             .ok_or_else(|| "Attach a reader first: a dictionary describes one".to_string())?;
-        if reader.model_id() != chosen.reader {
+        if !chosen.describes(reader.model_id()) {
             return Err(format!(
                 "{} was made for {}, and the reader is {}",
                 chosen.display_name,

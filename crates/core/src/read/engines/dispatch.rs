@@ -38,10 +38,14 @@ pub fn fetch_model_size(engine: ReaderEngine, model_id: &str) -> anyhow::Result<
 /// Remove a model's weights and everything recorded about it here.
 pub fn uninstall(engine: ReaderEngine, model_id: &str, paths: &WorkerPaths) -> anyhow::Result<()> {
     match engine {
-        ReaderEngine::Transformers | ReaderEngine::Mlx => {
-            super::python::uninstall(model_id, paths)
-        }
+        ReaderEngine::Transformers | ReaderEngine::Mlx => super::python::uninstall(model_id, paths),
     }
+}
+
+/// The full-precision model `model_id` is a quantised copy of, or itself: what
+/// a dictionary names when it says which reader it was trained on.
+pub fn full_precision(model_id: &str) -> &str {
+    super::python::full_precision(model_id)
 }
 
 /// Where per-reader records live, under the installation's data directory.

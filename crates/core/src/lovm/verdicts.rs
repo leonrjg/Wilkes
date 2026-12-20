@@ -406,7 +406,7 @@ mod tests {
         let document = document();
         let none = HashMap::new();
         let doubt = event(&document, EventKind::Doubt, Some(1), 0);
-        assert!(badges(&document, &[doubt.clone()], &none).is_empty());
+        assert!(badges(&document, std::slice::from_ref(&doubt), &none).is_empty());
         let events = [doubt, event(&document, EventKind::UncoveredClaim, Some(1), 0)];
         assert_eq!(
             badges(&document, &events, &none),

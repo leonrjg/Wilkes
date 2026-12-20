@@ -115,6 +115,34 @@ pub fn retry_sentence(
     )
 }
 
+/// Another thesis on the same subject, unlike those already there.
+pub fn rival_thesis(
+    generator: &dyn Generator,
+    thesis: &str,
+    others: &[String],
+) -> anyhow::Result<String> {
+    let known: String = others.iter().map(|other| format!("- {other}\n")).collect();
+    let prompt = format!(
+        "Several essays are written on one subject, each arguing something else about it. State \
+         the thesis of another of them in one sentence of about the same length, on the same \
+         subject, that none of these makes. Answer with the sentence only.\n\nTheses:\n- \
+         {}\n{known}\nAnother thesis:",
+        thesis.trim(),
+    );
+    let generated = complete(
+        generate_to_sentence_boundary(generator, prose(prompt, MAX_SENTENCE_TOKENS), &mut |_| {
+            ControlFlow::Continue(())
+        })?,
+        "rival thesis",
+    )?;
+    let rival = generated.text.trim().to_string();
+    anyhow::ensure!(
+        rival != thesis.trim() && !others.contains(&rival),
+        "the generator repeated a thesis instead of stating another"
+    );
+    Ok(rival)
+}
+
 /// Whether a conclusion stands by the thesis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stance {
@@ -184,7 +212,10 @@ pub fn check_claim(
     claim: &str,
     passages: &[String],
 ) -> anyhow::Result<Support> {
-    anyhow::ensure!(!passages.is_empty(), "no passage to check the claim against");
+    anyhow::ensure!(
+        !passages.is_empty(),
+        "no passage to check the claim against"
+    );
     let sources = passages
         .iter()
         .map(|p| format!("- {}", truncate_chars(p.trim(), MAX_PASSAGE_CHARS)))
@@ -241,6 +272,18 @@ mod tests {
         let generated =
             retry_sentence(&generator, &evidence(), &mut |_| ControlFlow::Continue(())).unwrap();
         assert_eq!(generated.text, "The smoke rose.");
+    }
+
+    #[test]
+    fn a_rival_thesis_is_not_one_already_there() {
+        let generator = MockGenerator::scripted(["Trams cost too much.", "Trams pay."]);
+        let others = vec!["Trams are slow.".to_string()];
+        assert_eq!(
+            rival_thesis(&generator, "Trams pay.", &others).unwrap(),
+            "Trams cost too much."
+        );
+        assert!(generator.requests()[0].prompt.contains("- Trams are slow."));
+        assert!(rival_thesis(&generator, "Trams pay.", &others).is_err());
     }
 
     #[test]

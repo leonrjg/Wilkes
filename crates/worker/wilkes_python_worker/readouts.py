@@ -42,9 +42,10 @@ def auc(scores: Sequence[float], labels: Sequence[bool]) -> float:
     return float((ranks[labels].sum() - positive * (positive + 1) / 2) / (positive * negative))
 
 
-def scored(scores: np.ndarray, labels: np.ndarray) -> List[list]:
-    """Score and label of each item. The host grades them, with error bars."""
-    return [[float(score), bool(label)] for score, label in zip(scores, labels)]
+def scored(scores: np.ndarray, held: np.ndarray) -> List[list]:
+    """Position and score of each item in `held`. The host, which knows what
+    each one is, grades them, with error bars."""
+    return [[int(item), float(score)] for item, score in zip(np.flatnonzero(held), scores)]
 
 
 def fit_direction(vectors: np.ndarray, labels: np.ndarray) -> Fitted:
@@ -144,7 +145,7 @@ def fit_best_layer(
         "layer": layer,
         "weights": fitted.weights.astype(np.float32).tolist(),
         "bias": fitted.bias,
-        "held_out_scores": scored(vectors[held] @ fitted.weights + fitted.bias, labels[held]),
+        "held_out_scores": scored(vectors[held] @ fitted.weights + fitted.bias, held),
         "layer_scores": [[l, s] for l, s in sorted(by_score.items())],
     }
 
@@ -193,5 +194,5 @@ def choose_features(
     return {
         "layer": layer,
         "features": [[feature, float(weight)] for feature, weight in kept],
-        "held_out_scores": scored(final, labels[held]),
+        "held_out_scores": scored(final, held),
     }

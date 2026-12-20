@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use super::reference::ReferenceSets;
+use super::reference::{ReferenceSets, StatementKind};
 use super::signals::{Concept, Fitted};
 use crate::read::dictionaries::Dictionary;
 use crate::read::engines::dispatch::readers_dir;
@@ -22,11 +22,20 @@ use crate::worker::manager::WorkerPaths;
 /// Dictionary features a concept is bound to at most.
 const FEATURES: usize = 8;
 
+/// An item a concept was not fitted on, and how it scored.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeldOut {
+    pub score: f64,
+    pub label: bool,
+    /// For a statement, which kind: doubt is graded on each by itself.
+    #[serde(default)]
+    pub kind: Option<StatementKind>,
+}
+
 /// How well a fitted concept did on items it was not fitted on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
-    /// Score and label of every held-out item.
-    pub held_out: Vec<(f64, bool)>,
+    pub held_out: Vec<HeldOut>,
     /// The same for the concept's control set, when it has one.
     pub control: Option<Vec<(f64, bool)>>,
 }
@@ -102,10 +111,7 @@ pub fn load_bindings(
 }
 
 /// What the signals use of both stores.
-pub fn fitted(
-    readouts: &FittedStore,
-    bindings: Option<(&Dictionary, &BindingStore)>,
-) -> Fitted {
+pub fn fitted(readouts: &FittedStore, bindings: Option<(&Dictionary, &BindingStore)>) -> Fitted {
     let mut fitted = Fitted::default();
     for concept in Concept::ALL {
         if let Some(stored) = readouts.readouts.get(concept.id()) {
@@ -138,6 +144,29 @@ fn fitting_set(
         Concept::Doubt => (ReadoutKind::Probe, sets.statement_items()),
         Concept::Tone(axis) => (ReadoutKind::Direction, sets.contrast_items(axis)),
     })
+}
+
+/// The worker's held-out scores with what each item is.
+fn held_out(
+    sets: &ReferenceSets,
+    concept: Concept,
+    labels: &[bool],
+    scores: &[(usize, f64)],
+) -> anyhow::Result<Vec<HeldOut>> {
+    scores
+        .iter()
+        .map(|&(item, score)| {
+            let label = *labels.get(item).ok_or_else(|| {
+                anyhow::anyhow!("The worker scored item {item} of {}", labels.len())
+            })?;
+            Ok(HeldOut {
+                score,
+                label,
+                // The items are the statements, in their order.
+                kind: (concept == Concept::Doubt).then(|| sets.statements[item].kind),
+            })
+        })
+        .collect()
 }
 
 /// Score the concept's control set with what was just fitted.
@@ -193,6 +222,7 @@ pub fn fit_readout(
     cancel: &CancellationToken,
 ) -> anyhow::Result<()> {
     let (kind, items) = fitting_set(sets, concept)?;
+    let labels: Vec<bool> = items.iter().map(|item| item.label).collect();
     let found = match reader.perform(
         ReadOperation::FitReadout {
             probe: kind,
@@ -221,7 +251,7 @@ pub fn fit_readout(
             readout: found.readout,
             layer_scores: found.layer_scores,
             evidence: Evidence {
-                held_out: found.held_out_scores,
+                held_out: held_out(sets, concept, &labels, &found.held_out_scores)?,
                 control,
             },
         },
@@ -239,6 +269,7 @@ pub fn fit_binding(
     cancel: &CancellationToken,
 ) -> anyhow::Result<()> {
     let (_, items) = fitting_set(sets, concept)?;
+    let labels: Vec<bool> = items.iter().map(|item| item.label).collect();
     let found = match reader.perform(
         ReadOperation::FitFeatures {
             dictionary: dictionary.files(),
@@ -265,7 +296,7 @@ pub fn fit_binding(
             layer: found.layer,
             features: found.features,
             evidence: Evidence {
-                held_out: found.held_out_scores,
+                held_out: held_out(sets, concept, &labels, &found.held_out_scores)?,
                 control,
             },
         },
@@ -281,6 +312,19 @@ mod tests {
     fn layers_are_tried_from_the_first_quarter_on() {
         assert_eq!(candidate_layers(24), [6, 9, 12, 15, 18, 21]);
         assert!(candidate_layers(4).iter().all(|l| *l < 4));
+    }
+
+    #[test]
+    fn a_held_out_statement_keeps_its_label_and_kind() {
+        let sets = super::super::reference::sets();
+        let (_, items) = fitting_set(sets, Concept::Doubt).unwrap();
+        let labels: Vec<bool> = items.iter().map(|i| i.label).collect();
+        let found = held_out(sets, Concept::Doubt, &labels, &[(1, 0.5), (40, -0.5)]).unwrap();
+        for (found, item) in found.iter().zip([1, 40]) {
+            assert_eq!(found.label, !sets.statements[item].is_true);
+            assert_eq!(found.kind, Some(sets.statements[item].kind));
+        }
+        assert!(held_out(sets, Concept::Doubt, &labels, &[(labels.len(), 0.0)]).is_err());
     }
 
     #[test]

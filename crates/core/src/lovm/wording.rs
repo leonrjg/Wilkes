@@ -7,7 +7,7 @@
 
 /// Part of what a tier is measured on. Bump it with any change below, and every
 /// configuration is validated again.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Two continuations of one frame. The measure is the probability of `first`
 /// against `second`.
@@ -49,6 +49,10 @@ pub const REFERENCE: &str = "{text}\n\nIn the last sentence, \"{pronoun}\" refer
 /// Ahead of the thesis, for how well the reader could have stated it.
 pub const THESIS: &str = "{text}\n\nThe point of this piece is that";
 
+/// Ahead of the reader's own summary, which is whatever it goes on with to the
+/// end of the line.
+pub const SUMMARY: &str = "{text}\n\nIn one sentence, the point of this piece is that";
+
 /// Fill a frame. Done in one pass, so that a draft with braces of its own is
 /// not taken for part of the frame.
 pub fn fill(frame: &str, values: &[(&str, &str)]) -> String {
@@ -80,7 +84,10 @@ mod tests {
     #[test]
     fn a_frame_is_filled_once_whatever_the_draft_holds() {
         assert_eq!(
-            fill("A {text} b {promise}.", &[("text", "{promise}"), ("promise", "x")]),
+            fill(
+                "A {text} b {promise}.",
+                &[("text", "{promise}"), ("promise", "x")]
+            ),
             "A {promise} b x."
         );
     }

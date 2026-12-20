@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio_util::sync::CancellationToken;
 
-use super::reference::Axis;
+use super::reference::{Axis, StatementKind};
 use super::segment::{content_key, Document};
 use super::types::{Brief, Cadence, EventKind, SignalUnit, Span};
 use super::windows::{budget_characters, local_windows};
@@ -211,6 +211,7 @@ pub struct Cache {
     vectors: Mutex<HashMap<String, Vec<f32>>>,
     tokens: Mutex<HashMap<String, Arc<Vec<TokenLogprob>>>>,
     numbers: Mutex<HashMap<String, f64>>,
+    texts: Mutex<HashMap<String, String>>,
 }
 
 /// Entries a kind of result may hold before it is emptied. A draft is some
@@ -272,7 +273,10 @@ impl Pass<'_> {
         let mut fresh = HashMap::new();
         // In the embedder's own batches, so that a withdrawn pass stops at the
         // next one rather than after the whole draft.
-        let batch = embedder.preferred_batch_size().unwrap_or(missing.len()).max(1);
+        let batch = embedder
+            .preferred_batch_size()
+            .unwrap_or(missing.len())
+            .max(1);
         for chunk in missing.chunks(batch) {
             self.check()?;
             let inputs: Vec<&str> = chunk.iter().map(|&i| texts[i]).collect();
@@ -324,7 +328,11 @@ impl Pass<'_> {
         for window in windows {
             self.check()?;
             let text = self.document.slice(window.span);
-            let key = format!("{model}:{}:{}", content_key(&window.context), content_key(text));
+            let key = format!(
+                "{model}:{}:{}",
+                content_key(&window.context),
+                content_key(text)
+            );
             let known = self
                 .cache
                 .tokens
@@ -383,6 +391,27 @@ impl Pass<'_> {
         Ok(value)
     }
 
+    /// A text that depends only on `key`, written once. `compute` answers
+    /// `None` when there is nothing to write, which is kept as an empty one.
+    fn text(
+        &self,
+        key: String,
+        compute: impl FnOnce() -> anyhow::Result<Option<String>>,
+    ) -> anyhow::Result<Option<String>> {
+        let texts = || self.cache.texts.lock().unwrap_or_else(|p| p.into_inner());
+        let known = texts().get(&key).cloned();
+        let text = match known {
+            Some(text) => text,
+            None => {
+                self.check()?;
+                let text = compute()?.unwrap_or_default();
+                remember(&mut texts(), key, text.clone());
+                text
+            }
+        };
+        Ok((!text.is_empty()).then_some(text))
+    }
+
     fn known(&self, key: &str) -> Option<f64> {
         self.cache
             .numbers
@@ -424,6 +453,8 @@ pub enum Trial {
     Labelled(super::reference::LabelledSet),
     /// The measure is a fitted concept, tested on what it was not fitted on.
     HeldOut(Concept),
+    /// Doubt, tested on the held-out statements of one kind.
+    HeldOutStatements(StatementKind),
 }
 
 type Compute = fn(&Pass<'_>) -> anyhow::Result<Vec<Scored>>;
@@ -490,7 +521,11 @@ mod tests {
         let nothing = Dependencies::default();
         for signal in registry() {
             assert!(!signal.missing(&nothing).is_empty(), "{}", signal.id);
-            assert!(!signal.applies(&nothing, &Brief::default()), "{}", signal.id);
+            assert!(
+                !signal.applies(&nothing, &Brief::default()),
+                "{}",
+                signal.id
+            );
         }
         for id in [PREDICTABLE, THESIS, AUDIENCE] {
             assert!(signal(id).is_some(), "{id}");

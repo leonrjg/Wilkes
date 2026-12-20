@@ -10,8 +10,9 @@ use super::super::types::{Cadence, EventKind, SignalUnit, Span};
 use super::super::windows::{pack, sections};
 use super::super::wording::{self, fill, Choice};
 use super::{
-    Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS, AUDIENCE, PREDICTABLE, THESIS,
+    cosine, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS, AUDIENCE, PREDICTABLE, THESIS,
 };
+use crate::generate::tasks::draft_review::rival_thesis;
 use crate::read::{ContinuationItem, ReaderOperation, TokenLogprob};
 
 const READS: Need = Need::Reader(ReaderOperation::TokenLogprobs);
@@ -167,6 +168,44 @@ pub(super) const SIGNALS: &[Signal] = &[
         trial: Trial::Labelled(LabelledSet::ThesisStatements),
         compute: thesis_jump,
     },
+    // Three ways of putting "this paragraph leads away from the thesis" to a
+    // reader. Which of them works is for validation to say, reader by reader.
+    Signal {
+        id: "thesis.drop.rivals",
+        claim: "After this paragraph other theses on the subject gain on this one",
+        unit: SignalUnit::Paragraph,
+        cadence: Cadence::Idle,
+        needs: &[CONTINUES, Need::Generator, Need::Thesis],
+        source: Source::Continuations,
+        event: Some(EventKind::ThesisDrift),
+        floor: 0.0,
+        trial: Trial::Planted(&[Plant::Unrelated, Plant::Tangent]),
+        compute: dropped_against_rivals,
+    },
+    Signal {
+        id: "thesis.drop.sentences",
+        claim: "Through this paragraph the thesis is harder to state",
+        unit: SignalUnit::Paragraph,
+        cadence: Cadence::Idle,
+        needs: &[CONTINUES, Need::Thesis],
+        source: Source::Continuations,
+        event: Some(EventKind::ThesisDrift),
+        floor: 0.0,
+        trial: Trial::Planted(&[Plant::Unrelated, Plant::Tangent]),
+        compute: dropped_by_sentence,
+    },
+    Signal {
+        id: "thesis.drop.summary",
+        claim: "After this paragraph the reader sums the piece up further from the thesis",
+        unit: SignalUnit::Paragraph,
+        cadence: Cadence::Idle,
+        needs: &[READS, Need::Embedder, Need::Thesis],
+        source: Source::Continuations,
+        event: Some(EventKind::ThesisDrift),
+        floor: 0.0,
+        trial: Trial::Planted(&[Plant::Unrelated, Plant::Tangent]),
+        compute: dropped_in_summary,
+    },
     Signal {
         id: "unused.attention",
         claim: "The conclusion does not look back to this paragraph",
@@ -290,15 +329,16 @@ fn spikes(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
                 worst.first()?.start.max(sentence.span.start),
                 worst.last()?.end.min(sentence.span.end),
             );
-            let tripped = worst.iter().min_by(|a, b| a.logprob.total_cmp(&b.logprob))?;
+            let tripped = worst
+                .iter()
+                .min_by(|a, b| a.logprob.total_cmp(&b.logprob))?;
             let expected: Vec<&str> = tripped
                 .alternatives
                 .iter()
                 .map(|a| a.text.trim())
                 .filter(|text| !text.is_empty())
                 .collect();
-            let mut scored =
-                Scored::new(Unit::Sentence(i), -mean_logprob(worst)?).at(span);
+            let mut scored = Scored::new(Unit::Sentence(i), -mean_logprob(worst)?).at(span);
             if !expected.is_empty() {
                 scored = scored.detail(format!("expected: {}", expected.join(", ")));
             }
@@ -371,6 +411,12 @@ fn chance(pass: &Pass<'_>, choice: &Choice, values: &[(&str, &str)]) -> anyhow::
     })
 }
 
+/// The reading that frames extend: they end where the draft goes on, so they
+/// have one of their own and leave the draft's as it is.
+fn frames_reading(pass: &Pass<'_>) -> Option<String> {
+    pass.reading.map(|name| format!("{name}#frames"))
+}
+
 /// Mean log-probability per token of `candidate` after `context`.
 fn likelihood(pass: &Pass<'_>, context: String, candidate: &str) -> anyhow::Result<f64> {
     let reader = pass.reader()?;
@@ -380,9 +426,7 @@ fn likelihood(pass: &Pass<'_>, context: String, candidate: &str) -> anyhow::Resu
         content_key(&context),
         content_key(candidate)
     );
-    // Frames end where the draft goes on, so they extend a reading of their own
-    // and leave the draft's as it is.
-    let reading = pass.reading.map(|name| format!("{name}#frames"));
+    let reading = frames_reading(pass);
     pass.number(key, || {
         let scored = reader.continuations(
             vec![ContinuationItem {
@@ -522,29 +566,40 @@ fn audience(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
         .map(|(i, paragraph)| {
             let text = text_to(pass, paragraph.span.end)?;
             let score = chance(pass, &wording::AUDIENCE, &[("text", &text)])?;
-            Ok(Scored::new(Unit::Paragraph(i), score)
-                .detail(if score >= 0.5 { first } else { second }))
+            Ok(
+                Scored::new(Unit::Paragraph(i), score).detail(if score >= 0.5 {
+                    first
+                } else {
+                    second
+                }),
+            )
         })
+        .collect()
+}
+
+/// `thesis` after the draft up to `end`; before any of it, at nought.
+fn thesis_level(pass: &Pass<'_>, end: usize, thesis: &str) -> anyhow::Result<f64> {
+    let context = fill(wording::THESIS, &[("text", &text_to(pass, end)?)]);
+    likelihood(
+        pass,
+        context.trim_start().to_string(),
+        &format!(" {}", thesis.trim()),
+    )
+}
+
+/// Before the first paragraph, and at the end of each.
+fn paragraph_ends(document: &Document) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(document.paragraphs.iter().map(|p| p.span.end))
         .collect()
 }
 
 /// The thesis after each paragraph, and before the first.
 fn thesis_levels(pass: &Pass<'_>) -> anyhow::Result<Vec<f64>> {
-    let thesis = format!(" {}", pass.brief.thesis.trim());
-    let mut levels = vec![likelihood(
-        pass,
-        fill(wording::THESIS, &[("text", "")]).trim_start().to_string(),
-        &thesis,
-    )?];
-    for paragraph in &pass.document.paragraphs {
-        let text = text_to(pass, paragraph.span.end)?;
-        levels.push(likelihood(
-            pass,
-            fill(wording::THESIS, &[("text", &text)]),
-            &thesis,
-        )?);
-    }
-    Ok(levels)
+    paragraph_ends(pass.document)
+        .into_iter()
+        .map(|end| thesis_level(pass, end, &pass.brief.thesis))
+        .collect()
 }
 
 fn thesis_likelihood(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
@@ -565,6 +620,136 @@ fn thesis_jump(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
         .collect())
 }
 
+/// Theses on the same subject the brief's is weighed against.
+const RIVALS: usize = 3;
+
+fn rival_theses(pass: &Pass<'_>) -> anyhow::Result<Vec<String>> {
+    let generator = pass
+        .dependencies
+        .generator
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("No generator is attached"))?;
+    let thesis = pass.brief.thesis.trim();
+    let mut rivals: Vec<String> = Vec::new();
+    for number in 0..RIVALS {
+        let key = format!(
+            "rival:{}:{}:{number}",
+            generator.model_id(),
+            content_key(thesis)
+        );
+        let rival = pass
+            .text(key, || rival_thesis(generator, thesis, &rivals).map(Some))?
+            .ok_or_else(|| anyhow::anyhow!("A rival thesis was kept empty"))?;
+        rivals.push(rival);
+    }
+    Ok(rivals)
+}
+
+/// How much the thesis loses to its rivals over each paragraph. What makes any
+/// statement on the subject likelier raises them all, and cancels out.
+fn dropped_against_rivals(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let rivals = rival_theses(pass)?;
+    let levels = paragraph_ends(pass.document)
+        .into_iter()
+        .map(|end| {
+            let own = thesis_level(pass, end, &pass.brief.thesis)?;
+            let others = rivals
+                .iter()
+                .map(|rival| Ok(thesis_level(pass, end, rival)?.exp()))
+                .collect::<anyhow::Result<Vec<f64>>>()?;
+            Ok(own - (others.iter().sum::<f64>() / others.len() as f64).ln())
+        })
+        .collect::<anyhow::Result<Vec<f64>>>()?;
+    Ok(levels
+        .windows(2)
+        .enumerate()
+        .map(|(i, pair)| Scored::new(Unit::Paragraph(i), pair[0] - pair[1]))
+        .collect())
+}
+
+/// How far the thesis stays, over a paragraph's sentences, below where it was
+/// when the paragraph began. One sentence can undo another by its end.
+fn dropped_by_sentence(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let document = pass.document;
+    let thesis = &pass.brief.thesis;
+    let mut before = thesis_level(pass, 0, thesis)?;
+    let mut scores = Vec::new();
+    for (i, paragraph) in document.paragraphs.iter().enumerate() {
+        let levels = document.sentences[paragraph.sentences.clone()]
+            .iter()
+            .map(|sentence| thesis_level(pass, sentence.span.end, thesis))
+            .collect::<anyhow::Result<Vec<f64>>>()?;
+        let Some(last) = levels.last() else {
+            continue;
+        };
+        let mean = levels.iter().sum::<f64>() / levels.len() as f64;
+        scores.push(Scored::new(Unit::Paragraph(i), before - mean));
+        before = *last;
+    }
+    Ok(scores)
+}
+
+/// Tokens of a summary. One that goes on is cut there.
+const SUMMARY_TOKENS: usize = 40;
+
+/// The piece up to `end` in one line of the reader's own. `None` when it would
+/// rather end the text.
+fn summary(pass: &Pass<'_>, end: usize) -> anyhow::Result<Option<String>> {
+    let reader = pass.reader()?;
+    let context = fill(wording::SUMMARY, &[("text", &text_to(pass, end)?)]);
+    let key = format!(
+        "summary:{}:{}",
+        reader.identity().id(),
+        content_key(&context)
+    );
+    pass.text(key, || {
+        let read = reader.token_logprobs(
+            &context,
+            "",
+            0,
+            SUMMARY_TOKENS,
+            frames_reading(pass).as_deref(),
+            pass.cancel,
+        )?;
+        Ok(read
+            .expected
+            .map(|expected| expected.text.trim().to_string())
+            .filter(|text| !text.is_empty()))
+    })
+}
+
+/// How much further from the thesis the reader's own summary is after each
+/// paragraph than before it. The first has nothing before it to compare with.
+fn dropped_in_summary(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let summaries = pass
+        .document
+        .paragraphs
+        .iter()
+        .map(|paragraph| summary(pass, paragraph.span.end))
+        .collect::<anyhow::Result<Vec<Option<String>>>>()?;
+    let mut texts = vec![pass.brief.thesis.trim()];
+    texts.extend(summaries.iter().flatten().map(String::as_str));
+    let vectors = pass.embed_with_main(&texts)?;
+    let mut near = vectors[1..]
+        .iter()
+        .map(|vector| cosine(vector, &vectors[0]));
+    let levels: Vec<Option<f64>> = summaries
+        .iter()
+        .map(|summary| summary.as_ref().and_then(|_| near.next()))
+        .collect();
+    Ok(levels
+        .windows(2)
+        .enumerate()
+        .filter_map(|(i, pair)| {
+            let scored = Scored::new(Unit::Paragraph(i + 1), pair[0]? - pair[1]?);
+            Some(match &summaries[i + 1] {
+                Some(text) => scored.detail(text.clone()),
+                None => scored,
+            })
+        })
+        .collect())
+}
+
 // ── References ───────────────────────────────────────────────────────────────
 
 const PRONOUNS: &[&str] = &["he", "she", "it", "they", "him", "her", "them"];
@@ -575,9 +760,9 @@ const DETERMINERS: &[&str] = &[
 /// Words that start a sentence without naming anything.
 const OPENERS: &[&str] = &[
     "and", "but", "so", "then", "when", "while", "after", "before", "if", "because", "although",
-    "in", "on", "at", "by", "for", "from", "with", "to", "of", "as", "there", "here", "now", "once",
-    "not", "no", "every", "each", "some", "all", "most", "what", "who", "how", "why", "where", "i",
-    "we", "you", "yet", "or", "nor", "one",
+    "in", "on", "at", "by", "for", "from", "with", "to", "of", "as", "there", "here", "now",
+    "once", "not", "no", "every", "each", "some", "all", "most", "what", "who", "how", "why",
+    "where", "i", "we", "you", "yet", "or", "nor", "one",
 ];
 
 /// A pronoun and the things it could stand for, all placed in the document.
@@ -709,7 +894,13 @@ fn ambiguous(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
         let levels = pronoun
             .rivals
             .iter()
-            .map(|rival| likelihood(pass, context.clone(), &format!(" {}", document.slice(*rival))))
+            .map(|rival| {
+                likelihood(
+                    pass,
+                    context.clone(),
+                    &format!(" {}", document.slice(*rival)),
+                )
+            })
             .collect::<anyhow::Result<Vec<f64>>>()?;
         let shares: Vec<f64> = levels.into_iter().map(f64::exp).collect();
         scores.extend(between(document, &pronoun, &shares));
@@ -860,11 +1051,15 @@ fn attributed(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
             sources.clone(),
             pass.cancel,
         )?;
-        scores.extend(section.iter().zip(given).zip(&sources).map(
-            |((p, given), (start, end))| {
-                Scored::new(Unit::Paragraph(*p), given / (end - start).max(1) as f64)
-            },
-        ));
+        scores.extend(
+            section
+                .iter()
+                .zip(given)
+                .zip(&sources)
+                .map(|((p, given), (start, end))| {
+                    Scored::new(Unit::Paragraph(*p), given / (end - start).max(1) as f64)
+                }),
+        );
     }
     Ok(scores)
 }
@@ -914,5 +1109,224 @@ mod tests {
             "Intro here. There are two reasons for it. One is cost.\n\nNext paragraph. It goes on.\n\nThird one. And more.\n\nThe end. Goodbye.",
         );
         assert_eq!(checkpoints(&document, 1), [2, 3, 4, 6]);
+    }
+}
+
+#[cfg(all(test, feature = "test-utils"))]
+mod thesis_tests {
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    use tokio_util::sync::CancellationToken;
+
+    use super::super::super::segment::IdSource;
+    use super::super::super::types::Brief;
+    use super::super::{Cache, Dependencies};
+    use super::*;
+    use crate::embed::{Embedder, EmbeddingSpaceIdentity};
+    use crate::generate::mock::MockGenerator;
+    use crate::models::progress::ProgressTx;
+    use crate::read::{
+        ExpectedText, ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity,
+        ReaderReport, ScoredContinuation, TokenLogprobs,
+    };
+    use crate::types::EmbeddingEngine;
+
+    fn words(text: &str) -> HashSet<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    }
+
+    /// The paragraph a frame was put behind.
+    fn latest(context: &str) -> &str {
+        context.rsplit("\n\n").nth(1).unwrap_or("")
+    }
+
+    /// Finds likely what the last paragraph said, and sums up by repeating it.
+    struct Echo(ReaderReport);
+
+    impl Reader for Echo {
+        fn perform_reporting(
+            &self,
+            operation: ReadOperation,
+            _: Option<&ProgressTx>,
+            _: &CancellationToken,
+        ) -> anyhow::Result<ReadResult> {
+            Ok(match operation {
+                ReadOperation::Continuations { items, .. } => ReadResult::Continuations {
+                    items: items
+                        .iter()
+                        .map(|item| {
+                            let met = words(latest(&item.context));
+                            let likely = |candidate: &String| {
+                                let own = words(candidate);
+                                let share =
+                                    own.intersection(&met).count() as f64 / own.len() as f64;
+                                ScoredContinuation {
+                                    logprob: (0.1 + 0.8 * share).ln(),
+                                    tokens: 1,
+                                }
+                            };
+                            item.candidates.iter().map(likely).collect()
+                        })
+                        .collect(),
+                },
+                ReadOperation::TokenLogprobs { context, .. } => {
+                    ReadResult::TokenLogprobs(TokenLogprobs {
+                        tokens: Vec::new(),
+                        expected: Some(ExpectedText {
+                            text: format!(" {}", latest(&context)),
+                            logprob: -1.0,
+                            tokens: 4,
+                        }),
+                    })
+                }
+                other => anyhow::bail!("not asked of an echo: {other:?}"),
+            })
+        }
+        fn model_id(&self) -> &str {
+            "echo"
+        }
+        fn report(&self) -> &ReaderReport {
+            &self.0
+        }
+        fn identity(&self) -> ReaderIdentity {
+            ReaderIdentity::of(ReaderEngine::Mlx, "echo", &self.0)
+        }
+    }
+
+    /// One dimension for each word of the thesis, and one for all others.
+    struct OnThesis;
+
+    impl Embedder for OnThesis {
+        fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+            Ok(texts
+                .iter()
+                .map(|text| {
+                    let mut left = words(text);
+                    let mut vector: Vec<f32> = ["trams", "pay", "for", "themselves"]
+                        .iter()
+                        .map(|word| f32::from(u8::from(left.remove(*word))))
+                        .collect();
+                    vector.push(left.len() as f32);
+                    vector
+                })
+                .collect())
+        }
+        fn model_id(&self) -> &str {
+            "thesis"
+        }
+        fn dimension(&self) -> usize {
+            5
+        }
+        fn engine(&self) -> EmbeddingEngine {
+            EmbeddingEngine::Candle
+        }
+        fn embedding_space_identity(&self) -> EmbeddingSpaceIdentity {
+            EmbeddingSpaceIdentity::for_test(EmbeddingEngine::Candle, "thesis", 5)
+        }
+    }
+
+    #[test]
+    fn every_way_of_losing_the_thesis_points_at_the_stray_paragraph() {
+        let generator = Arc::new(MockGenerator::scripted([
+            "Buses cost less.",
+            "Roads matter more.",
+            "Nobody rides rails.",
+        ]));
+        let dependencies = Dependencies {
+            reader: Some(Arc::new(Echo(ReaderReport {
+                operations: vec![
+                    ReaderOperation::TokenLogprobs,
+                    ReaderOperation::Continuations,
+                ],
+                layers: 1,
+                attention_layers: Vec::new(),
+                hidden_size: 1,
+                context_length: 4096,
+                precision: "4-bit".into(),
+                revision: "1".into(),
+                tokenizer: "T".into(),
+                device: "cpu".into(),
+                resident_bytes: 1,
+                bytes_per_token: 1,
+                available_bytes: 1 << 30,
+            }))),
+            embedder: Some(Arc::new(OnThesis)),
+            generator: Some(generator.clone()),
+            ..Dependencies::default()
+        };
+        let document = Document::parse(
+            "Trams pay for themselves.\n\nTrams pay for cities. They pay.\n\nPigeons eat crumbs. \
+             Pigeons nest.\n\nSo trams pay for themselves.",
+            None,
+            &mut IdSource::default(),
+        );
+        let brief = Brief {
+            thesis: "Trams pay for themselves.".into(),
+            ..Brief::default()
+        };
+        let (cache, cancel) = (Cache::default(), CancellationToken::new());
+        let pass = Pass {
+            document: &document,
+            brief: &brief,
+            dependencies: &dependencies,
+            cache: &cache,
+            cancel: &cancel,
+            reading: None,
+        };
+        let variants: Vec<&Signal> = SIGNALS
+            .iter()
+            .filter(|s| s.id.starts_with("thesis.drop."))
+            .collect();
+        assert_eq!(variants.len(), 3);
+        for _ in 0..2 {
+            for signal in &variants {
+                assert!(signal.applies(&dependencies, &brief), "{}", signal.id);
+                let scores = (signal.compute)(&pass).unwrap();
+                let worst = scores
+                    .iter()
+                    .max_by(|a, b| a.score.total_cmp(&b.score))
+                    .unwrap();
+                assert_eq!(worst.unit, Unit::Paragraph(2), "{}: {scores:?}", signal.id);
+                assert!(worst.score > signal.floor, "{}", signal.id);
+                let back = scores
+                    .iter()
+                    .find(|s| s.unit == Unit::Paragraph(3))
+                    .unwrap();
+                assert!(back.score < 0.0, "{}", signal.id);
+            }
+        }
+        // The rivals are stated once, however often the draft is read.
+        assert_eq!(generator.requests().len(), RIVALS);
+    }
+
+    #[test]
+    fn a_withdrawn_pass_asks_for_no_rival() {
+        let generator = Arc::new(MockGenerator::scripted(["Buses cost less."]));
+        let dependencies = Dependencies {
+            generator: Some(generator.clone()),
+            ..Dependencies::default()
+        };
+        let document = Document::parse("One.\n\nTwo.", None, &mut IdSource::default());
+        let brief = Brief {
+            thesis: "Trams pay.".into(),
+            ..Brief::default()
+        };
+        let (cache, cancel) = (Cache::default(), CancellationToken::new());
+        cancel.cancel();
+        let error = rival_theses(&Pass {
+            document: &document,
+            brief: &brief,
+            dependencies: &dependencies,
+            cache: &cache,
+            cancel: &cancel,
+            reading: None,
+        })
+        .unwrap_err();
+        assert!(crate::read::is_cancelled(&error));
+        assert!(generator.requests().is_empty());
     }
 }

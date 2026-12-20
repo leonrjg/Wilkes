@@ -63,6 +63,12 @@ def write_model(directory, kind):
     model.save_pretrained(directory)
 
 
+def held_out(fitted, labels):
+    """The scores of the items kept out of a fit, and their labels."""
+    scores = fitted["held_out_scores"]
+    return [score for _, score in scores], [labels[item] for item, _ in scores]
+
+
 class SharedReaderTests:
     """What every engine has to get right."""
 
@@ -74,10 +80,10 @@ class SharedReaderTests:
     #: Which model the test over stdin serves.
     served = "hybrid"
 
-    def held_out_auc(self, fitted):
+    def held_out_auc(self, fitted, items):
         from wilkes_python_worker import readouts
 
-        return readouts.auc(*zip(*fitted["held_out_scores"]))
+        return readouts.auc(*held_out(fitted, [item["label"] for item in items]))
 
     @classmethod
     def setUpClass(cls):
@@ -219,7 +225,7 @@ class SharedReaderTests:
             for kind in ("direction", "probe"):
                 fitted = read_handlers.fit_readout(
                     reader, {"items": items, "layers": [1, 2], "probe": kind})
-                self.assertGreater(self.held_out_auc(fitted), 0.95)
+                self.assertGreater(self.held_out_auc(fitted, items), 0.95)
                 self.assertEqual(len(fitted["weights"]), 32)
                 self.assertEqual([layer for layer, _ in fitted["layer_scores"]], [1, 2])
             dictionaries._loaded.clear()
@@ -229,7 +235,7 @@ class SharedReaderTests:
                 fit = read_handlers.dictionary_fit(
                     reader, {"texts": [TEXT], "layers": [1], "dictionary": dictionary})
             dictionaries._loaded.clear()
-            self.assertGreater(self.held_out_auc(found), 0.9)
+            self.assertGreater(self.held_out_auc(found, items), 0.9)
             self.assertTrue(0 < fit["explained"][0][1] <= 1)
 
     def test_a_cancel_on_stdin_ends_the_request_and_the_next_is_served(self):
@@ -362,7 +368,7 @@ class ReadoutTests(unittest.TestCase):
         groups = [str(i // 2) for i in range(200)]
         for kind in ("direction", "probe"):
             fitted = self.readouts.fit_best_layer(kind, vectors, labels, groups)
-            score = self.readouts.auc(*zip(*fitted["held_out_scores"]))
+            score = self.readouts.auc(*held_out(fitted, labels))
             self.assertLess(abs(score - 0.5), 0.2)
 
     def test_the_layer_that_holds_the_concept_is_chosen(self):
@@ -374,7 +380,7 @@ class ReadoutTests(unittest.TestCase):
         for kind in ("direction", "probe"):
             fitted = self.readouts.fit_best_layer(kind, {3: noise, 7: signal}, labels, groups)
             self.assertEqual(fitted["layer"], 7)
-            self.assertGreater(self.readouts.auc(*zip(*fitted["held_out_scores"])), 0.9)
+            self.assertGreater(self.readouts.auc(*held_out(fitted, labels)), 0.9)
 
     def test_both_sides_of_a_pair_stay_on_one_side_of_the_split(self):
         groups = [str(i // 2) for i in range(40)]
