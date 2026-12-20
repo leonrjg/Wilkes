@@ -1,4 +1,4 @@
-import type { Badge, Cadence, EventKind, ReaderOperation, Tier } from "../lovm";
+import type { Badge, Cadence, EventKind, ReaderEngine, ReaderOperation, Tier } from "../lovm";
 
 /** Whether a verdict is something to keep, to look at, to fix, or only to know. */
 export type Tone = "good" | "caution" | "problem" | "neutral";
@@ -58,6 +58,14 @@ export const CADENCES: Record<Cadence, string> = {
   keystroke: "as you type",
   pause: "when you pause",
   idle: "when idle or on request",
+};
+
+export const READER_ENGINES: Record<ReaderEngine, { label: string; blurb: string }> = {
+  transformers: { label: "Transformers", blurb: "Provides everything, on any machine." },
+  mlx: {
+    label: "MLX",
+    blurb: "Reads quantised models on Apple silicon, in less memory. It has no attention or input attribution, so some signals stay unavailable.",
+  },
 };
 
 export const OPERATIONS: Record<ReaderOperation, string> = {

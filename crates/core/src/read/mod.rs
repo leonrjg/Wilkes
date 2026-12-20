@@ -29,13 +29,26 @@ pub enum ReaderEngine {
     /// The Python worker, through Hugging Face Transformers.
     #[default]
     Transformers,
+    /// The Python worker, through MLX: quantised models on Apple silicon, in a
+    /// fraction of the memory, without attention or input attribution.
+    Mlx,
 }
 
 impl ReaderEngine {
     pub fn as_str(&self) -> &'static str {
         match self {
             ReaderEngine::Transformers => "transformers",
+            ReaderEngine::Mlx => "mlx",
         }
+    }
+
+    /// The engines this machine can read with.
+    pub fn supported() -> Vec<Self> {
+        let mut engines = vec![ReaderEngine::Transformers];
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            engines.push(ReaderEngine::Mlx);
+        }
+        engines
     }
 }
 
@@ -84,6 +97,10 @@ pub struct ReaderCapability {
     pub is_default: bool,
     pub is_recommended: bool,
     pub size_bytes: Option<u64>,
+    /// Memory the weights occupy once loaded, at their stored precision: as
+    /// measured when the model was installed, and the size of its weight files
+    /// before that.
+    pub resident_bytes: Option<u64>,
 }
 
 /// What an installed reader turned out to be, measured by loading it.
@@ -101,6 +118,8 @@ pub struct ReaderReport {
     pub tokenizer: String,
     /// Where it ran, which is not always what was asked for.
     pub device: String,
+    /// Memory the weights occupy.
+    pub resident_bytes: u64,
     /// Memory one more token of context takes.
     pub bytes_per_token: u64,
     /// Memory the device had left beside the model.
@@ -725,6 +744,7 @@ mod tests {
             revision: "abc".into(),
             tokenizer: "T".into(),
             device: "cpu".into(),
+            resident_bytes: 1 << 30,
             bytes_per_token: 1 << 20,
             available_bytes: 8 << 30,
         }

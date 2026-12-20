@@ -14,7 +14,9 @@ export interface TextSpan {
 
 // ── Reader role ──────────────────────────────────────────────────────────────
 
-export type ReaderEngine = "transformers";
+/** "mlx" reads quantised models on Apple silicon; "transformers" provides every
+ *  operation, everywhere. */
+export type ReaderEngine = "transformers" | "mlx";
 
 export type ReaderOperation =
   | "token_logprobs"
@@ -38,6 +40,9 @@ export interface ReaderCapability {
   is_default: boolean;
   is_recommended: boolean;
   size_bytes: number | null;
+  /** Memory the model occupies once loaded, at its stored precision. Null when
+   *  nothing has established it. */
+  resident_bytes: number | null;
 }
 
 export interface ReaderSettings {
@@ -290,6 +295,10 @@ export interface LovmStatus {
   embedder: boolean;
   style_embedder: boolean;
   generator: boolean;
+  /** The engines this machine can read with. */
+  reader_engines: ReaderEngine[];
+  /** The machine's memory, to show a model's size beside. */
+  memory_bytes: number;
 }
 
 export interface SignalStatus {

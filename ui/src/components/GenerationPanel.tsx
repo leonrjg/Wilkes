@@ -8,6 +8,7 @@ import {
   type Settings,
 } from "../lib/types";
 import { useGenerationStore } from "../stores/useGenerationStore";
+import EnginePicker from "./EnginePicker";
 import ModelCatalog from "./ModelCatalog";
 import ModelDownloadBar, { downloadLabel, type DownloadProgress } from "./ModelDownloadBar";
 
@@ -17,16 +18,9 @@ interface Props {
   onUpdateSettings: (patch: Partial<Settings>) => Promise<void>;
 }
 
-const ENGINE_LABELS: Record<GenerationEngine, string> = {
-  candle: "Candle",
-  ollama: "Ollama",
-};
-
-const ENGINE_BLURBS: Record<GenerationEngine, string> = {
-  candle:
-    "Runs locally. Uses the GPU when available.",
-  ollama:
-    "Uses models installed in Ollama.",
+const ENGINES: Record<GenerationEngine, { label: string; blurb: string }> = {
+  candle: { label: "Candle", blurb: "Runs locally. Uses the GPU when available." },
+  ollama: { label: "Ollama", blurb: "Uses models installed in Ollama." },
 };
 
 /**
@@ -313,38 +307,16 @@ export default function GenerationPanel({ api, settings, onUpdateSettings }: Pro
             Disabling generation hides its features throughout the app.
           </p>
 
-          {/* The same engine picker embedding has: the backend is a choice
-              between named engines, not a form field, and one interface for
-              choosing an engine is one place to change it. */}
           <div className="border-t border-[var(--border-main)] pt-3">
-            <span className="text-xs text-[var(--text-muted)]">Backend</span>
-            <div
-              role="radiogroup"
-              aria-label="Generation backend"
-              className="mt-1 flex w-full rounded-lg bg-[var(--bg-active)] p-0.5"
-            >
-              {ALL_GENERATION_ENGINES.map((candidate) => (
-                <button
-                  key={candidate}
-                  type="button"
-                  role="radio"
-                  aria-checked={engine === candidate}
-                  aria-label={ENGINE_LABELS[candidate]}
-                  disabled={busy}
-                  onClick={() => void handleEngineChange(candidate)}
-                  className={`flex-1 rounded-md px-3 py-1 text-xs transition-all ${
-                    engine === candidate
-                      ? "bg-[var(--bg-app)] text-[var(--text-main)] shadow-sm"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-50"
-                  }`}
-                >
-                  {ENGINE_LABELS[candidate]}
-                </button>
-              ))}
-            </div>
-            <p className="selectable mt-1.5 px-1 text-[10px] text-[var(--text-dim)]">
-              {ENGINE_BLURBS[engine]}
-            </p>
+            <EnginePicker
+              title="Backend"
+              label="Generation backend"
+              engines={ALL_GENERATION_ENGINES}
+              selected={engine}
+              describe={ENGINES}
+              disabled={busy}
+              onChange={(candidate) => void handleEngineChange(candidate)}
+            />
           </div>
 
           {engine === "candle" && generation.enabled && (

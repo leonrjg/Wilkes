@@ -292,7 +292,8 @@ impl EmbedderInstaller for SBERTInstaller {
         // Otherwise, perform the Live Probe asynchronously, in the environment
         // the model needs.
         let (dimension, python_env) =
-            settle_model_env(&self.manager, model_id, |env| self.probe(env, &progress_tx)).await?;
+            settle_model_env(&self.manager, model_id, &[], |env| self.probe(env, &progress_tx))
+                .await?;
         *self.python_env.lock().unwrap() = python_env;
         *self.dimension.lock().unwrap() = Some(dimension);
         Ok(())

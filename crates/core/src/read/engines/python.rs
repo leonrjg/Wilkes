@@ -1,4 +1,6 @@
-//! Hugging Face causal language models, read in the Python worker.
+//! The readers of the Python worker: Transformers and MLX. They differ in their
+//! catalogue and in the packages their environment holds; installing, measuring
+//! and attaching one is the same.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,16 +20,41 @@ use crate::worker::manager::{WorkerManager, WorkerPaths};
 use crate::worker::model_env::settle_model_env;
 use crate::worker::{forget_model_env, EnvNeeds};
 
-pub(super) const DEFAULT_MODEL: &str = "Qwen/Qwen3.5-2B-Base";
+const DEFAULT_MODEL: &str = "Qwen/Qwen3.5-2B-Base";
+const DEFAULT_MLX_MODEL: &str = "Xylolabs/Qwen3.5-4B-Base-MLX-4bit";
+
+/// What an engine's environment holds beside the base one.
+fn packages(engine: ReaderEngine) -> &'static [&'static str] {
+    match engine {
+        ReaderEngine::Transformers => &[],
+        ReaderEngine::Mlx => &["mlx-lm"],
+    }
+}
+
+fn operations(engine: ReaderEngine) -> Vec<ReaderOperation> {
+    let mut operations = vec![
+        ReaderOperation::TokenLogprobs,
+        ReaderOperation::Continuations,
+        ReaderOperation::HiddenStates,
+        ReaderOperation::PrefixReuse,
+    ];
+    if engine == ReaderEngine::Transformers {
+        operations.extend([ReaderOperation::Attention, ReaderOperation::Attribution]);
+    }
+    operations
+}
 
 /// Which layers of a model have attention weights to read.
 enum Attention {
+    /// None that this engine returns.
+    Unread,
     Every,
     /// Every n-th layer, the others being linear attention.
     OneIn(usize),
 }
 
 struct ModelInfo {
+    engine: ReaderEngine,
     model_id: &'static str,
     display_name: &'static str,
     description: &'static str,
@@ -35,6 +62,8 @@ struct ModelInfo {
     attention: Attention,
     context_length: usize,
     size_bytes: u64,
+    /// Of the weight files alone.
+    weight_bytes: u64,
     is_recommended: bool,
 }
 
@@ -42,6 +71,7 @@ struct ModelInfo {
 /// its own register, and finds a writer's surprising.
 const MODELS: &[ModelInfo] = &[
     ModelInfo {
+        engine: ReaderEngine::Transformers,
         model_id: DEFAULT_MODEL,
         display_name: "Qwen3.5 2B Base",
         description: "Balanced; has feature dictionaries",
@@ -49,9 +79,11 @@ const MODELS: &[ModelInfo] = &[
         attention: Attention::OneIn(4),
         context_length: 262_144,
         size_bytes: 4_571_206_192,
+        weight_bytes: 4_548_221_488,
         is_recommended: true,
     },
     ModelInfo {
+        engine: ReaderEngine::Transformers,
         model_id: "Qwen/Qwen3.5-0.8B-Base",
         display_name: "Qwen3.5 0.8B Base",
         description: "Fastest; misses more",
@@ -59,9 +91,11 @@ const MODELS: &[ModelInfo] = &[
         attention: Attention::OneIn(4),
         context_length: 262_144,
         size_bytes: 1_769_913_749,
+        weight_bytes: 1_746_942_600,
         is_recommended: false,
     },
     ModelInfo {
+        engine: ReaderEngine::Transformers,
         model_id: "Qwen/Qwen3.5-4B-Base",
         display_name: "Qwen3.5 4B Base",
         description: "Slower; needs 16 GB of memory or more",
@@ -69,9 +103,11 @@ const MODELS: &[ModelInfo] = &[
         attention: Attention::OneIn(4),
         context_length: 262_144,
         size_bytes: 9_342_824_751,
+        weight_bytes: 9_319_828_056,
         is_recommended: false,
     },
     ModelInfo {
+        engine: ReaderEngine::Transformers,
         model_id: "Qwen/Qwen3-1.7B-Base",
         display_name: "Qwen3 1.7B Base",
         description: "Attention in every layer; has feature dictionaries",
@@ -79,9 +115,11 @@ const MODELS: &[ModelInfo] = &[
         attention: Attention::Every,
         context_length: 32_768,
         size_bytes: 3_452_692_285,
+        weight_bytes: 3_441_185_608,
         is_recommended: false,
     },
     ModelInfo {
+        engine: ReaderEngine::Transformers,
         model_id: "Qwen/Qwen3-0.6B-Base",
         display_name: "Qwen3 0.6B Base",
         description: "Small, with attention in every layer",
@@ -89,6 +127,43 @@ const MODELS: &[ModelInfo] = &[
         attention: Attention::Every,
         context_length: 32_768,
         size_bytes: 1_203_641_805,
+        weight_bytes: 1_192_135_096,
+        is_recommended: false,
+    },
+    ModelInfo {
+        engine: ReaderEngine::Mlx,
+        model_id: "Xylolabs/Qwen3.5-9B-Base-MLX-4bit",
+        display_name: "Qwen3.5 9B Base, 4-bit",
+        description: "The most capable here; needs 16 GB of memory or more",
+        layers: 32,
+        attention: Attention::Unread,
+        context_length: 262_144,
+        size_bytes: 5_058_555_903,
+        weight_bytes: 5_038_162_608,
+        is_recommended: false,
+    },
+    ModelInfo {
+        engine: ReaderEngine::Mlx,
+        model_id: DEFAULT_MLX_MODEL,
+        display_name: "Qwen3.5 4B Base, 4-bit",
+        description: "Balanced",
+        layers: 32,
+        attention: Attention::Unread,
+        context_length: 262_144,
+        size_bytes: 2_387_577_308,
+        weight_bytes: 2_367_239_144,
+        is_recommended: true,
+    },
+    ModelInfo {
+        engine: ReaderEngine::Mlx,
+        model_id: "nikimoriOne/Qwen3.5-2B-Base-4bit",
+        display_name: "Qwen3.5 2B Base, 4-bit",
+        description: "Fastest; misses more",
+        layers: 24,
+        attention: Attention::Unread,
+        context_length: 262_144,
+        size_bytes: 1_079_480_427,
+        weight_bytes: 1_059_404_951,
         is_recommended: false,
     },
 ];
@@ -96,6 +171,7 @@ const MODELS: &[ModelInfo] = &[
 impl ModelInfo {
     fn attention_layers(&self) -> Vec<usize> {
         match self.attention {
+            Attention::Unread => Vec::new(),
             Attention::Every => (0..self.layers).collect(),
             Attention::OneIn(n) => (n - 1..self.layers).step_by(n).collect(),
         }
@@ -131,40 +207,47 @@ fn cached_revision(paths: &WorkerPaths, model_id: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-pub(super) fn list_models(paths: &WorkerPaths) -> anyhow::Result<Vec<ReaderCapability>> {
+pub(super) fn list_models(
+    engine: ReaderEngine,
+    paths: &WorkerPaths,
+) -> anyhow::Result<Vec<ReaderCapability>> {
     let cache = paths.hub_cache();
-    Ok(MODELS
+    MODELS
         .iter()
-        .map(|info| ReaderCapability {
-            engine: ReaderEngine::Transformers,
-            model_id: info.model_id.to_string(),
-            display_name: info.display_name.to_string(),
-            description: info.description.to_string(),
-            operations: vec![
-                ReaderOperation::TokenLogprobs,
-                ReaderOperation::Continuations,
-                ReaderOperation::HiddenStates,
-                ReaderOperation::Attention,
-                ReaderOperation::Attribution,
-                ReaderOperation::PrefixReuse,
-            ],
-            layers: info.layers,
-            attention_layers: info.attention_layers(),
-            context_length: info.context_length,
-            is_cached: is_model_cached(&cache, info.model_id),
-            is_default: info.model_id == DEFAULT_MODEL,
-            is_recommended: info.is_recommended,
-            size_bytes: Some(info.size_bytes),
+        .filter(|info| info.engine == engine)
+        .map(|info| {
+            let measured = recorded(paths, info.model_id)?.map(|r| r.report.resident_bytes);
+            Ok(ReaderCapability {
+                engine,
+                model_id: info.model_id.to_string(),
+                display_name: info.display_name.to_string(),
+                description: info.description.to_string(),
+                operations: operations(engine),
+                layers: info.layers,
+                attention_layers: info.attention_layers(),
+                context_length: info.context_length,
+                is_cached: is_model_cached(&cache, info.model_id),
+                is_default: [DEFAULT_MODEL, DEFAULT_MLX_MODEL].contains(&info.model_id),
+                is_recommended: info.is_recommended,
+                size_bytes: Some(info.size_bytes),
+                resident_bytes: Some(measured.unwrap_or(info.weight_bytes)),
+            })
         })
-        .collect())
+        .collect()
 }
 
 pub(super) async fn attach(
+    engine: ReaderEngine,
     model_id: &str,
     manager: WorkerManager,
     device: String,
     progress: ProgressTx,
 ) -> anyhow::Result<Arc<dyn Reader>> {
+    // MLX has one device. A choice kept from the other engine is not for it.
+    let device = match engine {
+        ReaderEngine::Transformers => device,
+        ReaderEngine::Mlx => "auto".to_string(),
+    };
     let paths = manager.paths().clone();
     let current = cached_revision(&paths, model_id);
     let known = recorded(&paths, model_id)?.filter(|record| {
@@ -172,12 +255,12 @@ pub(super) async fn attach(
     });
     let installed = match known {
         Some(record) => record,
-        None => install(model_id, &manager, &device, &progress).await?,
+        None => install(engine, model_id, &manager, &device, &progress).await?,
     };
     Ok(Arc::new(WorkerReader::new(
         manager,
         ReadTarget {
-            engine: ReaderEngine::Transformers,
+            engine,
             model_id: model_id.to_string(),
             device,
             python_env: installed.needs,
@@ -187,6 +270,7 @@ pub(super) async fn attach(
 }
 
 async fn install(
+    engine: ReaderEngine,
     model_id: &str,
     manager: &WorkerManager,
     device: &str,
@@ -194,7 +278,7 @@ async fn install(
 ) -> anyhow::Result<Installed> {
     let probe = |python_env: Option<EnvNeeds>| async move {
         let target = ReadTarget {
-            engine: ReaderEngine::Transformers,
+            engine,
             model_id: model_id.to_string(),
             device: device.to_string(),
             python_env,
@@ -207,7 +291,7 @@ async fn install(
             other => Err(unexpected(&other)),
         }
     };
-    let (report, needs) = settle_model_env(manager, model_id, probe).await?;
+    let (report, needs) = settle_model_env(manager, model_id, packages(engine), probe).await?;
     let installed = Installed {
         model_id: model_id.to_string(),
         requested_device: device.to_string(),
@@ -254,15 +338,24 @@ mod tests {
     }
 
     #[test]
-    fn one_model_is_the_default_and_hybrid_models_list_their_attention_layers() {
+    fn each_engine_has_one_default_and_lists_only_what_it_provides() {
         let dir = tempdir().unwrap();
-        let models = list_models(&paths(dir.path())).unwrap();
-        assert_eq!(models.iter().filter(|m| m.is_default).count(), 1);
-        let hybrid = models.iter().find(|m| m.model_id == DEFAULT_MODEL).unwrap();
+        let paths = paths(dir.path());
+        let full = list_models(ReaderEngine::Transformers, &paths).unwrap();
+        let hybrid = full.iter().find(|m| m.model_id == DEFAULT_MODEL).unwrap();
         assert_eq!(hybrid.attention_layers, vec![3, 7, 11, 15, 19, 23]);
-        assert!(models
+        let quantised = list_models(ReaderEngine::Mlx, &paths).unwrap();
+        for models in [&full, &quantised] {
+            assert_eq!(models.iter().filter(|m| m.is_default).count(), 1);
+            assert!(models
+                .iter()
+                .all(|m| m.attention_layers.iter().all(|l| *l < m.layers)
+                    && m.resident_bytes <= m.size_bytes));
+        }
+        assert!(quantised
             .iter()
-            .all(|m| m.attention_layers.iter().all(|l| *l < m.layers)));
+            .all(|m| !m.operations.contains(&ReaderOperation::Attention)
+                && m.attention_layers.is_empty()));
     }
 
     /// A stand-in `uv` whose Python answers reads the way the worker does, and
@@ -313,7 +406,7 @@ esac
     #[cfg(unix)]
     const CAPABILITY: &str = r#"        *'"op":"capability"'*)
             echo asked >> "$HOME/asked"
-            echo '{"Read":{"kind":"capability","operations":["token_logprobs"],"layers":2,"attention_layers":[1],"hidden_size":4,"context_length":2048,"precision":"bfloat16","revision":"c0ffee","tokenizer":"T","device":"cpu","bytes_per_token":1000,"available_bytes":100000000}}'
+            echo '{"Read":{"kind":"capability","operations":["token_logprobs"],"layers":2,"attention_layers":[1],"hidden_size":4,"context_length":2048,"precision":"bfloat16","revision":"c0ffee","tokenizer":"T","device":"cpu","resident_bytes":4096,"bytes_per_token":1000,"available_bytes":100000000}}'
             echo '{"Done":null}' ;;"#;
 
     #[cfg(unix)]
@@ -326,7 +419,7 @@ esac
         tokio::spawn(run);
         for _ in 0..2 {
             let (tx, _rx) = tokio::sync::mpsc::channel(8);
-            let reader = attach("org/reader", manager.clone(), "cpu".into(), tx)
+            let reader = attach(ReaderEngine::Transformers, "org/reader", manager.clone(), "cpu".into(), tx)
                 .await
                 .unwrap();
             assert_eq!(reader.report().layers, 2);
@@ -336,9 +429,29 @@ esac
         assert_eq!(asked.lines().count(), 1);
         // Another device is another measurement.
         let (tx, _rx) = tokio::sync::mpsc::channel(8);
-        attach("org/reader", manager, "mps".into(), tx).await.unwrap();
+        attach(ReaderEngine::Transformers, "org/reader", manager, "mps".into(), tx).await.unwrap();
         let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
         assert_eq!(asked.lines().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn mlx_is_not_sent_the_device_chosen_for_the_other_engine() {
+        let dir = tempdir().unwrap();
+        let paths = fake_worker(dir.path(), CAPABILITY);
+        let (manager, _events, run) =
+            WorkerManager::new(paths.clone(), crate::worker::ipc::WorkerKind::Read);
+        tokio::spawn(run);
+        for device in ["cpu", "mps"] {
+            let (tx, _rx) = tokio::sync::mpsc::channel(8);
+            attach(ReaderEngine::Mlx, "org/reader", manager.clone(), device.into(), tx)
+                .await
+                .unwrap();
+        }
+        let record = recorded(&paths, "org/reader").unwrap().unwrap();
+        assert_eq!(record.requested_device, "auto");
+        let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+        assert_eq!(asked.lines().count(), 1);
     }
 
     #[cfg(unix)]
@@ -362,7 +475,7 @@ esac
             WorkerManager::new(paths, crate::worker::ipc::WorkerKind::Read);
         tokio::spawn(run);
         let (tx, _rx) = tokio::sync::mpsc::channel(8);
-        let reader = attach("org/reader", manager, "cpu".into(), tx).await.unwrap();
+        let reader = attach(ReaderEngine::Transformers, "org/reader", manager, "cpu".into(), tx).await.unwrap();
 
         let cancel = CancellationToken::new();
         let (slow, token) = (Arc::clone(&reader), cancel.clone());
@@ -398,7 +511,7 @@ esac
             WorkerManager::new(paths, crate::worker::ipc::WorkerKind::Read);
         tokio::spawn(run);
         let (tx, _rx) = tokio::sync::mpsc::channel(8);
-        let reader = attach("org/reader", manager, "cpu".into(), tx).await.unwrap();
+        let reader = attach(ReaderEngine::Transformers, "org/reader", manager, "cpu".into(), tx).await.unwrap();
         let error = tokio::task::spawn_blocking(move || {
             reader.attention("a b", vec![(0, 1)], vec![(2, 3)], &CancellationToken::new())
         })

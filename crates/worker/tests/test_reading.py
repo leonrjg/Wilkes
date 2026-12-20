@@ -5,7 +5,7 @@
 Needs the packages in `crates/worker/requirements.txt`, and downloads nothing:
 the models are made here, tiny and with random weights. One has full attention
 in every layer, the other mixes it with linear attention, whose state cannot be
-rolled back.
+rolled back. Where `mlx-lm` is installed the same tests run on the MLX engine.
 """
 
 import importlib.util
@@ -51,7 +51,8 @@ def write_model(directory, kind):
     }
     if kind == "hybrid":
         from transformers.models.qwen3_5 import Qwen3_5TextConfig
-        config = Qwen3_5TextConfig(**shape, layer_types=[
+        # The interval says for `mlx-lm` what the list says for Transformers.
+        config = Qwen3_5TextConfig(**shape, full_attention_interval=2, layer_types=[
             "linear_attention", "full_attention", "linear_attention", "full_attention",
         ])
     else:
@@ -62,8 +63,17 @@ def write_model(directory, kind):
     model.save_pretrained(directory)
 
 
-@unittest.skipUnless(HAS_LIBRARIES, "needs the packages in crates/worker/requirements.txt")
-class ReaderTests(unittest.TestCase):
+class SharedReaderTests:
+    """What every engine has to get right."""
+
+    engine = ""
+    kinds = ("full", "hybrid")
+    #: Arithmetic differs between a chunked and a whole pass by rounding alone.
+    places = 4
+    device = "cpu"
+    #: Which model the test over stdin serves.
+    served = "hybrid"
+
     def held_out_auc(self, fitted):
         from wilkes_python_worker import readouts
 
@@ -77,10 +87,10 @@ class ReaderTests(unittest.TestCase):
         cls.addClassCleanup(cls.home.cleanup)
         cls.reading = reading
         cls.readers = {}
-        for kind in ("full", "hybrid"):
+        for kind in cls.kinds:
             path = Path(cls.home.name) / kind
             write_model(path, kind)
-            cls.readers[kind] = reading.load_reader(str(path), "cpu", False)
+            cls.readers[kind] = reading.load_reader(cls.engine, str(path), cls.device, False)
 
     def each(self):
         for kind, reader in self.readers.items():
@@ -94,7 +104,9 @@ class ReaderTests(unittest.TestCase):
     def test_capability_reports_the_layers_that_expose_attention(self):
         for kind, reader in self.each():
             report = reader.capability()
-            self.assertEqual(report["attention_layers"], [1, 3] if kind == "hybrid" else [0, 1, 2, 3])
+            self.assertEqual(report["attention_layers"], self.attention_layers[kind])
+            self.assertEqual(report["layers"], 4)
+            self.assertGreater(report["resident_bytes"], 0)
             self.assertIn("prefix_reuse", report["operations"])
             self.assertTrue(report["revision"].startswith("files-"))
             self.assertGreater(report["bytes_per_token"], 0)
@@ -105,14 +117,14 @@ class ReaderTests(unittest.TestCase):
             for text in (TEXT, head + " ice stop", head + " ice stop here", head, TEXT):
                 got = [t["logprob"] for t in reader.token_logprobs("", text, 2, 0, "k")["tokens"]]
                 for a, b in zip(got, self.whole(reader, text), strict=True):
-                    self.assertAlmostEqual(a, b, places=4)
+                    self.assertAlmostEqual(a, b, places=self.places)
 
     def test_an_edit_near_the_end_does_not_read_the_start_again(self):
         for _, reader in self.each():
             reader.token_logprobs("", TEXT, 1, 0, "k")
-            with mock.patch.object(reader, "model", wraps=reader.model) as model:
+            with mock.patch.object(reader, "step", wraps=reader.step) as step:
                 reader.token_logprobs("", TEXT + " ice", 1, 0, "k")
-            read = sum(call.kwargs["input_ids"].shape[1] for call in model.call_args_list)
+            read = sum(len(call.args[0]) for call in step.call_args_list)
             self.assertLessEqual(read, self.reading.CHUNK_TOKENS + 1)
 
     def test_context_is_not_reported_and_offsets_are_into_the_text(self):
@@ -129,7 +141,7 @@ class ReaderTests(unittest.TestCase):
                 batched = reader.continuations(items, None)
             for a, b in zip(sum(shared, []), sum(batched, [])):
                 self.assertEqual(a["tokens"], b["tokens"])
-                self.assertAlmostEqual(a["logprob"], b["logprob"], places=4)
+                self.assertAlmostEqual(a["logprob"], b["logprob"], places=self.places)
 
     def test_expected_continuation_is_the_likeliest_one(self):
         for _, reader in self.each():
@@ -137,21 +149,7 @@ class ReaderTests(unittest.TestCase):
             if expected is not None:
                 scored = reader.continuations(
                     [{"context": TEXT, "candidates": [" " + expected["text"]]}], "k")
-                self.assertAlmostEqual(scored[0][0]["logprob"], expected["logprob"], places=3)
-
-    def test_attention_is_a_share_of_what_precedes_the_query(self):
-        for _, reader in self.each():
-            spans = [(0, len(TEXT) // 2), (len(TEXT) // 2, len(TEXT))]
-            weights = reader.attention(TEXT, [(len(TEXT) - 9, len(TEXT))], spans, None)
-            self.assertAlmostEqual(sum(weights[0]), 1.0, delta=0.05)
-            early = reader.attention(TEXT, [(0, 11)], [spans[1]], None)
-            self.assertEqual(early[0][0], 0.0)
-
-    def test_attribution_agrees_with_a_small_step_along_the_embeddings(self):
-        for _, reader in self.each():
-            parts = reader.attribution("the ice there stop", (14, 18), [(0, 3), (4, 7), (8, 13)])
-            self.assertEqual(len(parts), 3)
-            self.assertTrue(any(abs(p) > 1e-6 for p in parts))
+                self.assertAlmostEqual(scored[0][0]["logprob"], expected["logprob"], places=self.places - 1)
 
     def test_padding_beside_a_longer_text_changes_no_state(self):
         item = {"text": "the ice", "spans": [(4, 7)]}
@@ -160,17 +158,18 @@ class ReaderTests(unittest.TestCase):
             beside = reader.hidden_states(
                 [item, {"text": TEXT, "spans": [(0, 3)]}], [1], True)[0]["spans"][0][0][0]
             for a, b in zip(alone, beside):
-                self.assertAlmostEqual(a, b, places=4)
+                self.assertAlmostEqual(a, b, places=self.places)
 
     def test_a_span_without_a_token_is_an_error(self):
         for _, reader in self.each():
             with self.assertRaises(ValueError):
                 reader.hidden_states([{"text": "the ice", "spans": [(3, 4)]}], [1], True)
 
-    def test_a_cancel_stops_a_pass_between_layers(self):
+    def test_a_cancel_stops_a_pass(self):
         token = self.reading.cancel_token
         self.addCleanup(token.end)
         for _, reader in self.each():
+            reader.readings.clear()
             token.begin(1)
             token.cancel(2)
             reader.token_logprobs("", "the ice", 1, 0, None)
@@ -196,7 +195,7 @@ class ReaderTests(unittest.TestCase):
             states = reader.hidden_states(items, [2], True)[0]["spans"]
             for line, span in zip(got, states):
                 self.assertAlmostEqual(
-                    line[0], sum(a * b for a, b in zip(span[0][0], weights)) + 0.5, places=3)
+                    line[0], sum(a * b for a, b in zip(span[0][0], weights)) + 0.5, places=self.places - 1)
 
     def test_readouts_and_features_are_fitted_and_scored_on_held_out_items(self):
         import torch
@@ -234,7 +233,7 @@ class ReaderTests(unittest.TestCase):
             self.assertTrue(0 < fit["explained"][0][1] <= 1)
 
     def test_a_cancel_on_stdin_ends_the_request_and_the_next_is_served(self):
-        path = Path(self.home.name) / "hybrid"
+        path = self.readers[self.served].model_id
         process = subprocess.Popen(
             [sys.executable, "-m", "wilkes_python_worker"],
             env={**os.environ, "PYTHONPATH": str(WORKER), "HF_HUB_OFFLINE": "1"},
@@ -252,8 +251,8 @@ class ReaderTests(unittest.TestCase):
             process.stdin.flush()
 
         def request(number, text, op="token_logprobs"):
-            return {"mode": "read", "model": str(path), "device": "cpu",
-                    "ignore_repo_code": False,
+            return {"mode": "read", "model": str(path), "device": self.device,
+                    "ignore_repo_code": False, "engine": {"Read": self.engine},
                     "read": {"id": number, "op": op, "context": "", "text": text,
                              "alternatives": 1, "expect": 0}}
 
@@ -271,6 +270,75 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("Done", events.get(timeout=10))
         process.stdin.close()
         self.assertEqual(process.wait(timeout=10), 0)
+
+
+@unittest.skipUnless(HAS_LIBRARIES, "needs the packages in crates/worker/requirements.txt")
+class TransformersReaderTests(SharedReaderTests, unittest.TestCase):
+    engine = "transformers"
+    attention_layers = {"full": [0, 1, 2, 3], "hybrid": [1, 3]}
+
+    def test_attention_is_a_share_of_what_precedes_the_query(self):
+        for _, reader in self.each():
+            spans = [(0, len(TEXT) // 2), (len(TEXT) // 2, len(TEXT))]
+            weights = reader.attention(TEXT, [(len(TEXT) - 9, len(TEXT))], spans, None)
+            self.assertAlmostEqual(sum(weights[0]), 1.0, delta=0.05)
+            early = reader.attention(TEXT, [(0, 11)], [spans[1]], None)
+            self.assertEqual(early[0][0], 0.0)
+
+    def test_attribution_agrees_with_a_small_step_along_the_embeddings(self):
+        for _, reader in self.each():
+            parts = reader.attribution("the ice there stop", (14, 18), [(0, 3), (4, 7), (8, 13)])
+            self.assertEqual(len(parts), 3)
+            self.assertTrue(any(abs(p) > 1e-6 for p in parts))
+
+    def test_one_engine_does_not_load_the_others_library(self):
+        ran = subprocess.run(
+            [sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]);"
+             "from wilkes_python_worker import read_handlers;"
+             "print([m for m in ('torch', 'mlx', 'transformers') if m in sys.modules])",
+             str(WORKER)], capture_output=True, text=True, check=True)
+        self.assertEqual(ran.stdout.strip(), "[]")
+
+
+@unittest.skipUnless(
+    HAS_LIBRARIES and importlib.util.find_spec("mlx_lm"), "needs mlx-lm, on Apple silicon"
+)
+class MlxReaderTests(SharedReaderTests, unittest.TestCase):
+    engine = "mlx"
+    device = "auto"
+    places = 3
+    attention_layers = {"full": [], "hybrid": []}
+
+    #: Served in a process of its own, where the patch below does not reach.
+    served = "full"
+
+    @classmethod
+    def setUpClass(cls):
+        # `mlx-lm` lists the type of the published model, which holds this text
+        # model as a part, and not the part's own.
+        patch = mock.patch.dict("mlx_lm.utils.MODEL_REMAPPING", {"qwen3_5_text": "qwen3_5"})
+        patch.start()
+        cls.addClassCleanup(patch.stop)
+        super().setUpClass()
+
+    def test_what_it_does_not_provide_is_refused(self):
+        for _, reader in self.each():
+            with self.assertRaises(self.reading.Unsupported):
+                reader.attention("the ice", [(0, 3)], [(4, 7)], None)
+            with self.assertRaises(self.reading.Unsupported):
+                reader.attribution("the ice", (4, 7), [(0, 3)])
+
+    def test_it_reads_as_the_other_engine_does(self):
+        for kind, reader in self.each():
+            other = self.reading.load_reader(
+                "transformers", str(Path(self.home.name) / kind), "cpu", False)
+            for a, b in zip(self.whole(reader, TEXT), self.whole(other, TEXT), strict=True):
+                self.assertAlmostEqual(a, b, places=2)
+            item = {"text": TEXT, "spans": [(0, 11)]}
+            mine, theirs = (
+                r.hidden_states([item], [2], True)[0]["spans"][0][0][0] for r in (reader, other))
+            for a, b in zip(mine, theirs):
+                self.assertAlmostEqual(a, b, places=2)
 
 
 @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs numpy")

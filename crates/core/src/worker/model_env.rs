@@ -110,9 +110,13 @@ pub(crate) async fn model_config(manager: &WorkerManager, model_id: &str) -> any
 /// it. A probe that fails for want of something gets one more attempt with it.
 /// One: a model that is still missing something after that is told so, rather
 /// than an environment being built per guess.
+///
+/// `packages` are what the engine itself needs beside the model, whatever the
+/// model declares.
 pub(crate) async fn settle_model_env<T, P, F>(
     manager: &WorkerManager,
     model_id: &str,
+    packages: &[&str],
     probe: P,
 ) -> anyhow::Result<(T, Option<EnvNeeds>)>
 where
@@ -133,6 +137,12 @@ where
         Some(record) => record.needs,
         None => needs_for(manifest, base),
     };
+    if !packages.is_empty() {
+        python_env
+            .get_or_insert_with(EnvNeeds::default)
+            .packages
+            .extend(packages.iter().map(|p| p.to_string()));
+    }
 
     let found = match probe(python_env.clone()).await {
         Ok(found) => found,

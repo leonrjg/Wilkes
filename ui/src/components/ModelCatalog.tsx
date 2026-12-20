@@ -24,6 +24,8 @@ interface ModelCatalogProps<T extends CatalogModel> {
   toolbarContent?: ReactNode;
   onFilterChange: (filter: string) => void;
   onSelect: (model: T) => void;
+  /** A line under a model's description, for what only its role knows. */
+  note?: (model: T) => ReactNode;
   /** Offered only on the models this returns true for. */
   canRemove?: (model: T) => boolean;
   onRemove?: (model: T) => void;
@@ -53,6 +55,7 @@ export default function ModelCatalog<T extends CatalogModel>({
   toolbarContent,
   onFilterChange,
   onSelect,
+  note,
   canRemove,
   onRemove,
 }: ModelCatalogProps<T>) {
@@ -163,6 +166,7 @@ export default function ModelCatalog<T extends CatalogModel>({
               <p className="selectable ml-3.5 line-clamp-1 text-[9px] leading-snug text-[var(--text-dim)]">
                 {model.description}
               </p>
+              {note?.(model)}
               {selected && !model.is_cached && (
                 <span className="ml-3.5 mt-0.5 text-[9px] text-[var(--text-dim)]">
                   {sizeFetchingFor === model.model_id

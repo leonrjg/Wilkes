@@ -25,6 +25,7 @@ impl FlatReader {
                 revision: "r1".into(),
                 tokenizer: "T".into(),
                 device: "cpu".into(),
+                resident_bytes: 1,
                 bytes_per_token: 1,
                 available_bytes: 1 << 30,
             },

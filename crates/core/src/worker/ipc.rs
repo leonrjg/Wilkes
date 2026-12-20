@@ -126,7 +126,9 @@ impl WorkerRole {
             WorkerRole::Recognize(_) | WorkerRole::Layout(_) | WorkerRole::Table(_) => {
                 WorkerProcessKind::WorkerBin
             }
-            WorkerRole::Read(ReaderEngine::Transformers) => WorkerProcessKind::Sidecar,
+            WorkerRole::Read(ReaderEngine::Transformers | ReaderEngine::Mlx) => {
+                WorkerProcessKind::Sidecar
+            }
         }
     }
 

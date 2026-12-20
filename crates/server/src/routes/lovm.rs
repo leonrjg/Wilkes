@@ -158,7 +158,7 @@ pub(crate) async fn lovm_handler(
     let draft = |path: &str| confine_to_uploads(path, &uploads).map(|_| PathBuf::from(path));
     let text = |error: anyhow::Error| format!("{error:#}");
     match command {
-        LovmCommand::Status {} => reply(Ok(ctx.lovm_status().await)),
+        LovmCommand::Status {} => reply(ctx.lovm_status().await),
         LovmCommand::Open { path, text } => reply(ctx.lovm_open(draft(&path)?, text).await),
         LovmCommand::Edit {
             path,

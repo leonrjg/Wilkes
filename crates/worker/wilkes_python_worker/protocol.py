@@ -21,6 +21,7 @@ class ReadRequest(TypedDict, total=False):
 
 class WorkerRequest(TypedDict):
     mode: str                       # "embed" | "info" | "read"
+    engine: Any                     # the role, such as {"Read": "mlx"}
     model: str                      # HuggingFace model ID
     device: str                     # "auto" | "cpu" | "mps" | "cuda"
     texts: Optional[List[str]]      # present in "embed" mode

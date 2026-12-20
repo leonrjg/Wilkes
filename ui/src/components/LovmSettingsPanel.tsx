@@ -26,7 +26,7 @@ interface Props {
 const HEADING = "mb-2 text-[10px] font-medium uppercase tracking-wider text-[var(--text-dim)]";
 const CARD = "rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] p-3";
 
-const ROLES: { role: keyof LovmStatus; label: string; without: string }[] = [
+const ROLES: { role: Exclude<keyof LovmStatus, "reader_engines" | "memory_bytes">; label: string; without: string }[] = [
   { role: "reader", label: "Reader", without: "Nothing shows in the editor without one." },
   { role: "embedder", label: "Embedding model", without: "No flow, drift, repetition or filler. Choose one under Semantic, Models." },
   { role: "style_embedder", label: "Style embedder", without: "No voice shifts." },
@@ -73,7 +73,7 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
   // What is available depends on every model chosen here, so any of them
   // changing reads it all again.
   const configuration = JSON.stringify([
-    reader.enabled, reader.model, lovm.style_embedder, lovm.dictionary,
+    reader.enabled, reader.engine, reader.model, lovm.style_embedder, lovm.dictionary,
   ]);
   useEffect(() => {
     if (!visible) return;
@@ -147,6 +147,7 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
         api={api}
         settings={settings}
         models={models}
+        status={status}
         install={install}
         onUpdateSettings={onUpdateSettings}
       />

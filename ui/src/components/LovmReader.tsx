@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import type { ReaderCapability } from "../lib/lovm";
-import { OPERATIONS } from "../lib/lovm/labels";
+import type { LovmStatus, ReaderCapability, ReaderEngine } from "../lib/lovm";
+import { OPERATIONS, READER_ENGINES } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
 import type { Settings } from "../lib/types";
 import type { SearchApi } from "../services/api";
 import { useReaderStore } from "../stores/useReaderStore";
-import ModelCatalog from "./ModelCatalog";
+import EnginePicker from "./EnginePicker";
+import ModelCatalog, { formatModelBytes } from "./ModelCatalog";
 import ModelDownloadBar, { downloadLabel, type DownloadProgress } from "./ModelDownloadBar";
 import { PaneError } from "./PaneError";
 
@@ -96,12 +97,32 @@ export function useReaderInstall(api: SearchApi, onSettled: () => void): ReaderI
   return { ...state, begin, fail };
 }
 
+/** The share of the machine's memory past which a reader crowds out the rest:
+ *  it needs room to work in beside its own weights. */
+const MEMORY_LIMIT = 2 / 3;
+
+/** What a model will occupy beside what the machine has. Nothing while either
+ *  is unknown. */
+function ModelMemory({ resident, machine }: { resident: number | null; machine: number | null }) {
+  if (resident === null || machine === null) return null;
+  const size = (bytes: number) => formatModelBytes(bytes).replace(".0 GB", " GB");
+  const heavy = resident > machine * MEMORY_LIMIT;
+  return (
+    <span className={`ml-3.5 mt-0.5 text-[9px] ${heavy ? "text-[var(--accent-amber)]" : "text-[var(--text-dim)]"}`}>
+      {size(resident)} of {size(machine)} memory
+      {heavy && ". May slow this computer down."}
+    </span>
+  );
+}
+
 /** The reading model: which one, whether it is here, and getting it. The
  *  counterpart of GenerationPanel for the model that reads. */
-export default function LovmReader({ api, settings, models, install, onUpdateSettings }: {
+export default function LovmReader({ api, settings, models, status: machine, install, onUpdateSettings }: {
   api: SearchApi;
   settings: Settings;
   models: ReaderCapability[];
+  /** Null until the backend has said what this machine is. */
+  status: LovmStatus | null;
   install: ReaderInstall;
   onUpdateSettings: (patch: Partial<Settings>) => Promise<void>;
 }) {
@@ -112,10 +133,18 @@ export default function LovmReader({ api, settings, models, install, onUpdateSet
   const [sizes, setSizes] = useState<Record<string, number>>({});
   const [sizeFetchingFor, setSizeFetchingFor] = useState<string | null>(null);
 
-  useEffect(() => setDraftModelId(reader.model), [reader.model]);
+  const [changingEngine, setChangingEngine] = useState(false);
+  const busy = install.busy || changingEngine;
 
-  const selectedId = draftModelId ?? models.find((model) => model.is_default)?.model_id ?? null;
-  const listed = models.map((model) => ({ ...model, size_bytes: model.size_bytes ?? sizes[model.model_id] ?? null }));
+  // Nothing chosen or measured under one engine carries over to another.
+  useEffect(() => setSizes({}), [reader.engine]);
+  useEffect(() => setDraftModelId(reader.model), [reader.engine, reader.model]);
+
+  // The list is read again for a new engine; until it is here, the models of
+  // the old one are not on offer.
+  const offered = models.filter((model) => model.engine === reader.engine);
+  const selectedId = draftModelId ?? offered.find((model) => model.is_default)?.model_id ?? null;
+  const listed = offered.map((model) => ({ ...model, size_bytes: model.size_bytes ?? sizes[model.model_id] ?? null }));
   const selected = listed.find((model) => model.model_id === selectedId) ?? null;
   const current = reader.enabled && reader.model === selectedId;
 
@@ -134,6 +163,15 @@ export default function LovmReader({ api, settings, models, install, onUpdateSet
     } finally {
       setSizeFetchingFor(null);
     }
+  };
+
+  const changeEngine = (engine: ReaderEngine) => {
+    if (engine === reader.engine) return;
+    setChangingEngine(true);
+    patchReader({ engine, model: null })
+      .then(() => useReaderStore.getState().refreshReady())
+      .catch(install.fail)
+      .finally(() => setChangingEngine(false));
   };
 
   const act = () => {
@@ -161,18 +199,32 @@ export default function LovmReader({ api, settings, models, install, onUpdateSet
 
   return (
     <section className="flex flex-col gap-3">
+      {machine && machine.reader_engines.length > 1 && (
+        <EnginePicker
+          title="Reader engine"
+          label="Reader engine"
+          engines={machine.reader_engines}
+          selected={reader.engine}
+          describe={READER_ENGINES}
+          disabled={busy}
+          onChange={changeEngine}
+        />
+      )}
       <ModelCatalog
         title="Reader model"
-        catalogKey="reader"
+        catalogKey={`reader:${reader.engine}`}
         models={listed}
         filter={filter}
         selectedModelId={selectedId}
         activeModelId={reader.enabled ? reader.model : null}
         sizeFetchingFor={sizeFetchingFor}
-        disabled={install.busy}
+        disabled={busy}
         emptyMessage="No reader models found"
         onFilterChange={setFilter}
         onSelect={(model) => void choose(model)}
+        note={(model) => (
+          <ModelMemory resident={model.resident_bytes} machine={machine?.memory_bytes ?? null} />
+        )}
       />
       {selected && (
         <p className="selectable px-1 text-[10px] text-[var(--text-dim)]">
@@ -181,23 +233,25 @@ export default function LovmReader({ api, settings, models, install, onUpdateSet
         </p>
       )}
       <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-main)] bg-[var(--bg-active)]/30 p-3">
-        <label className="flex flex-col gap-1">
-          <span className="text-xs text-[var(--text-muted)]">Device</span>
-          <select
-            value={reader.device ?? "auto"}
-            disabled={install.busy}
-            onChange={(event) => {
-              const device = event.target.value === "auto" ? null : event.target.value;
-              patchReader({ device }).catch(install.fail);
-            }}
-            className="w-full rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1.5 text-xs text-[var(--text-main)]"
-          >
-            <option value="auto">Auto (GPU preferred)</option>
-            <option value="mps">Require Metal</option>
-            <option value="cuda">Require CUDA</option>
-            <option value="cpu">CPU</option>
-          </select>
-        </label>
+        {reader.engine === "transformers" && (
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-[var(--text-muted)]">Device</span>
+            <select
+              value={reader.device ?? "auto"}
+              disabled={busy}
+              onChange={(event) => {
+                const device = event.target.value === "auto" ? null : event.target.value;
+                patchReader({ device }).catch(install.fail);
+              }}
+              className="w-full rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1.5 text-xs text-[var(--text-main)]"
+            >
+              <option value="auto">Auto (GPU preferred)</option>
+              <option value="mps">Require Metal</option>
+              <option value="cuda">Require CUDA</option>
+              <option value="cpu">CPU</option>
+            </select>
+          </label>
+        )}
         <div className="flex items-center justify-between px-1 text-[10px]">
           <span className="text-[var(--text-muted)]">Reader status</span>
           <span className={status === "Ready" ? "font-medium text-emerald-500" : "text-[var(--text-dim)]"}>
@@ -207,7 +261,7 @@ export default function LovmReader({ api, settings, models, install, onUpdateSet
         {installing && install.progress && <ModelDownloadBar progress={install.progress} />}
         <button
           type="button"
-          disabled={install.busy || !selected}
+          disabled={busy || !selected}
           onClick={act}
           className="w-full rounded-lg bg-[var(--accent-blue)] py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[var(--accent-blue-hover)] active:scale-[0.98] disabled:opacity-50"
         >
@@ -216,7 +270,7 @@ export default function LovmReader({ api, settings, models, install, onUpdateSet
         {reader.enabled && (
           <button
             type="button"
-            disabled={install.busy}
+            disabled={busy}
             onClick={() => {
               patchReader({ enabled: false })
                 .then(() => useReaderStore.getState().refreshReady())

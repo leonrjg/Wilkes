@@ -10,8 +10,9 @@ import LovmSettingsPanel from "./LovmSettingsPanel";
 const reader = (patch: Partial<ReaderCapability>): ReaderCapability => ({
   engine: "transformers", model_id: "org/reader", display_name: "Reader", description: "Reads",
   operations: ["token_logprobs", "hidden_states"], layers: 24, attention_layers: [], context_length: 32_768,
-  is_cached: true, is_default: true, is_recommended: true, size_bytes: 1_073_741_824, ...patch,
+  is_cached: true, is_default: true, is_recommended: true, size_bytes: 1_073_741_824, resident_bytes: null, ...patch,
 });
+const GB = 1_073_741_824;
 const DICTIONARY: DictionaryStatus = {
   id: "dict", display_name: "Dictionary", reader: "org/other", repository: "org/sae", license: "Apache-2.0",
   width: 32_768, sparsity: 50, layers_covered: [1, 2, 3], layers: [12], size_bytes: 524_288_000, installed: false, fit: null,
@@ -59,7 +60,9 @@ describe("LovmSettingsPanel", () => {
       ]),
       getReaderModelSize: vi.fn().mockResolvedValue(2_147_483_648),
       loadReaderModel: vi.fn().mockResolvedValue(true),
-      lovmStatus: vi.fn().mockResolvedValue({ reader: true, embedder: true, style_embedder: false, generator: false }),
+      lovmStatus: vi.fn().mockResolvedValue({
+        reader: true, embedder: true, style_embedder: false, generator: false, reader_engines: ["transformers"], memory_bytes: 24 * GB,
+      }),
       lovmDictionaries: vi.fn().mockResolvedValue([DICTIONARY]),
       lovmInstallDictionary: vi.fn().mockResolvedValue(undefined),
       lovmSignals: vi.fn().mockResolvedValue(REPORT),
@@ -133,6 +136,80 @@ describe("LovmSettingsPanel", () => {
     expect(api.loadReaderModel).toHaveBeenCalledOnce();
     expect(onUpdateSettings).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Reload the reader" })).toBeEnabled();
+  });
+
+  const onBoth = () => api.lovmStatus.mockResolvedValue({
+    reader: true, embedder: true, style_embedder: false, generator: false,
+    reader_engines: ["transformers", "mlx"], memory_bytes: 24 * GB,
+  });
+  const withReader = (patch: Partial<Settings["reader"]>) =>
+    ({ ...SETTINGS, reader: { ...SETTINGS.reader, ...patch } }) as Settings;
+
+  it("offers no engine where there is only one to read with", async () => {
+    await mount();
+    expect(screen.queryByRole("radiogroup", { name: "Reader engine" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Device")).toBeInTheDocument();
+  });
+
+  it("changes the engine, dropping the model chosen under the other", async () => {
+    onBoth();
+    const settings = withReader({ enabled: true, model: "org/reader" });
+    const { rerender } = await mount(settings);
+    const picker = within(screen.getByRole("radiogroup", { name: "Reader engine" }));
+    expect(picker.getByRole("radio", { name: "Transformers" })).toBeChecked();
+    expect(screen.getByText(/Provides everything/)).toBeInTheDocument();
+    fireEvent.click(picker.getByRole("radio", { name: "Transformers" }));
+    expect(onUpdateSettings).not.toHaveBeenCalled();
+
+    let list!: (models: ReaderCapability[]) => void;
+    api.listReaderModels.mockReturnValue(new Promise((resolve) => { list = resolve; }));
+    await act(async () => fireEvent.click(picker.getByRole("radio", { name: "MLX" })));
+    const next = withReader({ enabled: true, engine: "mlx", model: null });
+    expect(onUpdateSettings).toHaveBeenCalledWith({ reader: next.reader });
+
+    const readings = api.listReaderModels.mock.calls.length;
+    rerender(<LovmSettingsPanel api={api} settings={next} onUpdateSettings={onUpdateSettings} visible />);
+    await act(async () => {});
+    expect(api.listReaderModels).toHaveBeenCalledTimes(readings + 1);
+    expect(screen.queryByRole("button", { name: /^Reader Default/ })).not.toBeInTheDocument();
+    expect(screen.getByText("No reader models found")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Select a model" })).toBeDisabled();
+    expect(screen.getByText(/no attention or input attribution, so some signals stay unavailable/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Device")).not.toBeInTheDocument();
+
+    await act(async () => list([reader({ engine: "mlx", model_id: "org/reader-4bit", display_name: "Four bit" })]));
+    onUpdateSettings.mockClear();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Read with this model" })));
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      reader: { ...next.reader, enabled: true, model: "org/reader-4bit" },
+    });
+  });
+
+  it("says why the engine could not be changed, and lets it be tried again", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    onBoth();
+    onUpdateSettings.mockRejectedValue(new Error("settings are locked"));
+    await mount();
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "MLX" })));
+    expect(screen.getByRole("alert")).toHaveTextContent("settings are locked");
+    expect(screen.getByRole("radio", { name: "MLX" })).toBeEnabled();
+    error.mockRestore();
+  });
+
+  it("puts each reader's memory beside the machine's, and warns past two thirds of it", async () => {
+    api.listReaderModels.mockResolvedValue([
+      reader({ display_name: "Small", resident_bytes: 6 * GB }),
+      reader({ model_id: "org/limit", display_name: "Limit", resident_bytes: 16 * GB }),
+      reader({ model_id: "org/big", display_name: "Big", resident_bytes: 16.3 * GB }),
+      reader({ model_id: "org/unknown", display_name: "Unknown", resident_bytes: null }),
+    ]);
+    await mount();
+    const row = (name: string) => screen.getByText(name).closest("button")!;
+    expect(row("Small")).toHaveTextContent("6 GB of 24 GB memory");
+    expect(row("Small")).not.toHaveTextContent("May slow");
+    expect(row("Limit")).not.toHaveTextContent("May slow");
+    expect(row("Big")).toHaveTextContent("16.3 GB of 24 GB memory. May slow this computer down.");
+    expect(row("Unknown")).not.toHaveTextContent("memory");
   });
 
   it("says why an install did not finish", async () => {

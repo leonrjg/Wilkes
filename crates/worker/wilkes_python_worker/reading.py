@@ -5,7 +5,6 @@ the host supplies. Offsets in and out are Unicode code points into that text,
 which is what a Python string index is.
 """
 
-import copy
 import hashlib
 import logging
 import os
@@ -13,8 +12,6 @@ import threading
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-
-from .models import NATIVE_PRECISION, watched_download
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +28,9 @@ BATCH_TOKENS = 4096
 #: Most alternatives kept for a token. A reading is reused by later requests,
 #: so it records this many whatever the one that caused it asked for.
 MAX_ALTERNATIVES = 8
+
+#: Length of the text memory is measured on.
+MEASURED_TOKENS = 1024
 
 #: Texts whose readings are kept for extension.
 MAX_READINGS = 4
@@ -129,98 +129,93 @@ class Reading:
     checkpoints: List[Checkpoint] = field(default_factory=list)
 
 
-class CacheSnapshots:
-    """Saves and restores the state of a Transformers cache.
+class Reader:
+    """One loaded causal language model and the readings it can extend.
 
-    Three kinds of layer state exist and they are kept differently. Plain
-    key/value tensors only ever grow, by concatenation into a new tensor, so a
-    saved point is a slice of them. A sliding window drops what falls out of it,
-    so its tensors are kept by reference. Recurrent and convolution states are
-    overwritten in place and have to be copied.
+    How a text is read — its offsets, what is kept of it and extended, what is
+    scored — is here and the same for every backend. A backend runs the model:
+    it supplies the methods under "The backend", and may add operations.
+
+    `device` is where torch tensors handed to readouts and dictionaries live,
+    whatever runs the model itself.
     """
 
-    @staticmethod
-    def supported(cache: Any) -> bool:
-        layers = getattr(cache, "layers", None)
-        if not layers:
-            return False
-        return all(
-            hasattr(layer, "keys") or hasattr(layer, "recurrent_states")
-            for layer in layers
-        )
+    operations: List[str] = ["token_logprobs", "continuations", "hidden_states"]
 
-    @staticmethod
-    def take(cache: Any) -> Any:
-        saved = copy.copy(cache)
-        saved.layers = [CacheSnapshots._copy_layer(layer) for layer in cache.layers]
-        return saved
-
-    @staticmethod
-    def _copy_layer(layer: Any) -> Any:
-        import torch
-
-        duplicate = copy.copy(layer)
-        for name, value in vars(layer).items():
-            if isinstance(value, dict):
-                setattr(duplicate, name, {
-                    key: item.clone() if torch.is_tensor(item) else item
-                    for key, item in value.items()
-                })
-        return duplicate
-
-    @staticmethod
-    def share_storage(checkpoints: List[Checkpoint]) -> None:
-        """Re-point plain key/value tensors at slices of the longest reading.
-
-        Without this each checkpoint would hold a full copy of everything up to
-        it, which is quadratic in the length of the text.
-        """
-        if not checkpoints:
-            return
-        longest = checkpoints[-1].cache.layers
-        for checkpoint in checkpoints[:-1]:
-            for layer, source in zip(checkpoint.cache.layers, longest):
-                if getattr(layer, "is_sliding", False):
-                    continue
-                keys = getattr(layer, "keys", None)
-                if keys is None or getattr(source, "keys", None) is None:
-                    continue
-                length = keys.shape[-2]
-                layer.keys = source.keys[..., :length, :]
-                layer.values = source.values[..., :length, :]
-
-
-class Reader:
-    """One loaded causal language model and the readings it can extend."""
-
-    def __init__(self, model_id: str, model: Any, tokenizer: Any, device: str, revision: str):
+    def __init__(self, model_id: str, tokenizer: Any, device: str, revision: str):
         self.model_id = model_id
-        self.model = model
         self.tokenizer = tokenizer
         self.device = device
         self.revision = revision
         self.readings: "OrderedDict[str, Reading]" = OrderedDict()
-
-        config = model.config
-        self.config = getattr(config, "text_config", None) or config
-        self.layers = self._find_layers()
         self.anchor = self._anchor_token()
-        self.attention_layers = self._attention_layers()
-        self.prefix_reuse = self._supports_prefix_reuse()
-        for layer in self.layers:
-            # Between layers is as often as a pass can be interrupted.
-            layer.register_forward_pre_hook(lambda *_: cancel_token.check())
+        self.attention_layers: List[int] = []
+        self.prefix_reuse = True
+        self.layer_count = 0
+        self.hidden_size = 0
+        self.context_length = 0
+
+    # ── The backend ──────────────────────────────────────────────────────────
+
+    def step(self, ids: List[int], cache: Any) -> Tuple[Any, Any]:
+        """Logits of each of `ids` read after `cache`, and the cache then."""
+        raise NotImplementedError
+
+    def whole(self, ids: List[int]) -> Any:
+        """Logits of each of `ids`, keeping no state."""
+        raise NotImplementedError
+
+    def snapshot(self, cache: Any) -> Any:
+        """A copy of `cache` that reading on does not change."""
+        raise NotImplementedError
+
+    def share_storage(self, checkpoints: List[Checkpoint]) -> None:
+        """Let earlier checkpoints use the storage of the last."""
+
+    def stack(self, first: Any, rest: Any) -> Any:
+        """`first`, one row of logits, in front of the rows of `rest`."""
+        raise NotImplementedError
+
+    def records(self, logits: Any, targets: List[int]) -> List[TokenRecord]:
+        """How expected each target is, given the logits that predict it."""
+        raise NotImplementedError
+
+    def likeliest(self, logits: Any) -> Tuple[int, float]:
+        """The most probable next token and its log-probability."""
+        raise NotImplementedError
+
+    def score(self, batch: List[Tuple[Any, List[int], int]]) -> List[List[TokenRecord]]:
+        """For each `(_, ids, first)`: the records of `ids[first:]`."""
+        return [
+            self.records(self.whole(ids)[first - 1 : len(ids) - 1], ids[first:])
+            for _, ids, first in batch
+        ]
+
+    def span_states(self, items: List[dict], layers: List[int], visit: Any) -> None:
+        """Run `visit(row, offsets, {layer: states})` for every item, where
+        `states` holds one float row per token of the item, anchor included."""
+        raise NotImplementedError
+
+    def attention(
+        self, text: str, queries: List[Span], keys: List[Span], layers: Optional[List[int]]
+    ) -> List[List[float]]:
+        raise Unsupported(f"'{self.model_id}' exposes no attention on this engine")
+
+    def attribution(self, text: str, target: Span, sources: List[Span]) -> List[float]:
+        raise Unsupported(f"'{self.model_id}' attributes nothing on this engine")
+
+    def precision(self) -> str:
+        raise NotImplementedError
+
+    def resident_bytes(self) -> int:
+        """What the loaded weights occupy."""
+        raise NotImplementedError
+
+    def measure_memory(self) -> Tuple[int, int]:
+        """Bytes one more token of context costs, and the bytes there are."""
+        raise NotImplementedError
 
     # ── What the model is ────────────────────────────────────────────────────
-
-    def _find_layers(self) -> Any:
-        import torch
-
-        count = self.config.num_hidden_layers
-        for module in self.model.modules():
-            if isinstance(module, torch.nn.ModuleList) and len(module) == count:
-                return module
-        raise Unsupported(f"Cannot find the {count} layers of '{self.model_id}'")
 
     def _anchor_token(self) -> int:
         """What stands before the first token, so that it too has a probability.
@@ -234,28 +229,8 @@ class Reader:
                 return int(token)
         raise Unsupported(f"'{self.model_id}' has no token that starts a text")
 
-    def _attention_layers(self) -> List[int]:
-        kinds = getattr(self.config, "layer_types", None)
-        indices = range(len(self.layers))
-        if kinds:
-            return [i for i in indices if kinds[i] in ("full_attention", "sliding_attention")]
-        return [i for i in indices if hasattr(self.layers[i], "self_attn")]
-
-    def _supports_prefix_reuse(self) -> bool:
-        import torch
-
-        with torch.no_grad():
-            out = self.model(
-                input_ids=torch.tensor([[self.anchor]], device=self.device), use_cache=True
-            )
-        return CacheSnapshots.supported(getattr(out, "past_key_values", None))
-
-    @property
-    def context_length(self) -> int:
-        return int(self.config.max_position_embeddings)
-
     def capability(self) -> dict:
-        operations = ["token_logprobs", "continuations", "hidden_states", "attribution"]
+        operations = list(self.operations)
         if self.attention_layers:
             operations.append("attention")
         if self.prefix_reuse:
@@ -263,67 +238,18 @@ class Reader:
         per_token, available = self.measure_memory()
         return {
             "operations": operations,
-            "layers": len(self.layers),
+            "layers": self.layer_count,
             "attention_layers": self.attention_layers,
-            "hidden_size": int(self.config.hidden_size),
+            "hidden_size": self.hidden_size,
             "context_length": self.context_length,
-            "precision": str(next(self.model.parameters()).dtype).removeprefix("torch."),
+            "precision": self.precision(),
             "revision": self.revision,
             "tokenizer": type(self.tokenizer).__name__,
             "device": self.device,
+            "resident_bytes": self.resident_bytes(),
             "bytes_per_token": per_token,
             "available_bytes": available,
         }
-
-    # ── Memory ───────────────────────────────────────────────────────────────
-
-    def _allocated(self) -> int:
-        import torch
-
-        if self.device.startswith("cuda"):
-            return torch.cuda.max_memory_allocated()
-        if self.device == "mps":
-            return torch.mps.driver_allocated_memory()
-        import resource
-        import sys
-
-        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        return peak if sys.platform == "darwin" else peak * 1024
-
-    def _available(self) -> int:
-        import torch
-
-        if self.device.startswith("cuda"):
-            return torch.cuda.mem_get_info()[0]
-        if self.device == "mps":
-            return max(
-                0,
-                torch.mps.recommended_max_memory() - torch.mps.driver_allocated_memory(),
-            )
-        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2
-
-    def measure_memory(self, tokens: int = 1024) -> Tuple[int, int]:
-        """Bytes one more token of context costs, and the bytes there are.
-
-        Attention is what grows fastest with length, so the pass measured is
-        one that keeps its weights where the model has any.
-        """
-        import torch
-
-        if self.device.startswith("cuda"):
-            torch.cuda.reset_peak_memory_stats()
-        elif self.device == "mps":
-            torch.mps.synchronize()
-            torch.mps.empty_cache()
-        before = self._allocated()
-        tokens = min(tokens, self.context_length)
-        self.read([self.anchor] * tokens, None)
-        if self.device == "mps":
-            torch.mps.synchronize()
-        used = self._allocated() - before
-        available = self._available()
-        floor = 2 * int(self.config.hidden_size) * len(self.layers)
-        return max(used // tokens, floor), available
 
     # ── Tokens ───────────────────────────────────────────────────────────────
 
@@ -348,11 +274,9 @@ class Reader:
 
     # ── Reading with a saved prefix ──────────────────────────────────────────
 
-    def _extend(self, reading: Reading, ids: List[int]) -> Any:
+    def extend(self, reading: Reading, ids: List[int]) -> Any:
         """Bring `reading` to `ids`, reusing what they share. Returns the logits
         that follow the last token."""
-        import torch
-
         shared = 0
         for have, want in zip(reading.ids, ids):
             if have != want:
@@ -364,50 +288,27 @@ class Reader:
 
         if reading.checkpoints:
             last = reading.checkpoints[-1]
-            position, cache, logits = last.length, CacheSnapshots.take(last.cache), last.last_logits
+            position, cache, logits = last.length, self.snapshot(last.cache), last.last_logits
         else:
             position, cache, logits = 0, None, None
 
         while position < len(ids):
             cancel_token.check()
             chunk = ids[position : position + CHUNK_TOKENS]
-            with torch.no_grad():
-                out = self.model(
-                    input_ids=torch.tensor([chunk], device=self.device),
-                    past_key_values=cache,
-                    use_cache=True,
-                )
-            rows = out.logits[0].float()
-            predicting = rows[:-1] if logits is None else torch.cat([logits[None], rows[:-1]])
+            rows, cache = self.step(chunk, cache)
+            predicting = rows[:-1] if logits is None else self.stack(logits, rows[:-1])
             targets = chunk[1:] if logits is None else chunk
             first = position + len(chunk) - len(targets)
             known = len(reading.records) + 1
             if targets and first + len(targets) > known:
                 reading.records = reading.records[: first - 1]
-                reading.records.extend(self._records(predicting, targets))
+                reading.records.extend(self.records(predicting, targets))
             logits = rows[-1]
             position += len(chunk)
-            cache = getattr(out, "past_key_values", None)
-            if cache is not None and CacheSnapshots.supported(cache):
-                reading.checkpoints.append(
-                    Checkpoint(position, CacheSnapshots.take(cache), logits)
-                )
-        CacheSnapshots.share_storage(reading.checkpoints)
+            reading.checkpoints.append(Checkpoint(position, self.snapshot(cache), logits))
+        self.share_storage(reading.checkpoints)
         reading.ids = list(ids)
         return logits
-
-    def _records(self, logits: Any, targets: List[int]) -> List[TokenRecord]:
-        import torch
-
-        logprobs = torch.log_softmax(logits, dim=-1)
-        chosen = logprobs.gather(1, torch.tensor(targets, device=logprobs.device)[:, None])[:, 0]
-        values, indices = logprobs.topk(MAX_ALTERNATIVES, dim=-1)
-        return [
-            TokenRecord(float(value), list(zip(row_ids, row_values)))
-            for value, row_ids, row_values in zip(
-                chosen.tolist(), indices.tolist(), values.tolist()
-            )
-        ]
 
     def _reading(self, key: Optional[str]) -> Reading:
         if key is None:
@@ -425,24 +326,17 @@ class Reader:
         if not self.prefix_reuse:
             return self._read_whole(ids)
         reading = self._reading(key)
-        return reading, self._extend(reading, ids)
+        return reading, self.extend(reading, ids)
 
     def _read_whole(self, ids: List[int]) -> Tuple[Reading, Any]:
         """One pass over everything, for a model whose state cannot be saved."""
-        import torch
-
-        with torch.no_grad():
-            rows = self.model(
-                input_ids=torch.tensor([ids], device=self.device), use_cache=False
-            ).logits[0]
+        rows = self.whole(ids)
         reading = Reading(ids=list(ids))
         for start in range(0, len(ids) - 1, CHUNK_TOKENS):
             cancel_token.check()
             targets = ids[start + 1 : start + 1 + CHUNK_TOKENS]
-            reading.records.extend(
-                self._records(rows[start : start + len(targets)].float(), targets)
-            )
-        return reading, rows[-1].float()
+            reading.records.extend(self.records(rows[start : start + len(targets)], targets))
+        return reading, rows[-1]
 
     # ── Operations ───────────────────────────────────────────────────────────
 
@@ -475,8 +369,6 @@ class Reader:
 
     def _expect(self, reading: Reading, ids: List[int], logits: Any, count: int) -> Optional[dict]:
         """The likeliest continuation, up to `count` tokens or the end of a line."""
-        import torch
-
         if count < 1:
             return None
         chosen: List[int] = []
@@ -489,20 +381,18 @@ class Reader:
         stops = {self.anchor, getattr(self.tokenizer, "eos_token_id", None)}
         while len(chosen) < count:
             cancel_token.check()
-            logprobs = torch.log_softmax(logits.float(), dim=-1)
-            value, token = logprobs.max(dim=-1)
-            token = int(token)
+            token, value = self.likeliest(logits)
             if token in stops or "\n" in self.token_text(token):
                 break
             chosen.append(token)
-            total += float(value)
+            total += value
             if len(chosen) == count:
                 break
             grown = [*ids, *chosen]
             if len(grown) > self.context_length:
                 break
             if self.prefix_reuse:
-                logits = self._extend(branch, grown)
+                logits = self.extend(branch, grown)
             else:
                 logits = self._read_whole(grown)[1]
         if not chosen:
@@ -526,14 +416,14 @@ class Reader:
             if self.prefix_reuse and shared >= SHARED_CONTEXT_TOKENS:
                 reading = self._reading(key)
                 prefix = encoded[0][0][:shared]
-                self._extend(reading, prefix)
+                self.extend(reading, prefix)
                 for column, (ids, first) in enumerate(encoded):
                     branch = Reading(
                         ids=list(reading.ids),
                         records=list(reading.records),
                         checkpoints=list(reading.checkpoints),
                     )
-                    self._extend(branch, ids)
+                    self.extend(branch, ids)
                     values = [r.logprob for r in branch.records[first - 1 :]]
                     results[row][column] = {"logprob": sum(values), "tokens": len(values)}
             else:
@@ -541,9 +431,8 @@ class Reader:
                     ((row, column), ids, first) for column, (ids, first) in enumerate(encoded)
                 )
         for batch in self._batches([(slot, ids, first) for slot, ids, first in batched]):
-            rows = self._forward([ids for _, ids, _ in batch]).logits
-            for line, ((row, column), ids, first) in zip(rows, batch):
-                records = self._records(line[first - 1 : len(ids) - 1].float(), ids[first:])
+            cancel_token.check()
+            for ((row, column), _, _), records in zip(batch, self.score(batch)):
                 results[row][column] = {
                     "logprob": sum(r.logprob for r in records),
                     "tokens": len(records),
@@ -562,52 +451,6 @@ class Reader:
             batches[-1].append(entry)
         return batches
 
-    def _forward(self, rows: List[List[int]], logits: bool = True) -> Any:
-        """One pass over right-padded rows: padding after a token is invisible
-        to it in a causal model."""
-        import torch
-
-        cancel_token.check()
-        width = max(len(row) for row in rows)
-        ids = torch.full((len(rows), width), self.anchor, device=self.device)
-        mask = torch.zeros((len(rows), width), dtype=torch.long, device=self.device)
-        for index, row in enumerate(rows):
-            ids[index, : len(row)] = torch.tensor(row, device=self.device)
-            mask[index, : len(row)] = 1
-        network = self.model if logits else self.model.base_model
-        with torch.no_grad():
-            return network(input_ids=ids, attention_mask=mask, use_cache=False)
-
-    def span_states(self, items: List[dict], layers: List[int], visit: Any) -> None:
-        """Run `visit(row, offsets, {layer: states})` for every item, where
-        `states` holds one float row per token of the item, anchor included."""
-        for layer in layers:
-            if not 0 <= layer < len(self.layers):
-                raise ValueError(f"'{self.model_id}' has no layer {layer}")
-        captured: Dict[int, Any] = {}
-
-        def capture(layer: int):
-            def hook(_module: Any, _inputs: Any, output: Any) -> None:
-                captured[layer] = (output[0] if isinstance(output, tuple) else output).detach()
-            return hook
-
-        entries = []
-        for row, item in enumerate(items):
-            ids, offsets = self.encode(item["text"])
-            entries.append((row, ids, offsets))
-        handles = [self.layers[i].register_forward_hook(capture(i)) for i in layers]
-        try:
-            for batch in self._batches(entries):
-                self._forward([ids for _, ids, _ in batch], logits=False)
-                for line, (row, ids, offsets) in enumerate(batch):
-                    visit(row, offsets, {
-                        layer: captured[layer][line, : len(ids)].float() for layer in layers
-                    })
-                captured.clear()
-        finally:
-            for handle in handles:
-                handle.remove()
-
     def hidden_states(self, items: List[dict], layers: List[int], pooled: bool) -> List[dict]:
         """Per item, span and layer: the mean vector, or one per token."""
         results: List[Optional[dict]] = [None] * len(items)
@@ -625,79 +468,6 @@ class Reader:
 
         self.span_states(items, layers, visit)
         return results
-
-    def attention(
-        self, text: str, queries: List[Span], keys: List[Span], layers: Optional[List[int]]
-    ) -> List[List[float]]:
-        """How much each query span attends to each key span.
-
-        The weight a query's tokens put on a key's tokens, averaged over heads,
-        layers and the query's tokens. What goes to the anchor is left out and
-        the rest sums to one, because a model parks most of its attention there.
-        "Full" and "sliding" layers only: a linear one has no such weights.
-        """
-        import torch
-
-        wanted = self.attention_layers if layers is None else layers
-        missing = [layer for layer in wanted if layer not in self.attention_layers]
-        if missing or not wanted:
-            raise Unsupported(f"'{self.model_id}' exposes no attention at layers {missing}")
-        ids, offsets = self.encode(text)
-        query_rows = [span_tokens(offsets, span) for span in queries]
-        key_columns = [span_tokens(offsets, span) for span in keys]
-        total = torch.zeros(len(queries), len(keys), dtype=torch.float32)
-
-        def hook(_module: Any, _inputs: Any, output: Any) -> Any:
-            weights = output[1]
-            if weights is None:
-                raise Unsupported(f"'{self.model_id}' does not return attention weights")
-            mean = weights[0].float().mean(dim=0)
-            mean[:, 0] = 0
-            mean = mean / mean.sum(dim=-1, keepdim=True).clamp_min(1e-9)
-            for q, rows in enumerate(query_rows):
-                weight = mean[rows].mean(dim=0)
-                for k, columns in enumerate(key_columns):
-                    total[q, k] += float(weight[columns].sum())
-            # Dropped here, layer by layer: kept, they are layers × heads × length².
-            return (output[0], None, *output[2:])
-
-        before = self.config._attn_implementation
-        self.model.set_attn_implementation("eager")
-        handles = [self.layers[i].self_attn.register_forward_hook(hook) for i in wanted]
-        try:
-            self._forward([ids], logits=False)
-        finally:
-            for handle in handles:
-                handle.remove()
-            self.model.set_attn_implementation(before)
-        return (total / len(wanted)).tolist()
-
-    def attribution(self, text: str, target: Span, sources: List[Span]) -> List[float]:
-        """What each source adds to the log-probability of `target`: the
-        gradient at its token embeddings times the embeddings."""
-        import torch
-
-        ids, offsets = self.encode(text)
-        tokens = [i for i in span_tokens(offsets, target) if i > 0]
-        end = max(tokens) + 1
-        ids, offsets = ids[:end], offsets[:end]
-        embeddings = self.model.get_input_embeddings()(
-            torch.tensor([ids], device=self.device)
-        ).detach()
-        embeddings.requires_grad_(True)
-        with torch.enable_grad():
-            out = self.model(inputs_embeds=embeddings, use_cache=False)
-            first = min(tokens)
-            rows = torch.log_softmax(out.logits[0, first - 1 : end - 1].float(), dim=-1)
-            chosen = torch.tensor(ids[first:end], device=self.device)
-            score = rows.gather(1, chosen[:, None]).sum()
-            cancel_token.check()
-            gradient = torch.autograd.grad(score, embeddings)[0]
-        contribution = (gradient[0].float() * embeddings.detach()[0].float()).sum(dim=-1)
-        return [
-            float(contribution[overlapping(offsets, span)].sum())
-            for span in sources
-        ]
 
 
 def span_tokens(offsets: List[Span], span: Span) -> List[int]:
@@ -728,18 +498,13 @@ def loaded_revision(model_id: str) -> str:
     return os.path.basename(os.path.dirname(path))
 
 
-def load_reader(model_id: str, device: str, ignore_repo_code: bool) -> Reader:
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-
-    chosen = pick_device(device)
-    with watched_download(model_id):
-        tokenizer = AutoTokenizer.from_pretrained(
-            model_id, trust_remote_code=not ignore_repo_code
-        )
-        model = AutoModelForCausalLM.from_pretrained(
-            model_id, trust_remote_code=not ignore_repo_code, **NATIVE_PRECISION
-        )
-    model.to(chosen).eval()
-    for parameter in model.parameters():
-        parameter.requires_grad_(False)
-    return Reader(model_id, model, tokenizer, chosen, loaded_revision(model_id))
+def load_reader(engine: str, model_id: str, device: str, ignore_repo_code: bool) -> Reader:
+    """The reader of `engine`. Each backend's library is imported only when it
+    is the one asked for: an environment holds what its engine needs."""
+    if engine == "transformers":
+        from .transformers_reading import load
+    elif engine == "mlx":
+        from .mlx_reading import load
+    else:
+        raise ValueError(f"Unknown reader engine {engine!r}")
+    return load(model_id, device, ignore_repo_code)

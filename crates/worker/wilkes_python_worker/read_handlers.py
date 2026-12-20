@@ -21,8 +21,8 @@ from .reading import Cancelled, Reader, cancel_token, load_reader, span_tokens
 
 
 @lru_cache(maxsize=1)
-def get_reader(model_id: str, device: str, ignore_repo_code: bool) -> Reader:
-    return load_reader(model_id, device, ignore_repo_code)
+def get_reader(engine: str, model_id: str, device: str, ignore_repo_code: bool) -> Reader:
+    return load_reader(engine, model_id, device, ignore_repo_code)
 
 
 def read(request: WorkerRequest) -> None:
@@ -34,7 +34,8 @@ def read(request: WorkerRequest) -> None:
             result: dict = {"kind": "installed"}
         else:
             reader = get_reader(
-                request["model"], request.get("device", "auto"), request["ignore_repo_code"]
+                request["engine"]["Read"], request["model"],
+                request.get("device", "auto"), request["ignore_repo_code"],
             )
             result = OPERATIONS[operation["op"]](reader, operation)
     except Cancelled:
@@ -134,7 +135,7 @@ def _labelled(items: List[dict]) -> tuple:
 def fit_readout(reader: Reader, request: ReadRequest) -> dict:
     items, layers = request["items"], request["layers"]
     vectors = {
-        layer: np.empty((len(items), reader.config.hidden_size), dtype=np.float64)
+        layer: np.empty((len(items), reader.hidden_size), dtype=np.float64)
         for layer in layers
     }
 

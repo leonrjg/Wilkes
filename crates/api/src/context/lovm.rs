@@ -131,17 +131,19 @@ impl AppContext {
         self.shared_data_dir.join("lovm")
     }
 
-    pub async fn lovm_status(&self) -> LovmStatus {
+    pub async fn lovm_status(&self) -> Result<LovmStatus, String> {
         // Awaited before a lock is taken: in one expression the guards would be
         // held across the second wait.
         let reader = self.is_reader_ready().await;
         let generator = self.is_generation_ready().await;
-        LovmStatus {
+        Ok(LovmStatus {
             reader,
             embedder: self.embedder.lock().is_some(),
             style_embedder: self.style_embedder.lock().is_some(),
             generator,
-        }
+            reader_engines: wilkes_core::read::ReaderEngine::supported(),
+            memory_bytes: wilkes_core::memory::total_bytes().map_err(|e| format!("{e:#}"))?,
+        })
     }
 
     /// The dictionary in use, when it is the attached reader's own.

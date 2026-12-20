@@ -45,7 +45,7 @@ pub(crate) async fn load_reader_model(window: tauri::Window) -> Result<bool, Str
 }
 
 #[tauri::command]
-pub(crate) async fn lovm_status(window: tauri::Window) -> LovmStatus {
+pub(crate) async fn lovm_status(window: tauri::Window) -> Result<LovmStatus, String> {
     window_context(&window).lovm_status().await
 }
 

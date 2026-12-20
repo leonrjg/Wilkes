@@ -14,6 +14,7 @@ pub mod http_history;
 pub mod integrations;
 pub mod logging;
 pub mod lovm;
+pub mod memory;
 pub mod metadata;
 pub mod models;
 pub mod network;
