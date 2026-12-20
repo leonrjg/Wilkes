@@ -126,6 +126,25 @@ class SharedReaderTests:
                 for a, b in zip(got, self.whole(reader, text), strict=True):
                     self.assertAlmostEqual(a, b, places=self.places)
 
+    def test_the_alternatives_are_the_likeliest_tokens(self):
+        import numpy as np
+
+        count = self.reading.MAX_ALTERNATIVES
+        for _, reader in self.each():
+            ids, _ = reader.encode(TEXT)
+            rows = reader.whole(ids)
+            rows = np.asarray(rows.cpu() if hasattr(rows, "cpu") else rows, dtype=np.float64)
+            logprobs = rows - np.log(np.exp(rows - rows.max(-1, keepdims=True)).sum(-1,
+                                     keepdims=True)) - rows.max(-1, keepdims=True)
+            records = reader._read_whole(ids)[0]
+            for record, row in zip(records, logprobs[:-1], strict=True):
+                expected = np.sort(row)[::-1][:count]
+                got = [value for _, value in record.alternatives]
+                for a, b in zip(got, expected, strict=True):
+                    self.assertAlmostEqual(a, b, places=self.places)
+                for token, value in record.alternatives:
+                    self.assertAlmostEqual(row[token], value, places=self.places)
+
     def test_an_edit_near_the_end_does_not_read_the_start_again(self):
         for _, reader in self.each():
             reader.token_logprobs("", TEXT, 1, 0, "k")
@@ -138,9 +157,12 @@ class SharedReaderTests:
         for _, reader in self.each():
             with mock.patch.object(reader, "step", wraps=reader.step) as step:
                 reader.continuations([{"context": TEXT, "candidates": [" ice", " stop"]}])
-            predicting = [len(call.args[0]) for call in step.call_args_list if call.args[2]]
+            predicting = [call.args[2] for call in step.call_args_list if call.args[2]]
             # The last word of the context, which says how likely both are.
             self.assertEqual(predicting, [1])
+            # Read in the fewest passes: the context goes with it.
+            self.assertEqual(len(step.call_args_list), -(-len(reader.encode(TEXT)[0])
+                                                         // self.reading.QUIET_CHUNK_TOKENS))
 
     def test_single_token_choices_do_not_copy_the_context_for_each_answer(self):
         for _, reader in self.each():
@@ -182,11 +204,11 @@ class SharedReaderTests:
             reader.token_logprobs("", TEXT, 1, 0, "k")
             passes = []
 
-            def cancelled(ids, cache, logits):
+            def cancelled(ids, cache, keep):
                 passes.append(len(ids))
                 if len(passes) == 3:
                     raise self.reading.Cancelled()
-                return step(ids, cache, logits)
+                return step(ids, cache, keep)
 
             step = reader.step
             with mock.patch.object(reader, "step", side_effect=cancelled):
@@ -541,6 +563,45 @@ class MlxReaderTests(SharedReaderTests, unittest.TestCase):
         patch.start()
         cls.addClassCleanup(patch.stop)
         super().setUpClass()
+
+    def test_the_likeliest_are_found_over_a_vocabulary_of_many_slices(self):
+        import mlx.core as mx
+        import numpy as np
+
+        from wilkes_python_worker.mlx_reading import MlxReader, TOP_BLOCK
+
+        generator = np.random.default_rng(0)
+        for width in (TOP_BLOCK * 7 + 13, TOP_BLOCK * 4, 5):
+            rows = generator.standard_normal((6, width)).astype(np.float32)
+            count = min(8, width)
+            ids, values = MlxReader._likeliest_of(mx.array(rows), 8)
+            for line, got_ids, got_values in zip(rows, ids.tolist(), values.tolist()):
+                self.assertEqual(sorted(got_ids), sorted(np.argsort(-line)[:count].tolist()))
+                self.assertEqual(sorted(got_values), sorted(line[got_ids].tolist()))
+
+    def test_rows_that_open_alike_read_the_opening_once(self):
+        opening = " ".join(TEXT.split()[:40])
+        items = [{"context": opening + " the ice", "candidates": [" stop", " there are"]},
+                 {"context": opening + " the harbour", "candidates": [" freezes in january"]},
+                 {"context": opening, "candidates": [" cost", " ferries stop because"]}]
+        for _, reader in self.each():
+            alone = [reader.continuations([item])[0] for item in items]
+            read = []
+            forward = reader._forward
+
+            def counted(inputs, cache, rows):
+                read.append(inputs.shape[0] * inputs.shape[1])
+                return forward(inputs, cache, rows)
+
+            with mock.patch.object(reader, "_forward", side_effect=counted):
+                together = reader.continuations(items)
+            opened = len(reader.encode(opening)[0])
+            every = sum(len(reader.encode(i["context"] + c)[0]) for i in items for c in i["candidates"])
+            # The opening once, and what follows it in each of five rows.
+            self.assertLess(sum(read), every - 4 * opened + 5 * 4)
+            for a, b in zip(sum(alone, []), sum(together, []), strict=True):
+                self.assertEqual(a["tokens"], b["tokens"])
+                self.assertAlmostEqual(a["logprob"], b["logprob"], places=self.places)
 
     def test_mlx_scores_independent_contexts_in_one_forward(self):
         items = [{"context": "the ice", "candidates": [" stop", " there"]},

@@ -374,6 +374,7 @@ impl Validator<'_> {
         if let Some(why) = self.measured.borrow().failed.get(signal.id) {
             anyhow::bail!("{why}");
         }
+        let started = Instant::now();
         let scores: Vec<(Unit, f64)> = (signal.compute)(&Pass {
             document: &subject.document,
             brief: &subject.brief,
@@ -389,6 +390,13 @@ impl Validator<'_> {
             scores.iter().all(|(_, score)| score.is_finite()),
             "a score on {} is not a number",
             subject.host
+        );
+        tracing::debug!(
+            signal = signal.id,
+            host = %subject.host,
+            chars = subject.document.text.chars().count(),
+            ms = started.elapsed().as_millis() as u64,
+            "measured"
         );
         self.measured.borrow_mut().keep(key, scores.clone());
         Ok(scores)

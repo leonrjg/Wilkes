@@ -20,17 +20,15 @@ logger = logging.getLogger(__name__)
 
 Span = Tuple[int, int]
 
-#: Tokens put through the model in one forward pass when each is to predict the
-#: next. Bounds the logits held at once: vocabulary × this many rows.
+#: Tokens of one forward pass that predict the next. Bounds the logits held at
+#: once: vocabulary × this many rows.
 CHUNK_TOKENS = 128
 
-#: The same for tokens that only have to have been read. A cancel waits for one
-#: such pass at most, so it is kept well under what a large reader does in 3 s.
+#: Tokens in one forward pass. A cancel waits for one such pass at most, so it
+#: is kept well under what a large reader does in 3 s. Those that predict
+#: nothing are read without the output head, which over a large vocabulary
+#: costs as much as the rest of the model.
 QUIET_CHUNK_TOKENS = 256
-
-#: Fewer tokens than this that only have to have been read go in one pass with
-#: those that predict: a pass of their own costs more than the output head does.
-HEAD_TOKENS = 32
 
 #: Least distance between two places a reading stops for a checkpoint alone.
 CUT_TOKENS = 32
@@ -323,9 +321,10 @@ class Reader:
 
     # ── The backend ──────────────────────────────────────────────────────────
 
-    def step(self, ids: List[int], cache: Any, logits: bool) -> Tuple[Any, Any]:
-        """Logits of each of `ids` read after `cache`, and the cache then.
-        Without `logits` the output head is not run and they are `None`."""
+    def step(self, ids: List[int], cache: Any, keep: int) -> Tuple[Any, Any]:
+        """The logits of the last `keep` of `ids` read after `cache`, and the
+        cache then. The output head runs on those alone; with none kept the
+        logits are `None`."""
         raise NotImplementedError
 
     def whole(self, ids: List[int]) -> Any:
@@ -360,7 +359,7 @@ class Reader:
     def step_each(self, tokens: List[int], cache: Any) -> Tuple[Any, Any]:
         """One token further in each row: the logits after it, and the cache."""
         (token,) = tokens
-        return self.step([token], cache, True)
+        return self.step([token], cache, 1)
 
     def stack(self, rows: List[Any]) -> Any:
         """Single rows of logits as one array."""
@@ -497,10 +496,9 @@ class Reader:
         pass by pass. Returns the cache and the logits there, the latter only
         when `first` is no further than `stop`.
 
-        Only the tokens that predict a wanted one are put through the output
-        head: over a large vocabulary it costs about as much as the rest of the
-        model. A pass ends at each of `cuts`, and one that ends no further than
-        `keep` leaves a checkpoint.
+        Only the tokens that predict a wanted one, and the last of a pass, are
+        put through the output head. A pass ends at each of `cuts`, and one that
+        ends no further than `keep` leaves a checkpoint.
         """
         position, logits = start.length, start.last_logits
         if first <= position < min(len(ids), stop + 1):
@@ -510,17 +508,17 @@ class Reader:
             cancel_token.check()
             cut = next((c for c in cuts if c > position), stop)
             unasked = min(first - 1, stop) - position
-            if unasked > 0 and (position + unasked >= min(cut, stop) or unasked >= HEAD_TOKENS):
+            if unasked > 0 and (position + unasked >= min(cut, stop) or unasked >= QUIET_CHUNK_TOKENS):
                 end = min(position + min(QUIET_CHUNK_TOKENS, unasked), cut, stop)
-                _, cache = self.step(ids[position:end], cache, False)
+                _, cache = self.step(ids[position:end], cache, 0)
                 logits, judged = None, []
             else:
-                end = min(position + CHUNK_TOKENS, cut, stop)
-                rows, cache = self.step(ids[position:end], cache, True)
-                logits = self.last_row(rows)
                 skipped = max(0, unasked)
+                end = min(position + QUIET_CHUNK_TOKENS, position + skipped + CHUNK_TOKENS, cut, stop)
+                rows, cache = self.step(ids[position:end], cache, end - position - skipped)
+                logits = self.last_row(rows)
                 targets = ids[position + skipped + 1 : end + 1]
-                judged = judge(rows[skipped : skipped + len(targets)], targets) if targets else []
+                judged = judge(rows[: len(targets)], targets) if targets else []
             position = end
             if position <= keep:
                 start = self.checkpoints.add(start, ids[start.length : position], cache, logits)

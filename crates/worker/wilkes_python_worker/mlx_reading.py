@@ -29,6 +29,13 @@ from .reading import (
 #: over a chunk needs.
 CACHED_BYTES = 1 << 30
 
+#: Width of the slices of the vocabulary the likeliest tokens are found by.
+TOP_BLOCK = 256
+
+#: Fewest tokens that rows opening alike read once, then go on from side by
+#: side. Fewer cost more as a pass of their own than read again in each row.
+SHARED_TOKENS = 16
+
 
 def apart(value: Any) -> Any:
     """`value` with arrays of its own. An assignment into part of an array
@@ -68,6 +75,26 @@ class Tap:
         return getattr(self._layer, name)
 
 
+class Narrowed:
+    """The model's body, handing on only `rows` of what it returns.
+
+    Put in the body's place once, so that the model's own forward applies its
+    own head, to those rows alone. `rows` is a slice of positions, or `None`
+    for all of them.
+    """
+
+    def __init__(self, body: Any):
+        self._body = body
+        self.rows: Any = None
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        output = self._body(*args, **kwargs)
+        return output if self.rows is None else output[:, self.rows]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._body, name)
+
+
 class MlxReader(Reader):
     shared_context_tokens = 0
 
@@ -82,6 +109,7 @@ class MlxReader(Reader):
         self.model = model
         self.config = config.get("text_config") or config
         self.layers = self._walked_layers(int(self.config["num_hidden_layers"]))
+        self._narrowed = self._narrowable_body()
         self.layer_count = len(self.layers)
         self.hidden_size = int(self.config["hidden_size"])
         self.context_length = int(self.config["max_position_embeddings"])
@@ -100,6 +128,31 @@ class MlxReader(Reader):
             if isinstance(layers, list) and len(layers) == count:
                 return layers
         raise Unsupported(f"Cannot find the {count} layers of '{self.model_id}'")
+
+    def _narrowable_body(self) -> Narrowed:
+        """Put a [`Narrowed`] where the module that holds the layers is called
+        from: its owner applies the head to what it returns."""
+        for name, module in self.model.named_modules():
+            if module.get("layers") is not self.layers or not name:
+                continue
+            *path, attribute = name.split(".")
+            owner = self.model
+            for part in path:
+                owner = owner[part]
+            narrowed = Narrowed(module)
+            # Shadows the child without taking it out of the owner's
+            # parameters: an attribute set this way is not a submodule.
+            object.__setattr__(owner, attribute, narrowed)
+            return narrowed
+        raise Unsupported(f"Cannot find what applies the head of '{self.model_id}'")
+
+    def _forward(self, inputs: Any, cache: Any, rows: Any) -> Any:
+        """The logits of `rows` of `inputs`, positions on the last axis but one."""
+        self._narrowed.rows = rows
+        try:
+            return self.model(inputs, cache=cache)
+        finally:
+            self._narrowed.rows = None
 
     def precision(self) -> str:
         if self._bits:
@@ -134,13 +187,12 @@ class MlxReader(Reader):
 
     # ── The model ────────────────────────────────────────────────────────────
 
-    def step(self, ids: List[int], cache: Any, logits: bool) -> Tuple[Any, Any]:
+    def step(self, ids: List[int], cache: Any, keep: int) -> Tuple[Any, Any]:
         import mlx.core as mx
 
         cache = self._new_cache() if cache is None else cache
-        rows = self.model(mx.array([ids]), cache=cache)
-        if not logits:
-            # Never evaluated, they cost nothing.
+        rows = self._forward(mx.array([ids]), cache, slice(len(ids) - keep, None))
+        if not keep:
             mx.eval([c.state for c in cache])
             return None, cache
         rows = rows[0].astype(mx.float32)
@@ -153,7 +205,8 @@ class MlxReader(Reader):
         cache, rows = None, []
         for start in range(0, len(ids), CHUNK_TOKENS):
             cancel_token.check()
-            part, cache = self.step(ids[start : start + CHUNK_TOKENS], cache, True)
+            chunk = ids[start : start + CHUNK_TOKENS]
+            part, cache = self.step(chunk, cache, len(chunk))
             rows.append(part)
         return mx.concatenate(rows)
 
@@ -255,38 +308,89 @@ class MlxReader(Reader):
 
     def score(self, batch: List[Tuple[Any, List[int], int]]) -> List[List[float]]:
         """Right padding cannot affect earlier predictions. Each unique input
-        row runs once, even when several answers use its last distribution."""
-        import mlx.core as mx
-
+        row runs once, even when several answers use its last distribution,
+        and rows that open alike read what they share once."""
         results = [[] for _ in batch]
         groups = {}
         for index, (_, ids, first) in enumerate(batch):
             groups.setdefault(tuple(ids[:-1]), []).append((index, first, ids))
-        # Bound padding and batch size, then bound logits per cancellable step.
         entries = [(answers, ids) for ids, answers in groups.items()]
-        limit = CHUNK_TOKENS if len(groups) > CHUNK_TOKENS else QUIET_CHUNK_TOKENS
-        for rows in self._batches(entries, limit):
-            width = max(len(ids) for _, ids in rows)
-            step = CHUNK_TOKENS // len(rows)
-            padded = mx.array([ids + (self.anchor,) * (width - len(ids)) for _, ids in rows])
-            cache = self._new_cache()
-            for start in range(0, width, step):
+        alone = []
+        for shared, members in self._opening_alike(entries):
+            if len(members) == 1:
+                alone.extend(members)
+                continue
+            cache = None
+            prefix = list(members[0][1][:shared])
+            for start in range(0, shared, QUIET_CHUNK_TOKENS):
                 cancel_token.check()
-                end = min(start + step, width)
-                logits = self.model(padded[:, start:end], cache=cache)
-                values, places = [], []
-                for line, (answers, _) in enumerate(rows):
-                    for index, first, ids in answers:
-                        left, right = max(first, start + 1), min(len(ids), end + 1)
-                        if left >= right:
-                            continue
-                        part = logits[line, left - start - 1:right - start - 1].astype(mx.float32)
-                        values.append(self._chosen(part, ids[left:right]))
-                        places.append(index)
-                mx.eval(values, [c.state for c in cache])
-                for index, value in zip(places, values, strict=True):
-                    results[index].extend(value.tolist())
+                _, cache = self.step(prefix[start : start + QUIET_CHUNK_TOKENS], cache, 0)
+            self._score_rows(members, self.side_by_side([cache] * len(members)), shared, results)
+        # Bound padding and batch size, then bound logits per cancellable step.
+        limit = CHUNK_TOKENS if len(alone) > CHUNK_TOKENS else QUIET_CHUNK_TOKENS
+        for rows in self._batches(alone, limit):
+            self._score_rows(rows, self._new_cache(), 0, results)
         return results
+
+    def _opening_alike(self, entries: List[Tuple[Any, Tuple[int, ...]]]) -> List[Tuple[int, list]]:
+        """Entries `(answers, ids)` in groups that share their first tokens,
+        each with how many: no more than precede the first token an answer
+        asks for, and at least [`SHARED_TOKENS`]. A group of one shares none."""
+        found: List[Tuple[int, list]] = []
+        if not self.side_by_side_tokens:
+            return [(0, [entry]) for entry in entries]
+
+        def before_answers(entry: Tuple[Any, Tuple[int, ...]]) -> int:
+            return min(first for _, first, _ in entry[0]) - 1
+
+        for entry in sorted(entries, key=lambda e: e[1]):
+            if found:
+                shared, members = found[-1]
+                common = 0
+                for have, want in zip(members[0][1][:shared], entry[1]):
+                    if have != want:
+                        break
+                    common += 1
+                common = min(common, before_answers(entry))
+                rows = (len(members) + 1) * (max(len(m[1]) for m in members + [entry]) - common)
+                if common >= SHARED_TOKENS and 2 * common >= shared and rows <= self.side_by_side_tokens:
+                    found[-1] = (common, members + [entry])
+                    continue
+            found.append((before_answers(entry), [entry]))
+        return found
+
+    def _score_rows(self, rows: list, cache: Any, offset: int, results: List[List[float]]) -> None:
+        """Score the answers of `rows`, `(answers, ids)`, reading each from
+        `offset` on, where `cache` holds what comes before for every row."""
+        import mlx.core as mx
+
+        width = max(len(ids) for _, ids in rows) - offset
+        step = max(1, CHUNK_TOKENS // len(rows))
+        padded = mx.array([
+            list(ids[offset:]) + [self.anchor] * (width - len(ids) + offset) for _, ids in rows
+        ])
+        for start in range(0, width, step):
+            cancel_token.check()
+            end = min(start + step, width)
+            # The tokens predicted in this pass, by where they are in `ids`.
+            wanted = [
+                (line, index, max(first, offset + start + 1), min(len(ids), offset + end + 1), ids)
+                for line, (answers, _) in enumerate(rows)
+                for index, first, ids in answers
+            ]
+            wanted = [w for w in wanted if w[2] < w[3]]
+            low = min((left - offset - start - 1 for _, _, left, _, _ in wanted), default=0)
+            high = max((right - offset - start - 1 for _, _, _, right, _ in wanted), default=0)
+            logits = self._forward(padded[:, start:end], cache, slice(low, high))
+            values, places = [], []
+            for line, index, left, right, ids in wanted:
+                at = left - offset - start - 1 - low
+                part = logits[line, at : at + right - left].astype(mx.float32)
+                values.append(self._chosen(part, ids[left:right]))
+                places.append(index)
+            mx.eval(values, [c.state for c in cache])
+            for index, value in zip(places, values, strict=True):
+                results[index].extend(value.tolist())
 
     def records(self, logits: Any, targets: List[int]) -> List[TokenRecord]:
         import mlx.core as mx
@@ -295,8 +399,7 @@ class MlxReader(Reader):
         probs = mx.exp(logprobs)
         entropy = -mx.sum(mx.where(probs > 0, probs * logprobs, 0.0), axis=-1)
         chosen = mx.take_along_axis(logprobs, mx.array(targets)[:, None], axis=-1)[:, 0]
-        best = mx.argpartition(-logprobs, MAX_ALTERNATIVES, axis=-1)[:, :MAX_ALTERNATIVES]
-        values = mx.take_along_axis(logprobs, best, axis=-1)
+        best, values = self._likeliest_of(logprobs, MAX_ALTERNATIVES)
         mx.eval(chosen, best, values, entropy)
         return [
             TokenRecord(value, sorted(zip(ids, row), key=lambda pair: -pair[1]), float(ent))
@@ -304,6 +407,27 @@ class MlxReader(Reader):
                 chosen.tolist(), best.tolist(), values.tolist(), entropy.tolist()
             )
         ]
+
+    @staticmethod
+    def _likeliest_of(rows: Any, count: int) -> Tuple[Any, Any]:
+        """The `count` likeliest tokens of each row, and their values, in no
+        order. They lie in the slices of the vocabulary whose highest are the
+        `count` highest: a partition over those is a partition over all, and
+        one over the whole vocabulary costs as much as the head."""
+        import mlx.core as mx
+
+        lines, width = rows.shape
+        pad = -width % TOP_BLOCK
+        if pad:
+            rows = mx.pad(rows, [(0, 0), (0, pad)], constant_values=-mx.inf)
+        blocks = rows.reshape(lines, -1, TOP_BLOCK)
+        count = min(count, width)
+        chosen = min(count, blocks.shape[1])
+        tops = mx.argpartition(-blocks.max(axis=-1), chosen - 1, axis=-1)[:, :chosen]
+        held = mx.take_along_axis(blocks, tops[:, :, None], axis=1).reshape(lines, -1)
+        within = mx.argpartition(-held, count - 1, axis=-1)[:, :count]
+        ids = mx.take_along_axis(tops, within // TOP_BLOCK, axis=-1) * TOP_BLOCK + within % TOP_BLOCK
+        return ids, mx.take_along_axis(held, within, axis=-1)
 
     def likeliest(self, rows: Any) -> List[Tuple[int, float]]:
         import mlx.core as mx

@@ -221,17 +221,20 @@ class TransformersReader(Reader):
 
     # ── The model ────────────────────────────────────────────────────────────
 
-    def step(self, ids: List[int], cache: Any, logits: bool) -> Tuple[Any, Any]:
+    def step(self, ids: List[int], cache: Any, keep: int) -> Tuple[Any, Any]:
         import torch
 
-        network = self.model if logits else self.model.base_model
         with torch.no_grad():
-            out = network(
-                input_ids=torch.tensor([ids], device=self.device),
-                past_key_values=cache,
-                use_cache=True,
+            inputs = torch.tensor([ids], device=self.device)
+            if not keep:
+                out = self.model.base_model(
+                    input_ids=inputs, past_key_values=cache, use_cache=True
+                )
+                return None, out.past_key_values
+            out = self.model(
+                input_ids=inputs, past_key_values=cache, use_cache=True, logits_to_keep=keep
             )
-        return out.logits[0].float() if logits else None, out.past_key_values
+        return out.logits[0].float(), out.past_key_values
 
     def whole(self, ids: List[int]) -> Any:
         import torch
