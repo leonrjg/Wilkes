@@ -67,8 +67,10 @@ pub struct Planted {
     pub unit: Unit,
 }
 
-/// Documents a plant makes of one host, at different places.
-pub const PER_HOST: usize = 4;
+/// Documents a plant makes of one host, at different places. Over the bundled
+/// essays it has to make enough of them for a signal that never misses to be
+/// established, which takes 35.
+pub const PER_HOST: usize = 3;
 
 /// Everything the planters may draw on.
 pub struct Soil<'a> {
@@ -366,6 +368,8 @@ fn rewrite_paragraph(
 #[cfg(test)]
 mod tests {
     use super::super::reference::sets;
+    use super::super::statistics::{share, tier};
+    use super::super::types::{Metric, Tier};
     use super::*;
 
     fn soil() -> Soil<'static> {
@@ -397,7 +401,12 @@ mod tests {
                     assert!(at < count, "{plant:?}");
                 }
             }
-            assert!(documents >= 40, "{plant:?} made {documents}");
+            let flawless = share(documents, documents).unwrap().lower;
+            assert_eq!(
+                tier(Metric::RankedFirst, flawless, 0.1, documents),
+                Tier::Established,
+                "{plant:?} made {documents}"
+            );
         }
     }
 

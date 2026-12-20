@@ -11,6 +11,21 @@ const RESAMPLES: usize = 1000;
 /// Planted documents a score has to rest on before it sets a tier.
 pub const MIN_DOCUMENTS: usize = 30;
 
+/// Planted documents after which a signal may be given up on. Fewer than set a
+/// tier, so that one given up on can have none.
+const TRIED: usize = 24;
+
+/// Times a signal may have ranked the planted unit first by then and still be
+/// given up on. One that is right two times in five does worse than this once
+/// in a thousand, one that is right one time in five once in nine.
+const HOPELESS: usize = 2;
+
+/// Whether a signal that ranked the planted unit first in `hits` of
+/// `documents` is not worth trying on more of them.
+pub fn is_hopeless(hits: usize, documents: usize) -> bool {
+    documents >= TRIED && hits <= HOPELESS
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Estimate {
     pub value: f64,
@@ -192,6 +207,14 @@ mod tests {
         assert!(share(30, 30).unwrap().lower < 0.90);
         assert_eq!(share(0, 0), None);
         assert_eq!(share(0, 40).unwrap().lower, 0.0);
+    }
+
+    #[test]
+    fn a_signal_is_given_up_on_only_after_enough_misses() {
+        assert!(!is_hopeless(0, TRIED - 1));
+        assert!(is_hopeless(HOPELESS, TRIED));
+        assert!(!is_hopeless(HOPELESS + 1, TRIED));
+        assert!(TRIED < MIN_DOCUMENTS);
     }
 
     #[test]

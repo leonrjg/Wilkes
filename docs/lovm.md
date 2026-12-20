@@ -105,6 +105,8 @@ For a configuration (embedder, style embedder, reader, dictionary), each availab
 | Uninformative (listed, not used) | below that | below that |
 
 - The band is read from the lower bound of the score's confidence interval, over at least 30 planted documents per signal.
+- Each planter makes three documents of an essay, 36 over the bundled twelve. Established takes 35 or more, all of them right.
+- A signal graded by how often it ranks the planted unit first is given up on once it has been tried on at least 24 documents, at the end of an essay, and was right on two of them at most. It is listed as uninformative, with the score it had. One that is right two times in five is given up on once in a thousand; one that is right one time in five, once in nine.
 - A signal that has a control set takes the lower of its planted-flaw score and its control score.
 - A run takes one text at a time and puts every signal to it, the texts made of one essay together, so that the reader goes on from what it has read. Scores are kept on disk as they come; a run that was stopped goes on from them, and they are dropped once the tiers are stored.
 

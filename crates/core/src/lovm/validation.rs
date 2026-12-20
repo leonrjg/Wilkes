@@ -19,7 +19,7 @@ use super::signals::{
     claim_coverage, registry, Cache, Concept, Dependencies, Need, Pass, Signal, Trial, Unit,
 };
 use super::statistics::{
-    mean_and_spread, pooled, quantile, share, tier, within_documents, Estimate,
+    is_hopeless, mean_and_spread, pooled, quantile, share, tier, within_documents, Estimate,
 };
 use super::types::{Brief, Metric, SignalReport, SignalStatus, SignalUnit, Tier};
 use crate::generate::tasks::draft_review::{check_claim, Support};
@@ -124,6 +124,9 @@ pub struct Measured {
     /// Signals that failed in this run, and why. Not kept: the next run tries
     /// them again.
     failed: HashMap<&'static str, String>,
+    /// Signals given up on, and the hosts they were tried on until then. Not
+    /// kept: the next run comes to the same from the scores.
+    given_up: HashMap<&'static str, Vec<String>>,
     /// `None` keeps nothing on disk.
     path: Option<PathBuf>,
     /// When what is on disk was last brought up to date, while it is not.
@@ -391,10 +394,21 @@ impl Validator<'_> {
         Ok(scores)
     }
 
+    /// Whether `signal` is tried on the texts of `host`: one that was given up
+    /// on is not, past those it had been tried on by then.
+    fn is_tried_on(&self, signal: &Signal, host: &str) -> bool {
+        self.measured
+            .borrow()
+            .given_up
+            .get(signal.id)
+            .is_none_or(|tried| tried.iter().any(|t| t == host))
+    }
+
     /// The hosts as written, under the briefs `signal` can be run with.
     fn written(&self, signal: &Signal, with_notes: bool) -> Vec<Subject> {
         self.hosts
             .iter()
+            .filter(|essay| self.is_tried_on(signal, &essay.id))
             .filter_map(|essay| {
                 let mut brief = brief_of(essay);
                 if with_notes {
@@ -491,9 +505,18 @@ impl Validator<'_> {
             }
         }
         asked.sort_by_key(|asked| hosts.iter().position(|host| *host == asked[0].1.host));
+        let mut tried: Vec<String> = Vec::new();
         for (done, text) in asked.iter().enumerate() {
-            progress(&text[0].1.host, done, asked.len());
+            let host = &text[0].1.host;
+            if tried.last() != Some(host) {
+                self.give_up(signals, &tried, texts)?;
+                tried.push(host.clone());
+            }
+            progress(host, done, asked.len());
             for (signal, subject) in text {
+                if !self.is_tried_on(signal, host) {
+                    continue;
+                }
                 if self.cancel.is_cancelled() {
                     return Err(crate::read::ReadCancelled.into());
                 }
@@ -512,6 +535,51 @@ impl Validator<'_> {
             let mut measured = self.measured.borrow_mut();
             if measured.stale_since.is_some_and(|since| since.elapsed() >= SAVE_EVERY) {
                 measured.save()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stop trying the signals that, over all the texts of the `tried` hosts,
+    /// have hardly ever ranked the planted unit first. Most of a run goes to a
+    /// few signals, and one that does no better than chance on a reader costs
+    /// as much as one that works.
+    fn give_up(
+        &self,
+        signals: &[&'static Signal],
+        tried: &[String],
+        texts: &mut PlantedTexts,
+    ) -> anyhow::Result<()> {
+        for &signal in signals {
+            let (Trial::Planted(plants) | Trial::Shuns(plants)) = signal.trial else {
+                continue;
+            };
+            let settled = {
+                let measured = self.measured.borrow();
+                measured.failed.contains_key(signal.id) || measured.given_up.contains_key(signal.id)
+            };
+            if metric_of(signal) != Metric::RankedFirst || settled {
+                continue;
+            }
+            let (mut hits, mut documents) = (0, 0);
+            for plant in plants {
+                let made = match texts.of(*plant, self.hosts, self.dependencies, self.cancel) {
+                    Ok(made) => made,
+                    Err(error) if is_cancelled(&error) => return Err(error),
+                    // Said when its texts were first asked for.
+                    Err(_) => continue,
+                };
+                for document in made.iter().filter(|made| tried.contains(&made.host)) {
+                    documents += 1;
+                    hits += usize::from(is_first(&self.ranked(signal, document)?));
+                }
+            }
+            if is_hopeless(hits, documents) {
+                tracing::info!(signal = signal.id, hits, documents, "given up on");
+                self.measured
+                    .borrow_mut()
+                    .given_up
+                    .insert(signal.id, tried.to_vec());
             }
         }
         Ok(())
@@ -538,8 +606,9 @@ impl Validator<'_> {
                     .ok_or_else(|| anyhow::anyhow!("the labelled set gave no scores to compare"))?;
                 (estimate, items.len(), 0.5)
             }
-            Trial::Planted(plants) => self.planted(signal, plants, 1.0, metric, planted)?,
-            Trial::Shuns(plants) => self.planted(signal, plants, -1.0, metric, planted)?,
+            Trial::Planted(plants) | Trial::Shuns(plants) => {
+                self.planted(signal, plants, metric, planted)?
+            }
             Trial::Contrast(plant) => {
                 let items = self.contrast(signal, plant, planted)?;
                 let estimate = pooled(&items)
@@ -551,12 +620,17 @@ impl Validator<'_> {
             .threshold(signal)?
             .ok_or_else(|| anyhow::anyhow!("no host text gave it anything to measure"))?
             .max(signal.floor);
+        let given_up = self.measured.borrow().given_up.contains_key(signal.id);
         Ok(Grade {
             metric,
             score: estimate.value,
             lower_bound: estimate.lower,
             documents,
-            tier: tier(metric, estimate.lower, chance, documents),
+            tier: if given_up {
+                Tier::Uninformative
+            } else {
+                tier(metric, estimate.lower, chance, documents)
+            },
             threshold,
         })
     }
@@ -576,11 +650,34 @@ impl Validator<'_> {
         Ok((estimate, items, 0.5))
     }
 
+    /// The units of `document` by how much `signal` takes each for the planted
+    /// one, and which of them it is.
+    fn ranked(
+        &self,
+        signal: &'static Signal,
+        document: &Planted,
+    ) -> anyhow::Result<Vec<(f64, bool)>> {
+        // What a signal shuns has to come last.
+        let sign = match signal.trial {
+            Trial::Shuns(_) => -1.0,
+            _ => 1.0,
+        };
+        let mut units: Vec<(f64, bool)> = self
+            .scores(signal, &Subject::of(document))?
+            .iter()
+            .map(|(unit, score)| (sign * score, *unit == document.unit))
+            .collect();
+        // A planted unit the signal has no score for is one it missed.
+        if !units.iter().any(|(_, planted)| *planted) {
+            units.push((f64::MIN, true));
+        }
+        Ok(units)
+    }
+
     fn planted(
         &self,
         signal: &'static Signal,
         plants: &[Plant],
-        sign: f64,
         metric: Metric,
         texts: &mut PlantedTexts,
     ) -> anyhow::Result<(Estimate, usize, f64)> {
@@ -590,17 +687,9 @@ impl Validator<'_> {
         for plant in plants {
             let mut ranked: Vec<Vec<(f64, bool)>> = Vec::new();
             for document in texts.of(*plant, self.hosts, self.dependencies, self.cancel)? {
-                let scores = self.scores(signal, &Subject::of(document))?;
-                // A planted unit the signal has no score for is one it missed.
-                let found = scores.iter().any(|(unit, _)| *unit == document.unit);
-                let mut units: Vec<(f64, bool)> = scores
-                    .iter()
-                    .map(|(unit, score)| (sign * score, *unit == document.unit))
-                    .collect();
-                if !found {
-                    units.push((f64::MIN, true));
+                if self.is_tried_on(signal, &document.host) {
+                    ranked.push(self.ranked(signal, document)?);
                 }
-                ranked.push(units);
             }
             let chance = ranked.iter().map(|d| 1.0 / d.len() as f64).sum::<f64>()
                 / ranked.len().max(1) as f64;
@@ -941,6 +1030,7 @@ impl PlantedTexts {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::super::signals::signal;
+    use super::super::statistics::MIN_DOCUMENTS;
     use super::*;
     use crate::embed::{Embedder, EmbeddingSpaceIdentity};
     use crate::types::EmbeddingEngine;
@@ -1013,7 +1103,7 @@ mod tests {
     fn a_signal_is_graded_on_enough_planted_documents_and_its_tier_follows() {
         let found = grade("flow", &with_words(), &CancellationToken::new()).unwrap();
         assert_eq!(found.metric, Metric::RankedFirst);
-        assert!(found.documents >= 40);
+        assert!(found.documents >= MIN_DOCUMENTS);
         assert!(found.lower_bound < found.score && found.threshold.is_finite());
         let expected = tier(found.metric, found.lower_bound, 0.1, found.documents);
         assert!(found.tier == expected || found.tier < Tier::Tentative);
@@ -1165,6 +1255,84 @@ mod tests {
         let (fresh, _, _, whole) = run(&with_words(), &CancellationToken::new());
         assert_eq!(fresh, 0);
         assert_eq!(grades, whole);
+    }
+
+    /// Finds every text the same, so that nothing stands out in any.
+    struct Blind;
+
+    impl Embedder for Blind {
+        fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+            Ok(vec![vec![1.0; 4]; texts.len()])
+        }
+        fn model_id(&self) -> &str {
+            "blind"
+        }
+        fn dimension(&self) -> usize {
+            4
+        }
+        fn engine(&self) -> EmbeddingEngine {
+            EmbeddingEngine::Candle
+        }
+        fn embedding_space_identity(&self) -> EmbeddingSpaceIdentity {
+            EmbeddingSpaceIdentity::for_test(EmbeddingEngine::Candle, "blind", 4)
+        }
+    }
+
+    #[test]
+    fn a_signal_that_finds_nothing_is_given_up_on_and_the_others_go_on() {
+        let sets = super::super::reference::sets();
+        let none = HashMap::new();
+        let (flow, structure) = (signal("flow").unwrap(), signal("structure").unwrap());
+        let run = |embedder: Arc<dyn Embedder>| {
+            let dependencies = Dependencies {
+                embedder: Some(embedder),
+                ..Dependencies::default()
+            };
+            let (cache, cancel) = (Cache::default(), CancellationToken::new());
+            let validator = Validator {
+                sets,
+                hosts: &sets.essays,
+                dependencies: &dependencies,
+                evidences: Evidences {
+                    readouts: &none,
+                    bindings: &none,
+                },
+                cache: &cache,
+                cancel: &cancel,
+                measured: Default::default(),
+            };
+            let mut texts = PlantedTexts::default();
+            validator
+                .measure(&[flow, structure], &mut texts, &mut |_, _, _| {})
+                .unwrap();
+            let scored = |signal: &Signal| {
+                let prefix = format!("{}:", signal.id);
+                let measured = validator.measured.borrow();
+                let keys = measured.held.scores.keys();
+                keys.filter(|key| key.starts_with(&prefix)).count()
+            };
+            let before = scored(flow);
+            let grade = validator.grade(flow, &mut texts).unwrap();
+            // Grading does not try it on the texts it was spared.
+            assert_eq!(scored(flow), before);
+            let given_up = validator.measured.borrow().given_up.get(flow.id).cloned();
+            (given_up, before, grade, scored(structure))
+        };
+
+        // Two plants, so four essays make the texts it takes.
+        let (given_up, scored, grade, others) = run(Arc::new(Blind));
+        let first: Vec<String> = sets.essays[..4].iter().map(|e| e.id.clone()).collect();
+        assert_eq!(given_up, Some(first));
+        assert_eq!(scored, 4 * (2 * PER_HOST + 1));
+        assert_eq!((grade.score, grade.documents), (0.0, 4 * PER_HOST));
+        assert_eq!(grade.tier, Tier::Uninformative);
+        // With the notes in the brief, and without.
+        assert_eq!(others, 2 * sets.essays.len());
+
+        let (given_up, scored, grade, _) = run(Arc::new(WordEmbedder));
+        assert_eq!(given_up, None);
+        assert_eq!(scored, sets.essays.len() * (2 * PER_HOST + 1));
+        assert_eq!(grade.documents, sets.essays.len() * PER_HOST);
     }
 
     #[test]
