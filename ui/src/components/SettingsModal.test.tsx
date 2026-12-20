@@ -11,6 +11,9 @@ const integrationsPanel = vi.hoisted(() => ({
 // Mock sub-components
 vi.mock("./SemanticPanel", () => ({ default: () => <div data-testid="semantic-panel">SemanticPanel</div> }));
 vi.mock("./GenerationPanel", () => ({ default: () => <div data-testid="generation-panel">GenerationPanel</div> }));
+vi.mock("./LovmSettingsPanel", () => ({
+  default: ({ visible }: { visible: boolean }) => <div data-testid="lovm-panel">{visible ? "shown" : "hidden"}</div>,
+}));
 vi.mock("./ChunkingPanel", () => ({ default: () => <div data-testid="chunking-panel">ChunkingPanel</div> }));
 vi.mock("./DataPanel", () => ({ default: () => <div data-testid="data-panel">DataPanel</div> }));
 vi.mock("./ExtensionsPanel", () => ({ default: () => <div data-testid="extensions-panel">ExtensionsPanel</div> }));
@@ -290,6 +293,16 @@ describe("SettingsModal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
     expect(screen.getByTestId("semantic-panel")).toBeVisible();
+  });
+
+  it("has a page for the draft reader, which knows when it is on screen", async () => {
+    const { rerender } = render(<SettingsModal {...defaultProps} />);
+    await act(async () => {});
+    expect(screen.getByTestId("lovm-panel")).toHaveTextContent("hidden");
+    fireEvent.click(screen.getByRole("button", { name: "LOVM, the draft reader" }));
+    expect(screen.getByTestId("lovm-panel")).toHaveTextContent("shown");
+    rerender(<SettingsModal {...defaultProps} isOpen={false} />);
+    expect(screen.getByTestId("lovm-panel")).toHaveTextContent("hidden");
   });
 
   it("updates respect_gitignore", async () => {

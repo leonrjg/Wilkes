@@ -83,6 +83,7 @@ vi.mock("@codemirror/view", () => {
   MockView.lineWrapping = {};
   MockView.scrollIntoView = vi.fn();
   MockView.updateListener = { of: vi.fn() };
+  MockView.domEventHandlers = vi.fn();
   class MockWidgetType {}
   class MockGutterMarker {}
   return {
@@ -95,6 +96,7 @@ vi.mock("@codemirror/view", () => {
     },
     WidgetType: MockWidgetType,
     GutterMarker: MockGutterMarker,
+    ViewPlugin: { fromClass: vi.fn() },
     gutterLineClass: { from: vi.fn() },
     keymap: { of: vi.fn() },
   };
@@ -116,7 +118,7 @@ vi.mock("@codemirror/state", () => ({
   })),
   StateField: { define: vi.fn() },
   StateEffect: { define: vi.fn(() => ({ of: vi.fn(), is: vi.fn() })) },
-  Prec: { highest: vi.fn((value) => value) },
+  Prec: { highest: vi.fn((value) => value), high: vi.fn((value) => value) },
 }));
 
 // Mocking Tauri APIs (since we're in a Tauri app)
@@ -136,4 +138,10 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 // TypeError.
 if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {};
+}
+
+// The same for text: a real CodeMirror view measures itself with ranges a
+// frame after it is mounted, and jsdom has no rectangles to give it.
+if (!Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 }

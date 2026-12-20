@@ -1,3 +1,5 @@
+import type { LovmSettings, ReaderSettings } from "./lovm";
+
 // Document coordinates are owned by the readers -- they are that package's
 // vocabulary, and it must be usable by a host that has none of the types
 // below. Re-exported here so the rest of Wilkes still has one import site.
@@ -787,7 +789,10 @@ export type GenerationTask =
   | "document_summary"
   | "search_results_summary"
   | "hypothetical_continuation"
-  | "grounded_completion";
+  | "grounded_completion"
+  | "event_explanation"
+  | "margin_remark"
+  | "sentence_retry";
 
 export type CompletionMode = "append" | "bridge";
 export type CompletionScopeMode = "library" | "prefer" | "only";
@@ -1557,6 +1562,10 @@ export interface Settings {
   grep_use_index: boolean;
   semantic: SemanticSettings;
   generation: GenerationSettings;
+  /** The model that reads drafts, rather than writing. */
+  reader: ReaderSettings;
+  /** The look-over-my-shoulder editor assistant (docs/lovm.md). */
+  lovm: LovmSettings;
   /** Query-vector enhancement for semantic search (HyDE, pseudo-relevance
    *  feedback). Off by default. */
   retrieval: RetrievalSettings;

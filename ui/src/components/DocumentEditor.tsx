@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
-import {
-  Decoration,
-  type DecorationSet,
-  EditorView,
-  keymap,
-  WidgetType,
-} from "@codemirror/view";
+import { EditorState, Prec } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { Check, ChevronDown, RefreshCw, Save, X } from "react-feather";
 import { api } from "../services";
@@ -18,62 +12,13 @@ import { getLanguageExtension } from "@leonrjg/wilkes-reader";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useActiveWorkspaceReadOnly } from "../stores/useWorkspaceStore";
 import { editorSetup, type EditorSetup } from "../lib/editorSetup";
+import { ghostText, setGhost } from "../lib/ghostText";
+import { CodePointIndex } from "../lib/lovm/offsets";
 import { markdownLivePreview } from "../lib/markdownLivePreview";
 import { openLink } from "../lib/openLink";
-
-const setGhost = StateEffect.define<{ position: number; text: string } | null>();
-
-class GhostWidget extends WidgetType {
-  constructor(readonly text: string) {
-    super();
-  }
-
-  eq(other: GhostWidget) {
-    return other.text === this.text;
-  }
-
-  toDOM() {
-    const span = document.createElement("span");
-    span.className = "cm-grounded-ghost";
-    span.textContent = this.text;
-    return span;
-  }
-
-  ignoreEvent() {
-    return true;
-  }
-}
-
-const ghostField = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    for (const effect of transaction.effects) {
-      if (!effect.is(setGhost)) continue;
-      if (effect.value === null || !effect.value.text) return Decoration.none;
-      return Decoration.set([
-        Decoration.widget({
-          widget: new GhostWidget(effect.value.text),
-          side: 1,
-        }).range(effect.value.position),
-      ]);
-    }
-    return value.map(transaction.changes);
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
-
-const completionTheme = EditorView.baseTheme({
-  ".cm-grounded-ghost": {
-    color: "var(--text-dim)",
-    opacity: "0.62",
-    whiteSpace: "pre-wrap",
-    pointerEvents: "none",
-  },
-});
-
-function unicodeScalarOffset(text: string, utf16Offset: number): number {
-  return Array.from(text.slice(0, utf16Offset)).length;
-}
+import { useLovm } from "../hooks/useLovm";
+import LovmBar from "./LovmBar";
+import LovmPanel from "./LovmPanel";
 
 function displayedCompletion(prefix: string, completion: string): string {
   const before = Array.from(prefix).pop();
@@ -102,6 +47,8 @@ export default function DocumentEditor({
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  // The same view, for what has to run again when it is replaced.
+  const [mountedView, setMountedView] = useState<EditorView | null>(null);
   const setupRef = useRef<EditorSetup | null>(null);
   const debounceRef = useRef<number | null>(null);
   const unlistenRef = useRef<(() => void) | null>(null);
@@ -120,6 +67,13 @@ export default function DocumentEditor({
   const tabs = useViewerStore((state) => state.tabs);
   const openMatch = useViewerStore((state) => state.openMatch);
   const ensureBuffer = useEditorStore((state) => state.ensureBuffer);
+  const { extension: lovmExtension, assistant: lovm } = useLovm({
+    documentPath,
+    view: mountedView,
+    caret: buffer?.cursor ?? 0,
+    generationReady,
+    readOnly,
+  });
 
   useEffect(() => ensureBuffer(documentPath, content), [content, documentPath, ensureBuffer]);
 
@@ -146,7 +100,7 @@ export default function DocumentEditor({
     if (feedback) void api.completionFeedback(id, feedback).catch(() => {});
     useEditorStore.getState().clearCompletion(documentPath);
     const view = viewRef.current;
-    if (view) view.dispatch({ effects: setGhost.of(null) });
+    if (view) view.dispatch({ effects: setGhost.of({ source: "completion", ghost: null }) });
   };
 
   const requestCompletion = async () => {
@@ -173,7 +127,7 @@ export default function DocumentEditor({
           const currentView = viewRef.current;
           if (!currentView || currentView.state.selection.main.head !== cursor) return;
           const shown = displayedCompletion(text.slice(0, cursor), event.text);
-          currentView.dispatch({ effects: setGhost.of({ position: cursor, text: shown }) });
+          currentView.dispatch({ effects: setGhost.of({ source: "completion", ghost: { position: cursor, text: shown } }) });
         }
         if (event.kind === "suppressed" || event.kind === "error") {
           activeRequestRef.current = null;
@@ -183,7 +137,7 @@ export default function DocumentEditor({
       await api.requestCompletion(id, {
         path: documentPath,
         text,
-        cursor: unicodeScalarOffset(text, cursor),
+        cursor: new CodePointIndex(text).toCodePoint(cursor),
         scope,
         avoid_suggestions: avoidSuggestions,
       });
@@ -214,7 +168,7 @@ export default function DocumentEditor({
     disposeListener();
     useEditorStore.getState().clearCompletion(documentPath);
     void api.completionFeedback(id, partial ? "partial" : "accepted").catch(() => {});
-    view.dispatch({ changes: { from: cursor, insert: inserted }, effects: setGhost.of(null) });
+    view.dispatch({ changes: { from: cursor, insert: inserted }, effects: setGhost.of({ source: "completion", ghost: null }) });
     return true;
   };
 
@@ -281,8 +235,8 @@ export default function DocumentEditor({
     setupRef.current = setup;
     const extensions = [
       setup.extension,
-      ghostField,
-      completionTheme,
+      ghostText,
+      lovmExtension,
       EditorView.lineWrapping,
       Prec.highest(keymap.of([
         { key: "Tab", run: () => accept(false) },
@@ -316,6 +270,7 @@ export default function DocumentEditor({
     const state = EditorState.create({ doc: buffer.text, extensions });
     const view = new EditorView({ state, parent: containerRef.current });
     viewRef.current = view;
+    setMountedView(view);
     view.dispatch({ selection: { anchor: Math.min(buffer.cursor, view.state.doc.length) } });
     return () => {
       if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
@@ -323,6 +278,7 @@ export default function DocumentEditor({
       cancelActive(active?.text ? "dismissed" : undefined);
       view.destroy();
       viewRef.current = null;
+      setMountedView(null);
       setupRef.current = null;
     };
     // The editor owns subsequent buffer changes; remount only for a new path/theme/language.
@@ -358,7 +314,7 @@ export default function DocumentEditor({
     updateScope();
     cancelActive(active?.text ? "dismissed" : undefined);
     useEditorStore.getState().clearCompletion(documentPath);
-    viewRef.current?.dispatch({ effects: setGhost.of(null) });
+    viewRef.current?.dispatch({ effects: setGhost.of({ source: "completion", ghost: null }) });
     void requestCompletion();
   };
 
@@ -366,7 +322,7 @@ export default function DocumentEditor({
     // With the view split there may be two editors; the one last focused is
     // the one the rest of the app means by "the editor".
     <div
-      className="relative flex h-full min-h-0 flex-col"
+      className="@container relative flex h-full min-h-0 flex-col"
       onFocusCapture={() => useEditorStore.getState().setActiveEditor(documentPath)}
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-main)] bg-[var(--bg-header)] px-2 py-1.5 text-[10px]">
@@ -431,14 +387,18 @@ export default function DocumentEditor({
           {buffer?.dirty ? <Save size={10} /> : <Check size={10} />} {saving ? "Saving…" : "Save"}
         </button>
       </div>
-      <div
-        ref={containerRef}
-        // Markdown takes the page's own background from the live preview, as
-        // the rendered reader does, rather than the source editor's.
-        className={`plain-text-editor min-h-0 flex-1 overflow-auto text-sm ${
-          isDark && language !== "markdown" ? "plain-text-editor--dark" : ""
-        }`}
-      />
+      {lovm && <LovmBar assistant={lovm} />}
+      <div className="relative flex min-h-0 flex-1">
+        <div
+          ref={containerRef}
+          // Markdown takes the page's own background from the live preview, as
+          // the rendered reader does, rather than the source editor's.
+          className={`plain-text-editor min-h-0 min-w-0 flex-1 overflow-auto text-sm ${
+            isDark && language !== "markdown" ? "plain-text-editor--dark" : ""
+          }`}
+        />
+        {lovm && <LovmPanel assistant={lovm} readOnly={readOnly} />}
+      </div>
       {shown && (
         <div className="relative flex items-center gap-2 border-t border-[var(--border-main)] bg-[var(--bg-header)] px-2 py-1 text-[10px]">
           <button type="button" onClick={() => void openInspector()} className="rounded bg-[var(--bg-active)] px-2 py-0.5 text-[var(--text-main)]">

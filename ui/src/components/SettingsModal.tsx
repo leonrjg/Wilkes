@@ -11,7 +11,9 @@ import type {
 import SemanticPanel from "./SemanticPanel";
 import GenerationPanel from "./GenerationPanel";
 import ImageAnalysisPanel from "./ImageAnalysisPanel";
+import LovmSettingsPanel from "./LovmSettingsPanel";
 import { useGenerationStore } from "../stores/useGenerationStore";
+import { useReaderStore } from "../stores/useReaderStore";
 import ChunkingPanel from "./ChunkingPanel";
 import DataPanel from "./DataPanel";
 import ExtensionsPanel from "./ExtensionsPanel";
@@ -70,6 +72,7 @@ export type SettingsTab =
   | "semantic-chunking"
   | "generation-chat"
   | "generation-models"
+  | "lovm"
   | "servers"
   | "extraction-ocr"
   | "data"
@@ -113,6 +116,7 @@ const SETTINGS_TAB_GROUPS: { title: string | null; tabs: SettingsTabDef[] }[] = 
     tabs: [
       { id: "generation-chat", label: "Chat", keywords: "agent assistant instructions", desktopOnly: true },
       { id: "generation-models", label: "LLMs", keywords: "llm models generation language model summary" },
+      { id: "lovm", label: "LOVM", accessibleLabel: "LOVM, the draft reader", keywords: "look over my shoulder reader draft editor writing assistant signals validation tiers brief voice" },
     ],
   },
   {
@@ -534,6 +538,9 @@ export default function SettingsModal({
         if (!previewsDarkPages) onSettingsUpdate?.(patch);
         if (patch.generation) {
           void useGenerationStore.getState().refreshReady();
+        }
+        if (patch.reader) {
+          void useReaderStore.getState().refreshReady();
         }
       } catch (e) {
         if (previewsDarkPages && revision === darkPagesRevision.current) {
@@ -1566,6 +1573,17 @@ export default function SettingsModal({
                   api={api}
                   settings={settings}
                   onUpdateSettings={handleUpdateSettings}
+                />
+              )}
+            </div>
+
+            <div data-settings-panel="lovm" className={activeTab === "lovm" ? "block min-h-full" : "hidden"}>
+              {settings && (
+                <LovmSettingsPanel
+                  api={api}
+                  settings={settings}
+                  onUpdateSettings={handleUpdateSettings}
+                  visible={isOpen && activeTab === "lovm"}
                 />
               )}
             </div>

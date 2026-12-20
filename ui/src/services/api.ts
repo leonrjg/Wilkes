@@ -90,6 +90,22 @@ import type {
   RecognizerInventory,
   NativeOpenRequest,
 } from "../lib/types";
+import type {
+  Analysis,
+  Badge,
+  Brief,
+  DictionaryStatus,
+  Draft,
+  DraftComparison,
+  Lens,
+  LensSpan,
+  LovmStatus,
+  OpenedSession,
+  ReaderCapability,
+  ReaderState,
+  SignalReport,
+  ValidationProgress,
+} from "../lib/lovm";
 
 export interface DataPaths {
   /** The installation's data directory: the one that contains `workspaces/`. */
@@ -654,6 +670,50 @@ export interface SearchApi {
   onImageAnalysisError(handler: (err: GenerationError) => void): Promise<() => void>;
   onGenerationDone(handler: (done: GenerationDone) => void): Promise<() => void>;
   onGenerationError(handler: (err: GenerationError) => void): Promise<() => void>;
+
+  // ── Reader commands ────────────────────────────────────────────────────────
+  /** The single gate for what a reading model makes possible, as
+   *  `isGenerationReady` is for what a writing one does. */
+  isReaderReady(): Promise<boolean>;
+  listReaderModels(): Promise<ReaderCapability[]>;
+  getReaderModelSize(modelId: string): Promise<number>;
+  /** Download if needed, then attach. Progress arrives on `onReaderProgress`,
+   *  terminated by `onReaderDone`/`onReaderError`. */
+  loadReaderModel(): Promise<boolean>;
+  onReaderProgress(handler: (progress: EmbedProgress) => void): Promise<() => void>;
+  onReaderDone(handler: (done: GenerationDone) => void): Promise<() => void>;
+  onReaderError(handler: (err: GenerationError) => void): Promise<() => void>;
+
+  // ── LOVM commands ──────────────────────────────────────────────────────────
+  // Offsets in both directions are Unicode code points into the text the
+  // session was last given; `lib/lovm/offsets.ts` converts them.
+  lovmStatus(): Promise<LovmStatus>;
+  lovmOpen(path: string, text: string): Promise<OpenedSession>;
+  lovmEdit(path: string, text: string, cursor: number, revision: number): Promise<void>;
+  lovmClose(path: string): Promise<void>;
+  /** Run the idle-cadence signals now. */
+  lovmRunIdle(path: string): Promise<void>;
+  lovmLens(path: string, lens: Lens): Promise<LensSpan[]>;
+  lovmStateAt(path: string, offset: number): Promise<ReaderState>;
+  lovmSetBrief(path: string, brief: Brief): Promise<void>;
+  lovmDismiss(path: string, sentence: number, badge: Badge, reason: string): Promise<void>;
+  lovmRestore(path: string, sentence: number, badge: Badge): Promise<void>;
+  lovmSaveDraft(path: string, name: string): Promise<Draft>;
+  lovmDeleteDraft(path: string, draftId: string): Promise<void>;
+  lovmCompareDraft(path: string, draftId: string): Promise<DraftComparison>;
+  /** These three answer on `onGenerationStream`, correlated by `requestId`. */
+  lovmExplain(requestId: string, path: string, eventId: string): Promise<void>;
+  lovmRemark(requestId: string, path: string, sentence: number): Promise<void>;
+  lovmRetry(requestId: string, path: string, sentence: number): Promise<void>;
+  lovmSignals(): Promise<SignalReport>;
+  /** Progress arrives on `onLovmValidation`. */
+  lovmValidate(): Promise<void>;
+  lovmCancelValidation(): Promise<void>;
+  lovmDictionaries(): Promise<DictionaryStatus[]>;
+  /** Reports on the reader's own install stream. */
+  lovmInstallDictionary(id: string): Promise<void>;
+  onLovmAnalysis(handler: (analysis: Analysis) => void): Promise<() => void>;
+  onLovmValidation(handler: (progress: ValidationProgress) => void): Promise<() => void>;
 
   onEmbedProgress(handler: (progress: EmbedProgress) => void): Promise<() => void>;
   onEmbedDone(handler: (done: EmbedDone) => void): Promise<() => void>;

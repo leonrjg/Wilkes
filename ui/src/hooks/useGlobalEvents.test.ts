@@ -24,6 +24,7 @@ vi.mock("../services", () => ({
     onCatalogueCourseProgress: vi.fn().mockResolvedValue(vi.fn()),
     onCatalogueSyncProgress: vi.fn().mockResolvedValue(vi.fn()),
     isGenerationReady: vi.fn().mockResolvedValue(false),
+    isReaderReady: vi.fn().mockResolvedValue(false),
   },
 }));
 

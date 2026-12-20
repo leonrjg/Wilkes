@@ -7,6 +7,7 @@ import { useSemanticStore } from "../stores/useSemanticStore";
 import { useBookmarksStore } from "../stores/useBookmarksStore";
 import { useSavedWorksStore } from "../stores/useSavedWorksStore";
 import { useGenerationStore } from "../stores/useGenerationStore";
+import { useReaderStore } from "../stores/useReaderStore";
 import { useTopicsStore } from "../stores/useTopicsStore";
 import { useSearchStore } from "../stores/useSearchStore";
 import { useCatalogueStore } from "../stores/useCatalogueStore";
@@ -211,6 +212,7 @@ export function useGlobalEvents() {
     }).then((u) => { if (mounted) lanReceivedUnlisten = u; else u(); });
 
     void useGenerationStore.getState().refreshReady();
+    void useReaderStore.getState().refreshReady();
 
     return () => {
       mounted = false;

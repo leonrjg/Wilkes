@@ -3,6 +3,9 @@ import { TauriSearchApi, TauriSourceApi } from "./tauri";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
+import type { Brief } from "../lib/lovm";
+
+const BRIEF: Brief = { thesis: "T", audience: "A", tone: "", outline: ["One"], notes: [] };
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -643,6 +646,65 @@ describe("TauriSearchApi", () => {
     };
     listener({ payload: event });
     expect(handler).toHaveBeenCalledWith(event);
+  });
+
+  it.each<[string, (api: TauriSearchApi) => Promise<unknown>, Record<string, unknown>]>([
+    ["status", (api) => api.lovmStatus(), {}],
+    ["open", (api) => api.lovmOpen("/a.md", "Text"), { path: "/a.md", text: "Text" }],
+    ["edit", (api) => api.lovmEdit("/a.md", "Text", 2, 3), { path: "/a.md", text: "Text", cursor: 2, revision: 3 }],
+    ["close", (api) => api.lovmClose("/a.md"), { path: "/a.md" }],
+    ["run_idle", (api) => api.lovmRunIdle("/a.md"), { path: "/a.md" }],
+    ["lens", (api) => api.lovmLens("/a.md", { kind: "tone", axis: "warmth" }), { path: "/a.md", lens: { kind: "tone", axis: "warmth" } }],
+    ["state_at", (api) => api.lovmStateAt("/a.md", 4), { path: "/a.md", offset: 4 }],
+    ["set_brief", (api) => api.lovmSetBrief("/a.md", BRIEF), { path: "/a.md", brief: BRIEF }],
+    ["dismiss", (api) => api.lovmDismiss("/a.md", 5, "filler", "Meant"), { path: "/a.md", sentence: 5, badge: "filler", reason: "Meant" }],
+    ["restore", (api) => api.lovmRestore("/a.md", 5, "filler"), { path: "/a.md", sentence: 5, badge: "filler" }],
+    ["save_draft", (api) => api.lovmSaveDraft("/a.md", "First"), { path: "/a.md", name: "First" }],
+    ["delete_draft", (api) => api.lovmDeleteDraft("/a.md", "d1"), { path: "/a.md", draftId: "d1" }],
+    ["compare_draft", (api) => api.lovmCompareDraft("/a.md", "d1"), { path: "/a.md", draftId: "d1" }],
+    ["explain", (api) => api.lovmExplain("r1", "/a.md", "e1"), { requestId: "r1", path: "/a.md", eventId: "e1" }],
+    ["remark", (api) => api.lovmRemark("r1", "/a.md", 5), { requestId: "r1", path: "/a.md", sentence: 5 }],
+    ["retry", (api) => api.lovmRetry("r1", "/a.md", 5), { requestId: "r1", path: "/a.md", sentence: 5 }],
+    ["signals", (api) => api.lovmSignals(), {}],
+    ["validate", (api) => api.lovmValidate(), {}],
+    ["cancel_validation", (api) => api.lovmCancelValidation(), {}],
+    ["dictionaries", (api) => api.lovmDictionaries(), {}],
+    ["install_dictionary", (api) => api.lovmInstallDictionary("dict"), { id: "dict" }],
+  ])("invokes lovm_%s with its arguments in camel case", async (command, call, args) => {
+    (invoke as any).mockResolvedValue("answer");
+    await call(api);
+    if (Object.keys(args).length === 0) expect(invoke).toHaveBeenCalledWith(`lovm_${command}`);
+    else expect(invoke).toHaveBeenCalledWith(`lovm_${command}`, args);
+  });
+
+  it("asks for the reader as it does for the generator", async () => {
+    (invoke as any).mockResolvedValue(true);
+    await expect(api.isReaderReady()).resolves.toBe(true);
+    await api.listReaderModels();
+    await api.getReaderModelSize("org/reader");
+    await api.loadReaderModel();
+    expect((invoke as any).mock.calls).toEqual([
+      ["is_reader_ready"],
+      ["list_reader_models"],
+      ["get_reader_model_size", { modelId: "org/reader" }],
+      ["load_reader_model"],
+    ]);
+  });
+
+  it.each([
+    ["reader-progress", "onReaderProgress"],
+    ["reader-done", "onReaderDone"],
+    ["reader-error", "onReaderError"],
+    ["lovm-analysis", "onLovmAnalysis"],
+    ["lovm-validation", "onLovmValidation"],
+  ] as const)("hears %s", async (event, subscribe) => {
+    const handler = vi.fn();
+    const unlisten = vi.fn();
+    (listen as any).mockResolvedValue(unlisten);
+    await expect(api[subscribe](handler)).resolves.toBe(unlisten);
+    expect(listen).toHaveBeenCalledWith(event, expect.any(Function), { target: "main" });
+    (listen as any).mock.calls.at(-1)[1]({ payload: { revision: 1 } });
+    expect(handler).toHaveBeenCalledWith({ revision: 1 });
   });
 });
 

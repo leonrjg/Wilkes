@@ -90,6 +90,22 @@ import type {
   NewFeed,
   OfferedFeed,
 } from "../lib/types";
+import type {
+  Analysis,
+  Badge,
+  Brief,
+  DictionaryStatus,
+  Draft,
+  DraftComparison,
+  Lens,
+  LensSpan,
+  LovmStatus,
+  OpenedSession,
+  ReaderCapability,
+  ReaderState,
+  SignalReport,
+  ValidationProgress,
+} from "../lib/lovm";
 import { randomId } from "../lib/types";
 import type { SearchApi, WebSourceApi } from "./api";
 
@@ -996,6 +1012,175 @@ export class HttpSearchApi implements SearchApi {
     const res = await fetch("/api/generation/load", { method: "POST" });
     if (!res.ok) throw await responseError(res, "loadGenerationModel");
     return res.json() as Promise<boolean>;
+  }
+
+  // ── Reader commands ────────────────────────────────────────────────────────
+
+  async isReaderReady(): Promise<boolean> {
+    const res = await fetch("/api/reader/ready");
+    if (!res.ok) throw await responseError(res, "isReaderReady");
+    return res.json() as Promise<boolean>;
+  }
+
+  async listReaderModels(): Promise<ReaderCapability[]> {
+    const res = await fetch("/api/reader/models");
+    if (!res.ok) throw await responseError(res, "listReaderModels");
+    return res.json() as Promise<ReaderCapability[]>;
+  }
+
+  async getReaderModelSize(modelId: string): Promise<number> {
+    const res = await fetch(
+      `/api/reader/models/size?model_id=${encodeURIComponent(modelId)}`,
+    );
+    if (!res.ok) throw await responseError(res, "getReaderModelSize");
+    return res.json() as Promise<number>;
+  }
+
+  async loadReaderModel(): Promise<boolean> {
+    const res = await fetch("/api/reader/load", { method: "POST" });
+    if (!res.ok) throw await responseError(res, "loadReaderModel");
+    return res.json() as Promise<boolean>;
+  }
+
+  async onReaderProgress(handler: (event: EmbedProgress) => void): Promise<() => void> {
+    const es = this.acquireEventSource();
+    const listener = (e: any) => handler(JSON.parse(e.data));
+    es.addEventListener("reader-progress", listener);
+    return () => this.releaseEventSource("reader-progress", listener);
+  }
+
+  async onReaderDone(handler: (event: GenerationDone) => void): Promise<() => void> {
+    const es = this.acquireEventSource();
+    const listener = (e: any) => handler(JSON.parse(e.data));
+    es.addEventListener("reader-done", listener);
+    return () => this.releaseEventSource("reader-done", listener);
+  }
+
+  async onReaderError(handler: (event: GenerationError) => void): Promise<() => void> {
+    const es = this.acquireEventSource();
+    const listener = (e: any) => handler(JSON.parse(e.data));
+    es.addEventListener("reader-error", listener);
+    return () => this.releaseEventSource("reader-error", listener);
+  }
+
+  // ── LOVM commands ──────────────────────────────────────────────────────────
+
+  /** Every LOVM command is a POST of its arguments, answered with JSON or,
+   *  when there is nothing to say, 204. */
+  private async lovm(command: string, body: Record<string, unknown> = {}): Promise<Response> {
+    const res = await fetch(`/api/lovm/${command}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw await responseError(res, `lovm ${command}`);
+    return res;
+  }
+
+  async lovmStatus(): Promise<LovmStatus> {
+    const res = await this.lovm("status");
+    return res.json() as Promise<LovmStatus>;
+  }
+
+  async lovmOpen(path: string, text: string): Promise<OpenedSession> {
+    const res = await this.lovm("open", { path, text });
+    return res.json() as Promise<OpenedSession>;
+  }
+
+  async lovmEdit(path: string, text: string, cursor: number, revision: number): Promise<void> {
+    await this.lovm("edit", { path, text, cursor, revision });
+  }
+
+  async lovmClose(path: string): Promise<void> {
+    await this.lovm("close", { path });
+  }
+
+  async lovmRunIdle(path: string): Promise<void> {
+    await this.lovm("run_idle", { path });
+  }
+
+  async lovmLens(path: string, lens: Lens): Promise<LensSpan[]> {
+    const res = await this.lovm("lens", { path, lens });
+    return res.json() as Promise<LensSpan[]>;
+  }
+
+  async lovmStateAt(path: string, offset: number): Promise<ReaderState> {
+    const res = await this.lovm("state_at", { path, offset });
+    return res.json() as Promise<ReaderState>;
+  }
+
+  async lovmSetBrief(path: string, brief: Brief): Promise<void> {
+    await this.lovm("set_brief", { path, brief });
+  }
+
+  async lovmDismiss(path: string, sentence: number, badge: Badge, reason: string): Promise<void> {
+    await this.lovm("dismiss", { path, sentence, badge, reason });
+  }
+
+  async lovmRestore(path: string, sentence: number, badge: Badge): Promise<void> {
+    await this.lovm("restore", { path, sentence, badge });
+  }
+
+  async lovmSaveDraft(path: string, name: string): Promise<Draft> {
+    const res = await this.lovm("save_draft", { path, name });
+    return res.json() as Promise<Draft>;
+  }
+
+  async lovmDeleteDraft(path: string, draftId: string): Promise<void> {
+    await this.lovm("delete_draft", { path, draft_id: draftId });
+  }
+
+  async lovmCompareDraft(path: string, draftId: string): Promise<DraftComparison> {
+    const res = await this.lovm("compare_draft", { path, draft_id: draftId });
+    return res.json() as Promise<DraftComparison>;
+  }
+
+  async lovmExplain(requestId: string, path: string, eventId: string): Promise<void> {
+    await this.lovm("explain", { request_id: requestId, path, event_id: eventId });
+  }
+
+  async lovmRemark(requestId: string, path: string, sentence: number): Promise<void> {
+    await this.lovm("remark", { request_id: requestId, path, sentence });
+  }
+
+  async lovmRetry(requestId: string, path: string, sentence: number): Promise<void> {
+    await this.lovm("retry", { request_id: requestId, path, sentence });
+  }
+
+  async lovmSignals(): Promise<SignalReport> {
+    const res = await this.lovm("signals");
+    return res.json() as Promise<SignalReport>;
+  }
+
+  async lovmValidate(): Promise<void> {
+    await this.lovm("validate");
+  }
+
+  async lovmCancelValidation(): Promise<void> {
+    await this.lovm("cancel_validation");
+  }
+
+  async lovmDictionaries(): Promise<DictionaryStatus[]> {
+    const res = await this.lovm("dictionaries");
+    return res.json() as Promise<DictionaryStatus[]>;
+  }
+
+  async lovmInstallDictionary(id: string): Promise<void> {
+    await this.lovm("install_dictionary", { id });
+  }
+
+  async onLovmAnalysis(handler: (event: Analysis) => void): Promise<() => void> {
+    const es = this.acquireEventSource();
+    const listener = (e: any) => handler(JSON.parse(e.data));
+    es.addEventListener("lovm-analysis", listener);
+    return () => this.releaseEventSource("lovm-analysis", listener);
+  }
+
+  async onLovmValidation(handler: (event: ValidationProgress) => void): Promise<() => void> {
+    const es = this.acquireEventSource();
+    const listener = (e: any) => handler(JSON.parse(e.data));
+    es.addEventListener("lovm-validation", listener);
+    return () => this.releaseEventSource("lovm-validation", listener);
   }
 
   async literatureProviders(): Promise<LiteratureProviderInfo[]> {

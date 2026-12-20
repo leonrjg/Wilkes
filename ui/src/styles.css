@@ -119,6 +119,21 @@ body,
   --accent-amber-border: #5a2f0d;
 }
 
+/* The tone of a verdict on a sentence, for whatever draws it: the badge in
+   the text, its name in the panel and its point on the reader's line. */
+.lovm-good {
+  --lovm-tone: var(--accent-green);
+}
+.lovm-caution {
+  --lovm-tone: var(--accent-amber);
+}
+.lovm-problem {
+  --lovm-tone: var(--accent-red);
+}
+.lovm-neutral {
+  --lovm-tone: var(--text-muted);
+}
+
 * {
   scrollbar-color: var(--border-strong) var(--bg-sidebar);
   scrollbar-width: auto;

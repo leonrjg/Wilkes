@@ -108,6 +108,22 @@ import type {
   NewFeed,
   OfferedFeed,
 } from "../lib/types";
+import type {
+  Analysis,
+  Badge,
+  Brief,
+  DictionaryStatus,
+  Draft,
+  DraftComparison,
+  Lens,
+  LensSpan,
+  LovmStatus,
+  OpenedSession,
+  ReaderCapability,
+  ReaderState,
+  SignalReport,
+  ValidationProgress,
+} from "../lib/lovm";
 import { randomId } from "../lib/types";
 import type {
   SearchApi,
@@ -783,6 +799,130 @@ export class TauriSearchApi implements SearchApi {
 
   async loadGenerationModel(): Promise<boolean> {
     return invoke<boolean>("load_generation_model");
+  }
+
+  // ── Reader commands ────────────────────────────────────────────────────────
+
+  async isReaderReady(): Promise<boolean> {
+    return invoke<boolean>("is_reader_ready");
+  }
+
+  async listReaderModels(): Promise<ReaderCapability[]> {
+    return invoke<ReaderCapability[]>("list_reader_models");
+  }
+
+  async getReaderModelSize(modelId: string): Promise<number> {
+    return invoke<number>("get_reader_model_size", { modelId });
+  }
+
+  async loadReaderModel(): Promise<boolean> {
+    return invoke<boolean>("load_reader_model");
+  }
+
+  async onReaderProgress(handler: (progress: EmbedProgress) => void): Promise<() => void> {
+    return listen<EmbedProgress>("reader-progress", (e) => handler(e.payload));
+  }
+
+  async onReaderDone(handler: (done: GenerationDone) => void): Promise<() => void> {
+    return listen<GenerationDone>("reader-done", (e) => handler(e.payload));
+  }
+
+  async onReaderError(handler: (err: GenerationError) => void): Promise<() => void> {
+    return listen<GenerationError>("reader-error", (e) => handler(e.payload));
+  }
+
+  // ── LOVM commands ──────────────────────────────────────────────────────────
+
+  async lovmStatus(): Promise<LovmStatus> {
+    return invoke<LovmStatus>("lovm_status");
+  }
+
+  async lovmOpen(path: string, text: string): Promise<OpenedSession> {
+    return invoke<OpenedSession>("lovm_open", { path, text });
+  }
+
+  async lovmEdit(path: string, text: string, cursor: number, revision: number): Promise<void> {
+    await invoke("lovm_edit", { path, text, cursor, revision });
+  }
+
+  async lovmClose(path: string): Promise<void> {
+    await invoke("lovm_close", { path });
+  }
+
+  async lovmRunIdle(path: string): Promise<void> {
+    await invoke("lovm_run_idle", { path });
+  }
+
+  async lovmLens(path: string, lens: Lens): Promise<LensSpan[]> {
+    return invoke<LensSpan[]>("lovm_lens", { path, lens });
+  }
+
+  async lovmStateAt(path: string, offset: number): Promise<ReaderState> {
+    return invoke<ReaderState>("lovm_state_at", { path, offset });
+  }
+
+  async lovmSetBrief(path: string, brief: Brief): Promise<void> {
+    await invoke("lovm_set_brief", { path, brief });
+  }
+
+  async lovmDismiss(path: string, sentence: number, badge: Badge, reason: string): Promise<void> {
+    await invoke("lovm_dismiss", { path, sentence, badge, reason });
+  }
+
+  async lovmRestore(path: string, sentence: number, badge: Badge): Promise<void> {
+    await invoke("lovm_restore", { path, sentence, badge });
+  }
+
+  async lovmSaveDraft(path: string, name: string): Promise<Draft> {
+    return invoke<Draft>("lovm_save_draft", { path, name });
+  }
+
+  async lovmDeleteDraft(path: string, draftId: string): Promise<void> {
+    await invoke("lovm_delete_draft", { path, draftId });
+  }
+
+  async lovmCompareDraft(path: string, draftId: string): Promise<DraftComparison> {
+    return invoke<DraftComparison>("lovm_compare_draft", { path, draftId });
+  }
+
+  async lovmExplain(requestId: string, path: string, eventId: string): Promise<void> {
+    await invoke("lovm_explain", { requestId, path, eventId });
+  }
+
+  async lovmRemark(requestId: string, path: string, sentence: number): Promise<void> {
+    await invoke("lovm_remark", { requestId, path, sentence });
+  }
+
+  async lovmRetry(requestId: string, path: string, sentence: number): Promise<void> {
+    await invoke("lovm_retry", { requestId, path, sentence });
+  }
+
+  async lovmSignals(): Promise<SignalReport> {
+    return invoke<SignalReport>("lovm_signals");
+  }
+
+  async lovmValidate(): Promise<void> {
+    await invoke("lovm_validate");
+  }
+
+  async lovmCancelValidation(): Promise<void> {
+    await invoke("lovm_cancel_validation");
+  }
+
+  async lovmDictionaries(): Promise<DictionaryStatus[]> {
+    return invoke<DictionaryStatus[]>("lovm_dictionaries");
+  }
+
+  async lovmInstallDictionary(id: string): Promise<void> {
+    await invoke("lovm_install_dictionary", { id });
+  }
+
+  async onLovmAnalysis(handler: (analysis: Analysis) => void): Promise<() => void> {
+    return listen<Analysis>("lovm-analysis", (e) => handler(e.payload));
+  }
+
+  async onLovmValidation(handler: (progress: ValidationProgress) => void): Promise<() => void> {
+    return listen<ValidationProgress>("lovm-validation", (e) => handler(e.payload));
   }
 
   async literatureProviders(): Promise<LiteratureProviderInfo[]> {

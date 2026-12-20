@@ -1,0 +1,196 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.unmock("@codemirror/view");
+vi.unmock("@codemirror/state");
+
+import { markdown } from "@codemirror/lang-markdown";
+import { EditorState, Text } from "@codemirror/state";
+import { EditorView, runScopeHandlers } from "@codemirror/view";
+import { analysisOf } from "../../test/lovm";
+import { ghostText, setGhost } from "../ghostText";
+import { markdownLivePreview } from "../markdownLivePreview";
+import { fromWire } from "./analysis";
+import { lovmEditor, marksOf, setLovmFocus, setLovmMarks, stackRemarks, type LovmEditorHost } from "./editor";
+import type { LovmSnapshot } from "./session";
+
+const SENTENCES = ["# One 😀 thing.", "Two **bold** things.", "Three."];
+const TEXT = "# One 😀 thing.\n\nTwo **bold** things. Three.";
+
+const views: EditorView[] = [];
+afterEach(() => {
+  for (const view of views.splice(0)) {
+    view.dom.remove();
+    view.destroy();
+  }
+});
+
+function snapshotOf(flags: Parameters<typeof analysisOf>[2]): LovmSnapshot {
+  const doc = Text.of(TEXT.split("\n"));
+  return {
+    status: "open",
+    doc,
+    revision: 0,
+    brief: null,
+    drafts: [],
+    analysis: fromWire.analysis(analysisOf(TEXT, SENTENCES, flags), doc),
+    edited: new Set(),
+    lens: null,
+    lensSpans: [],
+    comparison: null,
+    remarks: new Map(),
+    regrade: null,
+    error: null,
+  };
+}
+
+function mount(preview = false) {
+  const host = {
+    edited: vi.fn(),
+    explain: vi.fn(),
+    explainCaret: vi.fn(() => true),
+    step: vi.fn(() => true),
+  } satisfies LovmEditorHost;
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: TEXT,
+      selection: { anchor: TEXT.length },
+      extensions: [
+        ghostText,
+        lovmEditor(host),
+        preview
+          ? markdownLivePreview({ documentPath: "/a.md", dark: true, resolveAsset: (path) => path, openLink: vi.fn() })
+          : markdown(),
+      ],
+    }),
+  });
+  views.push(view);
+  const badges = () => [...view.dom.querySelectorAll<HTMLElement>(".cm-lovm-badge")];
+  return { view, host, badges };
+}
+
+describe("the editor's marks", () => {
+  it.each([["plain source", false], ["Markdown live preview", true]])(
+    "puts a badge after each flagged sentence in %s",
+    (_name, preview) => {
+      const { view, badges } = mount(preview);
+      expect(badges()).toEqual([]);
+      const snapshot = snapshotOf({
+        0: { badge: "turning_point" },
+        1: { badge: "stumble" },
+        2: { badge: "brilliant", tentative: true, provisional: true },
+      });
+      view.dispatch({ effects: setLovmMarks.of(marksOf(snapshot, { tentative: true, remarks: false })) });
+      expect(badges().map((badge) => badge.getAttribute("aria-label"))).toEqual([
+        "Turning point. Explain this sentence",
+        "Stumble. Explain this sentence",
+        "Brilliant (tentative, may still resolve). Explain this sentence",
+      ]);
+      expect(badges().map((badge) => badge.classList.contains("cm-lovm-tentative"))).toEqual([false, false, true]);
+      expect(badges().map((badge) => view.posAtDOM(badge))).toEqual(
+        SENTENCES.map((sentence) => TEXT.indexOf(sentence) + sentence.length),
+      );
+    },
+  );
+
+  it("leaves out tentative badges when they are switched off, and dismissed ones always", () => {
+    const snapshot = snapshotOf({ 0: { badge: "book" }, 1: { badge: "stumble", tentative: true }, 2: { badge: "filler" } });
+    snapshot.analysis!.verdicts[2].dismissed = { badge: "filler", reason: "Meant" };
+    const badges = (tentative: boolean) =>
+      marksOf(snapshot, { tentative, remarks: false }).badges.map((mark) => mark.badge);
+    expect(badges(false)).toEqual(["book"]);
+    expect(badges(true)).toEqual(["book", "stumble"]);
+  });
+
+  it("keeps a badge at its sentence while text is typed after it", () => {
+    const { view, host, badges } = mount();
+    const snapshot = snapshotOf({ 2: { badge: "stumble" } });
+    view.dispatch({ effects: setLovmMarks.of(marksOf(snapshot, { tentative: true, remarks: false })) });
+    view.dispatch({ changes: { from: TEXT.length, insert: " And on." }, selection: { anchor: TEXT.length + 8 } });
+    expect(view.posAtDOM(badges()[0])).toBe(TEXT.length);
+    expect(host.edited).toHaveBeenCalledWith(expect.anything(), view.state.doc, TEXT.length + 8);
+  });
+
+  it("explains a sentence whose badge or remark is clicked", () => {
+    const { view, host, badges } = mount();
+    const snapshot = { ...snapshotOf({ 1: { badge: "stumble" } }), remarks: new Map([[1, "Wait, what?"]]) };
+    view.dispatch({ effects: setLovmMarks.of(marksOf(snapshot, { tentative: true, remarks: true })) });
+    badges()[0].click();
+    expect(host.explain).toHaveBeenLastCalledWith(1);
+    const remark = view.dom.querySelector<HTMLElement>(".cm-lovm-remark")!;
+    expect(remark.textContent).toBe("Wait, what?");
+    remark.click();
+    expect(host.explain).toHaveBeenCalledTimes(2);
+  });
+
+  it("tints by a lens and picks out the sentences in focus", () => {
+    const { view } = mount();
+    view.dispatch({
+      effects: [
+        setLovmMarks.of({ badges: [], lens: [{ span: { start: 2, end: 5 }, value: 0.5 }] }),
+        setLovmFocus.of({ current: { start: 16, end: 20 }, hovered: { start: 36, end: 42 } }),
+      ],
+    });
+    const lens = view.dom.querySelector<HTMLElement>(".cm-lovm-lens")!;
+    expect(lens.textContent).toBe("One");
+    expect(lens.style.getPropertyValue("--lovm-lens")).toBe("0.5");
+    expect(view.dom.querySelector(".cm-lovm-current")).not.toBeNull();
+    expect(view.dom.querySelector(".cm-lovm-hovered")).not.toBeNull();
+    view.dispatch({ effects: [setLovmMarks.of(null), setLovmFocus.of({ current: null, hovered: null })] });
+    expect(view.dom.querySelector("[class*=cm-lovm]")).toBeNull();
+  });
+
+  it("reaches badges from the keyboard", () => {
+    const { view, host } = mount();
+    const press = (key: string, code: number) => runScopeHandlers(
+      view,
+      new KeyboardEvent("keydown", { key, keyCode: code, ctrlKey: true, shiftKey: true }),
+      "editor",
+    );
+    press(">", 190);
+    press("<", 188);
+    press("E", 69);
+    expect(host.step.mock.calls).toEqual([[1], [-1]]);
+    expect(host.explainCaret).toHaveBeenCalledOnce();
+  });
+
+  it("moves a remark down only as far as clears the one above it", () => {
+    expect(stackRemarks([
+      { top: 0, height: 40 },
+      { top: 20, height: 10 },
+      { top: 200, height: 10 },
+    ])).toEqual([0, 26, 0]);
+  });
+});
+
+describe("text shown at the caret", () => {
+  const ghosts = (view: EditorView) =>
+    [...view.dom.querySelectorAll(".cm-grounded-ghost, .cm-expected-ghost")].map((ghost) => ghost.className);
+  const show = (view: EditorView, source: "completion" | "expected", text: string | null) =>
+    view.dispatch({ effects: setGhost.of({ source, ghost: text === null ? null : { position: TEXT.length, text } }) });
+
+  it("gives way to a completion the writer can accept, and comes back after it", () => {
+    const { view } = mount();
+    show(view, "expected", " of course");
+    expect(ghosts(view)).toEqual(["cm-expected-ghost"]);
+    show(view, "completion", " a grounded one");
+    expect(ghosts(view)).toEqual(["cm-grounded-ghost"]);
+    show(view, "expected", " something else");
+    expect(ghosts(view)).toEqual(["cm-grounded-ghost"]);
+    show(view, "completion", null);
+    expect(ghosts(view)).toEqual(["cm-expected-ghost"]);
+  });
+
+  it("shows what is expected only at the caret it was asked for, and not past an edit", () => {
+    const { view } = mount();
+    show(view, "expected", " of course");
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(ghosts(view)).toEqual([]);
+    view.dispatch({ selection: { anchor: TEXT.length } });
+    expect(ghosts(view)).toEqual(["cm-expected-ghost"]);
+    view.dispatch({ changes: { from: TEXT.length, insert: "x" }, selection: { anchor: TEXT.length + 1 } });
+    expect(ghosts(view)).toEqual([]);
+  });
+});

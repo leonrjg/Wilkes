@@ -8,17 +8,13 @@ import {
   type Settings,
 } from "../lib/types";
 import { useGenerationStore } from "../stores/useGenerationStore";
-import ModelCatalog, { formatModelBytes } from "./ModelCatalog";
+import ModelCatalog from "./ModelCatalog";
+import ModelDownloadBar, { downloadLabel, type DownloadProgress } from "./ModelDownloadBar";
 
 interface Props {
   api: SearchApi;
   settings: Settings;
   onUpdateSettings: (patch: Partial<Settings>) => Promise<void>;
-}
-
-interface DownloadProgress {
-  received: number;
-  total: number;
 }
 
 const ENGINE_LABELS: Record<GenerationEngine, string> = {
@@ -32,15 +28,6 @@ const ENGINE_BLURBS: Record<GenerationEngine, string> = {
   ollama:
     "Uses models installed in Ollama.",
 };
-
-function downloadLabel(progress: DownloadProgress): string {
-  if (progress.total <= 0) {
-    return `${formatModelBytes(progress.received)} downloaded`;
-  }
-  return `Downloading ${formatModelBytes(progress.received)} of ${formatModelBytes(
-    progress.total,
-  )}`;
-}
 
 /**
  * The one surface allowed to render generation UI while the feature is not
@@ -290,10 +277,6 @@ export default function GenerationPanel({ api, settings, onUpdateSettings }: Pro
   const selected =
     models.find((model) => model.model_id === draftModelId) ?? null;
   const selectionChanged = draftModelId !== generation.model;
-  const progressPercent =
-    progress && progress.total > 0
-      ? Math.round((progress.received / progress.total) * 100)
-      : 0;
 
   const actionLabel = (() => {
     if (busy) return "Preparing…";
@@ -468,22 +451,7 @@ export default function GenerationPanel({ api, settings, onUpdateSettings }: Pro
           </span>
         </div>
 
-        {progress && progress.total > 0 && (
-          <div className="relative h-5 overflow-hidden rounded-full border border-[var(--border-main)]/60 bg-[var(--bg-app)]">
-            <div
-              className="h-full rounded-full bg-[var(--accent-blue)] transition-all duration-300 ease-out"
-              style={{ width: `${progressPercent}%` }}
-            />
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-2">
-              <span className="text-[9px] font-medium uppercase tracking-[0.14em] text-[var(--text-dim)]">
-                Downloading model
-              </span>
-              <span className="rounded-full bg-black/20 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur-sm">
-                {progressPercent}%
-              </span>
-            </div>
-          </div>
-        )}
+        {progress && <ModelDownloadBar progress={progress} />}
 
         <button
           type="button"

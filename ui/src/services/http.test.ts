@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { HttpSearchApi, HttpSourceApi } from "./http";
+import type { Brief } from "../lib/lovm";
+
+const BRIEF: Brief = { thesis: "T", audience: "A", tone: "", outline: ["One"], notes: [] };
 
 describe("HttpSearchApi", () => {
   let api: HttpSearchApi;
@@ -757,6 +760,78 @@ describe("HttpSearchApi", () => {
     await expect(api.retryFailedDocuments("/", {} as any)).rejects.toThrow(
       "retryFailedDocuments failed: 500",
     );
+  });
+
+  it.each<[string, (api: HttpSearchApi) => Promise<unknown>, Record<string, unknown>, boolean]>([
+    ["status", (api) => api.lovmStatus(), {}, true],
+    ["open", (api) => api.lovmOpen("/a.md", "Text"), { path: "/a.md", text: "Text" }, true],
+    ["edit", (api) => api.lovmEdit("/a.md", "Text", 2, 3), { path: "/a.md", text: "Text", cursor: 2, revision: 3 }, false],
+    ["close", (api) => api.lovmClose("/a.md"), { path: "/a.md" }, false],
+    ["run_idle", (api) => api.lovmRunIdle("/a.md"), { path: "/a.md" }, false],
+    ["lens", (api) => api.lovmLens("/a.md", { kind: "tone", axis: "warmth" }), { path: "/a.md", lens: { kind: "tone", axis: "warmth" } }, true],
+    ["state_at", (api) => api.lovmStateAt("/a.md", 4), { path: "/a.md", offset: 4 }, true],
+    ["set_brief", (api) => api.lovmSetBrief("/a.md", BRIEF), { path: "/a.md", brief: BRIEF }, false],
+    ["dismiss", (api) => api.lovmDismiss("/a.md", 5, "filler", "Meant"), { path: "/a.md", sentence: 5, badge: "filler", reason: "Meant" }, false],
+    ["restore", (api) => api.lovmRestore("/a.md", 5, "filler"), { path: "/a.md", sentence: 5, badge: "filler" }, false],
+    ["save_draft", (api) => api.lovmSaveDraft("/a.md", "First"), { path: "/a.md", name: "First" }, true],
+    ["delete_draft", (api) => api.lovmDeleteDraft("/a.md", "d1"), { path: "/a.md", draft_id: "d1" }, false],
+    ["compare_draft", (api) => api.lovmCompareDraft("/a.md", "d1"), { path: "/a.md", draft_id: "d1" }, true],
+    ["explain", (api) => api.lovmExplain("r1", "/a.md", "e1"), { request_id: "r1", path: "/a.md", event_id: "e1" }, false],
+    ["remark", (api) => api.lovmRemark("r1", "/a.md", 5), { request_id: "r1", path: "/a.md", sentence: 5 }, false],
+    ["retry", (api) => api.lovmRetry("r1", "/a.md", 5), { request_id: "r1", path: "/a.md", sentence: 5 }, false],
+    ["signals", (api) => api.lovmSignals(), {}, true],
+    ["validate", (api) => api.lovmValidate(), {}, false],
+    ["cancel_validation", (api) => api.lovmCancelValidation(), {}, false],
+    ["dictionaries", (api) => api.lovmDictionaries(), {}, true],
+    ["install_dictionary", (api) => api.lovmInstallDictionary("dict"), { id: "dict" }, false],
+  ])("posts lovm %s with its arguments in snake case", async (command, call, body, answers) => {
+    const json = vi.fn().mockResolvedValue({ from: "server" });
+    (fetch as any).mockResolvedValue(answers ? { ok: true, status: 200, json } : { ok: true, status: 204 });
+    await expect(call(api)).resolves.toEqual(answers ? { from: "server" } : undefined);
+    expect(fetch).toHaveBeenCalledWith(`/api/lovm/${command}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  });
+
+  it("says what the server said when a lovm command fails", async () => {
+    (fetch as any).mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: "no session" }) });
+    await expect(api.lovmClose("/a.md")).rejects.toThrow("lovm close failed: no session");
+  });
+
+  it("asks for the reader as it does for the generator", async () => {
+    (fetch as any).mockResolvedValue({ ok: true, status: 200, json: async () => true });
+    await expect(api.isReaderReady()).resolves.toBe(true);
+    await api.listReaderModels();
+    await api.getReaderModelSize("org/reader");
+    await api.loadReaderModel();
+    expect((fetch as any).mock.calls).toEqual([
+      ["/api/reader/ready"],
+      ["/api/reader/models"],
+      ["/api/reader/models/size?model_id=org%2Freader"],
+      ["/api/reader/load", { method: "POST" }],
+    ]);
+    (fetch as any).mockResolvedValue({ ok: false, status: 500 });
+    await expect(api.loadReaderModel()).rejects.toThrow("loadReaderModel failed: 500");
+  });
+
+  it.each([
+    ["reader-progress", "onReaderProgress"],
+    ["reader-done", "onReaderDone"],
+    ["reader-error", "onReaderError"],
+    ["lovm-analysis", "onLovmAnalysis"],
+    ["lovm-validation", "onLovmValidation"],
+  ] as const)("hears %s, and lets the stream go after", async (event, subscribe) => {
+    const source = { addEventListener: vi.fn(), removeEventListener: vi.fn(), close: vi.fn() };
+    vi.stubGlobal("EventSource", vi.fn(function() { return source; }));
+    const handler = vi.fn();
+    const stop = await api[subscribe](handler);
+    expect(source.addEventListener).toHaveBeenCalledWith(event, expect.any(Function));
+    source.addEventListener.mock.calls[0][1]({ data: JSON.stringify({ revision: 1 }) });
+    expect(handler).toHaveBeenCalledWith({ revision: 1 });
+    stop();
+    expect(source.close).toHaveBeenCalledOnce();
   });
 });
 
