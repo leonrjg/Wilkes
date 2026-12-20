@@ -244,7 +244,7 @@ function Dictionaries({ api, dictionaries, selected, readerModel, install, onSel
   return (
     <div>
       <p className="text-[10px] text-[var(--text-dim)]">
-        Splits what some readers hold into separate features, as a second way to notice unfamiliar terms and tone.
+        Splits what some readers hold into separate features, as a second way to measure tone.
       </p>
       <div role="radiogroup" aria-label="Feature dictionary" className="flex flex-col gap-1">
         <label className="flex cursor-pointer items-center gap-2 p-2 text-[11px] text-[var(--text-main)]">

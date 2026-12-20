@@ -55,7 +55,7 @@ const TEXT = SENTENCES.join(" ");
 const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, dictionary: null, baseline: [] };
 const FLAGS = {
   0: { badge: "filler" as const },
-  1: { badge: "stumble" as const, kind: "unfamiliar_term" as const, event: { detail: "qubit" } },
+  1: { badge: "stumble" as const, kind: "surprisal_spike" as const },
   2: { badge: "great" as const, tentative: true },
 };
 
@@ -128,7 +128,7 @@ describe("the draft reader in the document editor", () => {
       configuration: "c", reference_version: 1, current: true, signals: [signalOf()],
     });
     mocked.lovmStateAt.mockResolvedValue({
-      paragraph: 0, position: 0, thesis: 0.42, open_promises: [], unresolved: [], unknown_terms: ["qubit"], audience: "experts",
+      paragraph: 0, position: 0, thesis: 0.42, open_promises: [], unresolved: [], audience: "experts",
     });
   });
 
@@ -192,11 +192,11 @@ describe("the draft reader in the document editor", () => {
     await mount();
     const at = Array.from(TEXT.slice(0, TEXT.indexOf("things"))).length;
     await analyse(analysisOf(TEXT, SENTENCES, {
-      ...FLAGS, 1: { ...FLAGS[1], event: { span: { start: at, end: at + 6 }, detail: "things" } },
+      ...FLAGS, 1: { ...FLAGS[1], event: { span: { start: at, end: at + 6 } } },
     }));
     expect([...document.querySelectorAll(".cm-lovm-words")].map((words) => words.textContent)).toContain("things");
     await clickBadge(1);
-    expect(within(panel()).getByRole("heading", { name: "The reader does not know “things”" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { name: "The reader did not expect “things”" })).toBeInTheDocument();
     expect(panel().querySelector("mark")).toHaveTextContent("things");
     expect(panel()).not.toHaveTextContent("strength");
     expect(mocked.lovmExplain).not.toHaveBeenCalled();
@@ -220,7 +220,7 @@ describe("the draft reader in the document editor", () => {
     expect(mocked.lovmStateAt).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "What the reader holds at the caret" }));
     await waitFor(() => expect(panel()).toHaveTextContent("Could state your thesis42%"));
-    expect(panel()).toHaveTextContent("Met without knowingqubit");
+    expect(panel()).toHaveTextContent("Reads as written forexperts");
     expect(mocked.lovmStateAt).toHaveBeenCalledWith(PATH, Array.from("😀 One thing. ").length);
   });
 
@@ -521,7 +521,6 @@ describe("the draft reader in the document editor", () => {
           summary: "Winter schedules stop the ferry.",
           open_promises: [],
           unresolved: [],
-          unknown_terms: [],
           audience: null,
         },
       ],

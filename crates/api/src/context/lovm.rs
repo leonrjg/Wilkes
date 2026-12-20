@@ -105,7 +105,6 @@ fn describe(kind: EventKind) -> &'static str {
         EventKind::PredictableRun => "this reads as what anyone would have written",
         EventKind::SurprisalSpike => "the words here were not the ones expected, and it read as a stumble",
         EventKind::AmbiguousReference => "it was unclear who or what a pronoun stood for",
-        EventKind::UnfamiliarTerm => "a term was unknown and is not explained nearby",
         EventKind::PromiseOpened => "this promises something the reader now waits for",
         EventKind::PromiseDelivered => "this delivers something promised earlier",
         EventKind::PromiseDangling => "something promised here never comes",

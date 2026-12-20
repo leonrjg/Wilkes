@@ -103,7 +103,6 @@ export type EventKind =
   | "predictable_run"
   | "surprisal_spike"
   | "ambiguous_reference"
-  | "unfamiliar_term"
   | "promise_opened"
   | "promise_delivered"
   | "promise_dangling"
@@ -238,7 +237,6 @@ export interface ReaderState {
   summary?: string | null;
   open_promises: TextSpan[];
   unresolved: TextSpan[];
-  unknown_terms: string[];
   /** The audience the text reads as written for. */
   audience: string | null;
   /** The tone the text reads as across fitted axes. */

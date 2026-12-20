@@ -13,9 +13,9 @@ signals  ->  events  ->  verdicts and reader state  ->  editor surfaces
 ```
 
 - **Signal**: one measurement from one source, over tokens, sentences, paragraphs or the whole document.
-- **Event**: something that happened at a span ("a promise opened", "this term is unfamiliar"), with the signals that support it.
+- **Event**: something that happened at a span ("a promise opened", "this word was unexpected"), with the signals that support it.
 - **Verdict**: the badge a sentence gets, derived from its events.
-- **Reader state**: what the reader holds at a position: inferred thesis, open promises, unresolved references, unknown terms, assumed audience.
+- **Reader state**: what the reader holds at a position: inferred thesis, open promises, unresolved references, assumed audience.
 
 Signal sources are the model roles: the existing `Embedder` and `Generator`, a second embedder slot for style (3.11), and a new `Reader` (3.1).
 
@@ -58,7 +58,7 @@ First-party support for dictionaries that decompose a reader's hidden states int
 - **Catalogue entry**: the reader it was trained on, repository, layers covered, width, sparsity, hook point, tensor layout.
 - **Encode**: hidden states at a layer in, sparse feature activations out. It runs beside the reader, so only the requested features for the requested spans leave the worker.
 - **Fit check**: the share of hidden-state variance a dictionary reconstructs on the installed reader, measured at install. This covers a reader that differs from the one the dictionary was trained on, such as a quantised or fine-tuned variant.
-- **Feature finder**: dictionaries ship without labels, so a named concept (hedging, unfamiliar term) is bound to features by running a contrast set (3.4) and keeping the features that separate it on held-out items. Bindings are stored per reader identity and dictionary, with their held-out score.
+- **Feature finder**: dictionaries ship without labels, so a named concept (hedging, warmth) is bound to features by running a contrast set (3.4) and keeping the features that separate it on held-out items. Bindings are stored per reader identity and dictionary, with their held-out score.
 
 ### 3.3 Readouts
 
@@ -73,7 +73,7 @@ Linear readouts over hidden states, for concepts that do not need a dictionary.
 Versioned data shipped with Wilkes, used to fit readouts, find features and validate signals.
 
 - **Contrast pairs**: hedged and direct, abstract and concrete, and further tone axes.
-- **Labelled sets**: real and invented terms with the ordinary words around them and of the contrast pairs, each once, all known (a term signal is asked about every word of a draft, and fitted on terms alone it takes "these" for unknown); true and false statements, beginner and expert explanations.
+- **Labelled sets**: true and false statements, beginner and expert explanations.
 - **Control sets**: items that separate a concept from its confounds, such as long direct sentences and sentences that mention hedge words without hedging.
 - **Planters**: procedures that plant one known flaw in a host text and record where: an unrelated paragraph, a same-subject tangent, a paraphrase of an earlier paragraph, a restating sentence, a swapped word pair, a hedged sentence, a register rewrite, a truncated enumeration, a conclusion that argues the opposite. Planters that rewrite text use the `Generator`. Host texts are bundled essays and the writer baseline.
 
@@ -111,7 +111,7 @@ For a configuration (embedder, style embedder, reader, dictionary), each availab
 - A signal that has a control set takes the lower of its planted-flaw score and its control score.
 - A run takes one text at a time and puts every signal to it, the texts made of one essay together, so that the reader goes on from what it has read. Scores are kept on disk as they come; a run that was stopped goes on from them, and they are dropped once the tiers are stored.
 
-A signal fires above the score that all but one in fifty units of the host essays stay under, or above its floor when that is higher. The term probe's floor is where it finds a word as likely unknown as known: without it, one word in fifty of any text would be flagged.
+A signal fires above the score that all but one in fifty units of the host essays stay under, or above its floor when that is higher.
 
 Tiers are stored per configuration identity and recomputed when the configuration or the reference-set version changes. Settings lists every signal with its availability, score and tier, so the effect of changing models is visible.
 
@@ -128,7 +128,7 @@ One per open document. It owns:
 - **Cancellation**: an edit cancels work it has made stale.
 - **Normalisation**: each score is expressed as a rank within the document and relative to the writer baseline.
 - **Windows** for documents longer than the reader can hold. The window size comes from memory per token, measured for the installed reader at install.
-  - *Local signals* (predictability, promises, reference, term familiarity, tone) read overlapping windows aligned to paragraph boundaries, each prefixed with the brief's thesis and the opening paragraph.
+  - *Local signals* (predictability, promises, reference, tone) read overlapping windows aligned to paragraph boundaries, each prefixed with the brief's thesis and the opening paragraph.
   - *Document-level signals* (dependency, thesis likelihood) read a packed window: the opening, the conclusion and the candidate paragraphs. Dependency is measured per section first, then per paragraph inside the sections that carry weight.
   - Hidden states and attention are requested for the spans and layers a signal needs.
 
@@ -154,7 +154,7 @@ It emits events as they are established, revised or withdrawn.
 In the text:
 
 - a badge after each sentence, filled for established events and outlined for tentative ones;
-- an underline on the very words a badge is about, where its event is about words (an unfamiliar term, a surprisal spike, an ambiguous reference);
+- an underline on the very words a badge is about, where its event is about words (a surprisal spike, an ambiguous reference);
 - margin remarks beside the sentences that caused them;
 - lenses that tint the text by one signal (predictability, a tone feature, what a chosen sentence depends on);
 - the expected continuation at the caret.
@@ -183,7 +183,6 @@ First-pass results are from `Qwen3.5-2B-Base` and three embedding models on smal
 | Open promise | An enumerated promise is open or delivered | Continuation scoring | 0.85 while open, 0.01 once delivered |
 | Reference (readout) | A pronoun has more than one plausible antecedent | Continuation scoring | AUC 0.89 |
 | Reference (attention) | Same | Attention | AUC 0.79, biased to the nearer noun |
-| Term familiarity | The reader does not know this term | Hidden states, probe; or feature binding | 97.5–100% on unseen terms and a new sentence frame |
 | Tone | Hedging, concreteness and further axes | Feature binding; or hidden states, direction | Planted hedge ranked first in 3 of 3; features ignore mere mentions |
 | Audience | Who the text reads as written for | Continuation scoring | 12 of 12 on very distinct texts |
 | Unused paragraph | Nothing later rests on this | Attention; or continuation scoring per removal | Attention 6 of 6; removal 3 of 6 first, the rest second |
@@ -205,7 +204,7 @@ First-pass results are from `Qwen3.5-2B-Base` and three embedding models on smal
 | Badge | Events behind it |
 |---|---|
 | Book | Predictable run |
-| Stumble | Surprisal spike, ambiguous reference, or unfamiliar term with no definition nearby |
+| Stumble | Surprisal spike or ambiguous reference |
 | Sets up, pays off, dangling | Promise opened, delivered, or open when the conclusion starts |
 | Off-thesis, tangent | Drift, flow break and unused paragraph together; two of the three for a tangent |
 | Said already | Redundancy |
@@ -257,7 +256,7 @@ Grouped by milestone, in build order. Each milestone leaves something usable; ta
 
 - **H1** Reader operation for hidden states (layers, spans, pooled or per token) in the Python worker and the messages for it.
 - **H2** Readouts: fitting directions and probes from reference sets, layer choice by cross-validation, the store per reader identity, applying them beside the reader.
-- **H3** Signals: term familiarity, tone, doubt.
+- **H3** Signals: tone, doubt.
 - **H4** Continuation-scoring signals: open promise, reference, audience, thesis likelihood.
 
 ### M6. Feature dictionaries
@@ -265,7 +264,7 @@ Grouped by milestone, in build order. Each milestone leaves something usable; ta
 - **F1** Dictionary catalogue, download and loading; encoding beside the reader.
 - **F2** Fit check at install.
 - **F3** Feature finder and the binding store.
-- **F4** Tone and term familiarity by feature bindings.
+- **F4** Tone by feature bindings.
 
 ### M7. Dependency and reader state
 

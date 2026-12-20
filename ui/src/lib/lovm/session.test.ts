@@ -271,7 +271,7 @@ describe("LovmSession", () => {
     session.attach(doc, 0);
     await flush();
     api.lovmStateAt.mockResolvedValue({
-      paragraph: 0, position: 12, thesis: 0.4, audience: null, unknown_terms: [], unresolved: [],
+      paragraph: 0, position: 12, thesis: 0.4, audience: null, unresolved: [],
       open_promises: [{ start: 2, end: 5 }],
     });
     const state = await session.stateAt(13);

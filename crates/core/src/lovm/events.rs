@@ -146,8 +146,7 @@ fn is_provisional(kind: EventKind) -> bool {
 fn is_per_detail(kind: EventKind) -> bool {
     matches!(
         kind,
-        EventKind::UnfamiliarTerm
-            | EventKind::AmbiguousReference
+        EventKind::AmbiguousReference
             | EventKind::UnusedNote
             | EventKind::MissedOutline
             | EventKind::ToneMismatch

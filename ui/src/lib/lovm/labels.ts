@@ -34,7 +34,6 @@ export const EVENTS: Record<EventKind, string> = {
   predictable_run: "Anyone would have written this",
   surprisal_spike: "Unexpected words",
   ambiguous_reference: "Unclear what this refers to",
-  unfamiliar_term: "Unfamiliar term",
   promise_opened: "The reader now expects something from you",
   promise_delivered: "This delivers something promised earlier",
   promise_dangling: "Promised here and never delivered",
@@ -102,7 +101,6 @@ export const LENS_OBSTACLES: Record<LensAvailability, string | null> = {
 /** The kinds that point at words rather than at a whole sentence or
  *  paragraph, and what is said of those words. */
 const ABOUT_WORDS: Partial<Record<EventKind, (words: string) => string>> = {
-  unfamiliar_term: (words) => `The reader does not know ${words}`,
   surprisal_spike: (words) => `The reader did not expect ${words}`,
   ambiguous_reference: (words) => `${words} could stand for more than one thing`,
   wrong_link: (words) => `${words} pulls against how these sentences relate`,
@@ -116,10 +114,8 @@ export function findingOf(event: Pick<ReaderEvent, "kind">, words: string): stri
   return ABOUT_WORDS[event.kind]?.(`“${words.trim()}”`) ?? EVENTS[event.kind];
 }
 
-/** What an event's detail adds to its finding, if it does: a term's is the
- *  term, which the finding already quotes. */
-export function detailOf({ kind, detail }: Pick<ReaderEvent, "kind" | "detail">): string | null {
-  if (!detail || kind === "unfamiliar_term") return null;
+export function detailOf({ detail }: Pick<ReaderEvent, "detail">): string | null {
+  if (!detail) return null;
   return detail.charAt(0).toUpperCase() + detail.slice(1);
 }
 

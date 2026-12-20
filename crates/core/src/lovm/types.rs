@@ -103,7 +103,6 @@ pub enum EventKind {
     PredictableRun,
     SurprisalSpike,
     AmbiguousReference,
-    UnfamiliarTerm,
     PromiseOpened,
     PromiseDelivered,
     PromiseDangling,
@@ -259,7 +258,6 @@ pub struct ReaderState {
     pub summary: Option<String>,
     pub open_promises: Vec<Span>,
     pub unresolved: Vec<Span>,
-    pub unknown_terms: Vec<String>,
     pub audience: Option<String>,
     /// The tone the text reads as across fitted axes (e.g. "direct, concrete").
     #[serde(default)]

@@ -43,14 +43,12 @@ pub const STANCE: &str = "stance.connective";
 /// A concept a readout or a feature binding is fitted for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Concept {
-    UnfamiliarTerm,
     Doubt,
     Tone(Axis),
 }
 
 impl Concept {
-    pub const ALL: [Concept; 6] = [
-        Concept::UnfamiliarTerm,
+    pub const ALL: [Concept; 5] = [
         Concept::Doubt,
         Concept::Tone(Axis::Hedging),
         Concept::Tone(Axis::Concreteness),
@@ -60,7 +58,6 @@ impl Concept {
 
     pub fn id(&self) -> &'static str {
         match self {
-            Concept::UnfamiliarTerm => "unfamiliar_term",
             Concept::Doubt => "doubt",
             Concept::Tone(axis) => axis.id(),
         }

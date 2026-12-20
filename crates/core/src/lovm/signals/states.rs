@@ -4,16 +4,11 @@
 
 use super::super::planters::Plant;
 use super::super::reference::{Axis, LabelledSet, StatementKind};
-use super::super::segment::{content_key, Document};
-use super::super::types::{Cadence, EventKind, SignalUnit, Span};
+use super::super::segment::content_key;
+use super::super::types::{Cadence, EventKind, SignalUnit};
 use super::{Concept, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS};
 use crate::generate::tasks::draft_review::{check_claim, check_stance, Stance, Support};
-use crate::read::{CharSpan, ReaderOperation, SpannedText};
-
-/// Where the term probe finds a word as likely unknown as known. Nearly every
-/// word of a sound text is far below it, so the score all but one in fifty stay
-/// under is too: alone, it would flag that one, however well known.
-const LIKELIER_UNKNOWN: f64 = 0.0;
+use crate::read::{ReaderOperation, SpannedText};
 
 const STATES: Need = Need::Reader(ReaderOperation::HiddenStates);
 
@@ -64,30 +59,6 @@ const FORMALITY: [Signal; 2] = tone!(Formality, "formality", "This sentence is f
 const WARMTH: [Signal; 2] = tone!(Warmth, "warmth", "This sentence is warm", None);
 
 pub(super) const SIGNALS: &[Signal] = &[
-    Signal {
-        id: "term.readout",
-        claim: "The reader does not know this term",
-        unit: SignalUnit::Sentence,
-        cadence: Cadence::Pause,
-        needs: &[STATES, Need::Readout(Concept::UnfamiliarTerm)],
-        source: Source::States,
-        event: Some(EventKind::UnfamiliarTerm),
-        floor: LIKELIER_UNKNOWN,
-        trial: Trial::HeldOut(Concept::UnfamiliarTerm),
-        compute: |pass| terms(pass, Means::Readout),
-    },
-    Signal {
-        id: "term.features",
-        claim: "The reader does not know this term",
-        unit: SignalUnit::Sentence,
-        cadence: Cadence::Pause,
-        needs: &[STATES, Need::Binding(Concept::UnfamiliarTerm)],
-        source: Source::Features,
-        event: Some(EventKind::UnfamiliarTerm),
-        floor: ALWAYS,
-        trial: Trial::HeldOut(Concept::UnfamiliarTerm),
-        compute: |pass| terms(pass, Means::Features),
-    },
     HEDGING[0],
     HEDGING[1],
     CONCRETENESS[0],
@@ -238,157 +209,56 @@ fn sentences_where(
     let asked: Vec<usize> = (0..document.sentences.len())
         .filter(|&i| wanted(&document.sentences[i].text))
         .collect();
-    let scores = cached(pass, concept, means, &asked, |i| {
-        let text = document.sentences[i].text.clone();
-        let spans = vec![(0, text.chars().count())];
-        SpannedText { text, spans }
-    })?;
-    Ok(asked
-        .iter()
-        .zip(scores)
-        .map(|(i, score)| Scored::new(Unit::Sentence(*i), score[0]))
-        .collect())
-}
-
-/// The score of `concept` on every span of each item. A sentence not read before
-/// is measured for every other concept too, taken whole as those are: they are
-/// asked for next, and a pass of their own would read it again for each.
-fn cached(
-    pass: &Pass<'_>,
-    concept: Concept,
-    means: Means,
-    sentences: &[usize],
-    item: impl Fn(usize) -> SpannedText,
-) -> anyhow::Result<Vec<Vec<f64>>> {
     let model = pass.reader()?.identity().id();
     let how = match means {
         Means::Readout => "readout",
         Means::Features => "features",
     };
-    let items: Vec<SpannedText> = sentences.iter().map(|i| item(*i)).collect();
-    let key = |concept: Concept, text: &str, (start, end): CharSpan| {
-        format!("{how}:{}:{model}:{text}:{start}-{end}", concept.id())
-    };
-    let texts: Vec<String> = items.iter().map(|item| content_key(&item.text)).collect();
-    let mut scores: Vec<Option<Vec<f64>>> = items
+    let keys: Vec<_> = asked
         .iter()
-        .zip(&texts)
-        .map(|(item, text)| {
-            let known = |span: &CharSpan| pass.known(&key(concept, text, *span));
-            item.spans.iter().map(known).collect()
-        })
+        .map(|&i| content_key(&document.sentences[i].text))
         .collect();
-    let unknown: Vec<usize> = (0..items.len()).filter(|&i| scores[i].is_none()).collect();
-    if unknown.is_empty() {
-        return Ok(scores.into_iter().flatten().collect());
-    }
-    let probes = probes(pass, means);
-    let own = probes
-        .iter()
-        .position(|probe| *probe == concept)
-        .ok_or_else(|| anyhow::anyhow!("{} is not fitted on this reader", concept.id()))?;
-    let whole = |i: usize| (0, items[i].text.chars().count());
-    let asked = unknown
-        .iter()
-        .map(|&i| {
-            let mut item = items[i].clone();
-            item.spans.push(whole(i));
-            item
-        })
+    let key = |probe: Concept, i: usize| format!("{how}:{}:{model}:{}", probe.id(), keys[i]);
+    let mut scores: Vec<_> = (0..asked.len())
+        .map(|i| pass.known(&key(concept, i)))
         .collect();
-    let found = measure(pass, &probes, means, asked)?;
-    for (&i, spans) in unknown.iter().zip(found) {
-        // The last of them is the whole sentence.
-        let (sentence, spans) = spans
-            .split_last()
-            .ok_or_else(|| anyhow::anyhow!("A sentence was not measured"))?;
-        for (probe, score) in probes.iter().zip(sentence) {
-            pass.keep(key(*probe, &texts[i], whole(i)), *score);
-        }
-        for (span, values) in items[i].spans.iter().zip(spans) {
-            pass.keep(key(concept, &texts[i], *span), values[own]);
-        }
-        scores[i] = Some(spans.iter().map(|values| values[own]).collect());
-    }
-    Ok(scores.into_iter().flatten().collect())
-}
-
-/// Whether the text around a term says what it means: a gloss in brackets, or
-/// one of the ways a definition is worded. Same sentence or the next.
-fn is_defined(document: &Document, sentence: usize, term: &str) -> bool {
-    let here = &document.sentences[sentence];
-    let next = document
-        .sentences
-        .get(sentence + 1)
-        .filter(|s| s.paragraph == here.paragraph)
-        .map_or("", |s| s.text.as_str());
-    let text = format!("{} {next}", here.text).to_lowercase();
-    let term = term.to_lowercase();
-    [
-        " (",
-        ", or ",
-        ", which is",
-        ", a ",
-        ", an ",
-        ", the ",
-        " is a ",
-        " is an ",
-        " is the ",
-        " are the ",
-        " means ",
-        " refers to ",
-    ]
-    .iter()
-    .any(|mark| text.contains(&format!("{term}{mark}")))
-        || ["called ", "known as ", "called a ", "called the "]
+    let missing: Vec<_> = (0..asked.len()).filter(|&i| scores[i].is_none()).collect();
+    if !missing.is_empty() {
+        let probes = probes(pass, means);
+        let own = probes
             .iter()
-            .any(|mark| text.contains(&format!("{mark}{term}")))
-}
-
-/// The first mention of every word long enough to be a term, unless it is
-/// explained where it stands.
-fn terms(pass: &Pass<'_>, means: Means) -> anyhow::Result<Vec<Scored>> {
-    let document = pass.document;
-    let mut met = std::collections::HashSet::new();
-    let mut found: Vec<(usize, Vec<(Span, String)>)> = Vec::new();
-    for (i, sentence) in document.sentences.iter().enumerate() {
-        let fresh: Vec<(Span, String)> = document
-            .words(sentence.span)
-            .into_iter()
-            .filter(|w| {
-                w.may_be_term()
-                    && met.insert(w.text.to_lowercase())
-                    && !is_defined(document, i, w.text)
+            .position(|probe| *probe == concept)
+            .ok_or_else(|| anyhow::anyhow!("{} is not fitted on this reader", concept.id()))?;
+        // Each fitted probe shares the same single span over the sentence.
+        let items = missing
+            .iter()
+            .map(|&i| {
+                let text = document.sentences[asked[i]].text.clone();
+                let spans = vec![(0, text.chars().count())];
+                SpannedText { text, spans }
             })
-            .map(|w| (w.span, w.text.to_string()))
             .collect();
-        if !fresh.is_empty() {
-            found.push((i, fresh));
+        for (i, spans) in missing
+            .into_iter()
+            .zip(measure(pass, &probes, means, items)?)
+        {
+            let sentence = &spans[0];
+            for (probe, score) in probes.iter().zip(sentence) {
+                pass.keep(key(*probe, i), *score);
+            }
+            scores[i] = Some(sentence[own]);
         }
     }
-    let indices: Vec<usize> = (0..found.len()).collect();
-    let scores = cached(pass, Concept::UnfamiliarTerm, means, &indices, |at| {
-        let (i, words) = &found[at];
-        let start = document.sentences[*i].span.start;
-        SpannedText {
-            text: document.sentences[*i].text.clone(),
-            spans: words
-                .iter()
-                .map(|(span, _)| (span.start - start, span.end - start))
-                .collect(),
-        }
-    })?;
-    Ok(found
-        .iter()
+    asked
+        .into_iter()
         .zip(scores)
-        .flat_map(|((i, words), scores)| {
-            words.iter().zip(scores).map(|((span, word), score)| {
-                Scored::new(Unit::Sentence(*i), score)
-                    .at(*span)
-                    .detail(word.clone())
-            })
+        .map(|(i, score)| {
+            Ok(Scored::new(
+                Unit::Sentence(i),
+                score.ok_or_else(|| anyhow::anyhow!("Sentence {i} was not measured"))?,
+            ))
         })
-        .collect())
+        .collect()
 }
 
 /// Claims put to the generator in one pass: the ones doubted most.
@@ -475,38 +345,19 @@ fn stance(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     Ok(vec![Scored::new(Unit::Paragraph(last), score)])
 }
 
-#[cfg(test)]
-mod tests {
-    use super::super::super::segment::IdSource;
-    use super::*;
-
-    #[test]
-    fn a_term_explained_where_it_stands_is_not_held_against_the_writer() {
-        let document = Document::parse(
-            "The tokamak, a ring of magnets, hums. Each divertor glows. A divertor is the exhaust. \
-             We call it ballast. The ballast shifted.",
-            None,
-            &mut IdSource::default(),
-        );
-        assert!(is_defined(&document, 0, "tokamak"));
-        assert!(is_defined(&document, 1, "divertor"));
-        assert!(!is_defined(&document, 3, "ballast"));
-    }
-}
-
 #[cfg(all(test, feature = "test-utils"))]
 mod probe_tests {
     use std::sync::{Arc, Mutex};
 
     use tokio_util::sync::CancellationToken;
 
-    use super::super::super::segment::IdSource;
+    use super::super::super::segment::{Document, IdSource};
     use super::super::super::types::Brief;
     use super::super::{Cache, Dependencies};
     use super::*;
     use crate::models::progress::ProgressTx;
     use crate::read::{
-        LinearReadout, ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity,
+        CharSpan, LinearReadout, ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity,
         ReaderReport,
     };
 
@@ -527,6 +378,9 @@ mod probe_tests {
             else {
                 anyhow::bail!("only measured here");
             };
+            assert!(items
+                .iter()
+                .all(|item| item.spans == [(0, item.text.chars().count())]));
             let texts = items.iter().map(|item| item.text.clone()).collect();
             self.1.lock().unwrap().push(texts);
             let score = |(start, end): CharSpan| {
@@ -588,7 +442,6 @@ mod probe_tests {
                 },
             );
         }
-        // The second has no word long enough to be a term.
         let document = Document::parse(
             "The tokamak hums. It is so. Does the divertor glow?",
             None,
@@ -603,12 +456,6 @@ mod probe_tests {
             cancel: &cancel,
             reading: None,
         };
-        let found = terms(&pass, Means::Readout).unwrap();
-        let scores: Vec<f64> = found
-            .iter()
-            .map(|s| s.score - bias(Concept::UnfamiliarTerm))
-            .collect();
-        assert_eq!(scores, [7.0, 8.0]);
         for axis in [
             Axis::Hedging,
             Axis::Concreteness,
@@ -624,7 +471,7 @@ mod probe_tests {
         assert_eq!(doubted.len(), 2);
         assert_eq!(doubted[0].score, 17.0 + bias(Concept::Doubt));
         let asked = reader.1.lock().unwrap();
-        assert_eq!(asked.len(), 2, "{asked:?}");
-        assert_eq!(asked[1], ["It is so."]);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].len(), 3);
     }
 }

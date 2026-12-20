@@ -43,18 +43,6 @@ pub struct Word<'a> {
     pub text: &'a str,
 }
 
-/// Shorter words are not terms anyone has to know.
-const MIN_TERM_CHARS: usize = 5;
-
-impl Word<'_> {
-    /// Whether a reader is asked if they know it. The words the question is
-    /// fitted on are chosen by this too: a probe says nothing of a kind of word
-    /// it was never shown.
-    pub fn may_be_term(&self) -> bool {
-        self.text.chars().count() >= MIN_TERM_CHARS && self.text.chars().any(char::is_alphabetic)
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Document {
     pub text: String,

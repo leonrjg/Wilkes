@@ -6,8 +6,9 @@ use std::sync::OnceLock;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::segment::{content_key, Document, IdSource};
-use super::types::Span;
+use super::segment::content_key;
+#[cfg(test)]
+use super::segment::{Document, IdSource};
 use crate::read::LabelledSpan;
 
 /// A tone axis with a contrast set.
@@ -242,13 +243,6 @@ pub struct ControlSet {
     pub items: Vec<ControlItem>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-pub struct Term {
-    pub term: String,
-    pub real: bool,
-    pub frames: Vec<String>,
-}
-
 /// What a statement is about, as far as doubting it goes: a reader is far
 /// better at some kinds than at others, so each is validated by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -366,11 +360,6 @@ struct Controls {
     sets: Vec<ControlSet>,
 }
 #[derive(Deserialize)]
-struct Terms {
-    version: u32,
-    terms: Vec<Term>,
-}
-#[derive(Deserialize)]
 struct Statements {
     version: u32,
     statements: Vec<Statement>,
@@ -404,7 +393,6 @@ pub struct ReferenceSets {
     pub essays: Vec<Essay>,
     pub axes: Vec<ContrastAxis>,
     pub controls: Vec<ControlSet>,
-    pub terms: Vec<Term>,
     pub statements: Vec<Statement>,
     pub explanations: Vec<Explanation>,
     pub references: Vec<ReferenceItem>,
@@ -426,17 +414,19 @@ pub fn sets() -> &'static ReferenceSets {
             include_str!("reference/contrast_pairs.json"),
         );
         let controls: Controls = parse("controls", include_str!("reference/controls.json"));
-        let terms: Terms = parse("terms", include_str!("reference/terms.json"));
         let statements: Statements = parse("statements", include_str!("reference/statements.json"));
         let audiences: Audiences = parse("audiences", include_str!("reference/audiences.json"));
         let references: References = parse("references", include_str!("reference/references.json"));
         let relations: Relations = parse("relations", include_str!("reference/relations.json"));
         let stances: Stances = parse("stance", include_str!("reference/stance.json"));
+        // Keep the retired term set's contribution so existing fits and
+        // measurements for all remaining signals stay valid.
+        const RETIRED_SET_VERSIONS: u32 = 2;
         ReferenceSets {
-            version: hosts.version
+            version: RETIRED_SET_VERSIONS
+                + hosts.version
                 + contrasts.version
                 + controls.version
-                + terms.version
                 + statements.version
                 + audiences.version
                 + references.version
@@ -446,7 +436,6 @@ pub fn sets() -> &'static ReferenceSets {
             essays: hosts.essays,
             axes: contrasts.axes,
             controls: controls.sets,
-            terms: terms.terms,
             statements: statements.statements,
             explanations: audiences.explanations,
             references: references.items,
@@ -458,20 +447,6 @@ pub fn sets() -> &'static ReferenceSets {
 
 fn whole(text: &str) -> (usize, usize) {
     (0, text.chars().count())
-}
-
-/// Where `needle` first occurs in `text`, in code points.
-pub fn find_span(text: &str, needle: &str) -> Option<(usize, usize)> {
-    let lowered: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
-    let wanted: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
-    // Only comparable position by position when lowercasing kept the length.
-    if wanted.is_empty() || lowered.len() != text.chars().count() {
-        return None;
-    }
-    lowered
-        .windows(wanted.len())
-        .position(|w| w == wanted)
-        .map(|at| (at, at + wanted.len()))
 }
 
 impl ReferenceSets {
@@ -491,69 +466,6 @@ impl ReferenceSets {
                 })
             })
             .collect()
-    }
-
-    /// Real and invented terms in their frames, then ordinary words.
-    pub fn term_items(&self) -> anyhow::Result<Vec<LabelledSpan>> {
-        let mut items = self.framed_terms()?;
-        let ordinary = self.ordinary_words(&items);
-        items.extend(ordinary);
-        Ok(items)
-    }
-
-    /// A real term and the invented one after it share their frames, so the two
-    /// are one group: apart, the frame would give the answer away.
-    fn framed_terms(&self) -> anyhow::Result<Vec<LabelledSpan>> {
-        self.terms
-            .iter()
-            .enumerate()
-            .flat_map(|(i, term)| term.frames.iter().map(move |frame| (i, term, frame)))
-            .map(|(index, term, frame)| {
-                let span = find_span(frame, &term.term).ok_or_else(|| {
-                    anyhow::anyhow!("The frame {frame:?} does not hold {:?}", term.term)
-                })?;
-                Ok(LabelledSpan {
-                    text: frame.clone(),
-                    span,
-                    label: !term.real,
-                    group: format!("pair-{}", index / 2),
-                })
-            })
-            .collect()
-    }
-
-    /// The words around the `framed` terms and those of the contrast pairs, each
-    /// once, all of them known. The signal asks about every word of a draft:
-    /// fitted on terms alone, the probe takes "these" or "reason" for unknown.
-    /// Not the host essays', which are what the threshold is set on.
-    fn ordinary_words(&self, framed: &[LabelledSpan]) -> Vec<LabelledSpan> {
-        let frames = framed
-            .iter()
-            .map(|item| (item.text.as_str(), item.group.clone(), Some(item.span)));
-        let pairs = self.axes.iter().flat_map(|axis| {
-            axis.pairs.iter().flat_map(move |pair| {
-                [&pair.high, &pair.low]
-                    .map(|text| (text.as_str(), format!("{}-{}", axis.id.id(), pair.id), None))
-            })
-        });
-        let mut met = std::collections::HashSet::new();
-        let mut items = Vec::new();
-        for (text, group, term) in frames.chain(pairs) {
-            let document = Document::parse(text, None, &mut IdSource::default());
-            for word in document.words(Span::new(0, document.len())) {
-                let span = (word.span.start, word.span.end);
-                let is_term = term.is_some_and(|(start, end)| span.0 < end && start < span.1);
-                if word.may_be_term() && !is_term && met.insert(word.text.to_lowercase()) {
-                    items.push(LabelledSpan {
-                        text: text.to_string(),
-                        span,
-                        label: false,
-                        group: group.clone(),
-                    });
-                }
-            }
-        }
-        items
     }
 
     /// True and false statements, the four of a pair together: apart, one
@@ -654,10 +566,6 @@ mod tests {
             assert_eq!(items.iter().filter(|i| i.label).count() * 2, items.len());
             assert!(sets.control(axis).is_some(), "{axis:?}");
         }
-        assert!(sets.term_items().unwrap().len() >= 300);
-        for pair in sets.terms.chunks(2) {
-            assert_ne!(pair[0].real, pair[1].real, "{}", pair[0].term);
-        }
         for pair in sets.statements.chunks(4) {
             let shape: Vec<(bool, bool)> = pair.iter().map(|s| (s.is_true, s.negated)).collect();
             let expected = [(true, false), (false, false), (false, true), (true, true)];
@@ -708,36 +616,11 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_words_are_shown_to_the_term_probe_as_known() {
-        let items = sets().term_items().unwrap();
-        let word = |item: &LabelledSpan| -> String {
-            let (start, end) = item.span;
-            let word: String = item.text.chars().skip(start).take(end - start).collect();
-            word.to_lowercase()
-        };
-        let invented: HashSet<String> = items.iter().filter(|i| i.label).map(word).collect();
-        let framed = sets().framed_terms().unwrap().len();
-        let ordinary: Vec<String> = items[framed..].iter().map(word).collect();
-        assert!(ordinary.len() >= 1000, "{}", ordinary.len());
-        for common in ["these", "there", "before", "nobody"] {
-            assert!(ordinary.iter().any(|w| w == common), "{common}");
-        }
-        assert_eq!(
-            ordinary.iter().collect::<HashSet<_>>().len(),
-            ordinary.len()
-        );
-        assert!(items[framed..].iter().all(|i| !i.label));
-        assert!(ordinary.iter().all(|w| !invented.contains(w)));
-    }
-
-    #[test]
     fn ids_are_unique_where_groups_are_built_on_them() {
         for axis in &sets().axes {
             let ids: HashSet<&str> = axis.pairs.iter().map(|p| p.id.as_str()).collect();
             assert_eq!(ids.len(), axis.pairs.len());
         }
-        let terms: HashSet<&str> = sets().terms.iter().map(|t| t.term.as_str()).collect();
-        assert_eq!(terms.len(), sets().terms.len());
     }
 
     #[test]
@@ -773,11 +656,5 @@ mod tests {
                 tagged.len()
             );
         }
-    }
-
-    #[test]
-    fn a_term_is_found_whatever_its_case() {
-        assert_eq!(find_span("The Café rule", "café"), Some((4, 8)));
-        assert_eq!(find_span("Nothing here", "café"), None);
     }
 }

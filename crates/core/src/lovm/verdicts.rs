@@ -110,7 +110,6 @@ fn sentence_badges<'a>(
         (EventKind::PredictableRun, Badge::Book),
         (EventKind::SurprisalSpike, Badge::Stumble),
         (EventKind::AmbiguousReference, Badge::Stumble),
-        (EventKind::UnfamiliarTerm, Badge::Stumble),
         (EventKind::WrongLink, Badge::WrongLink),
         (EventKind::MissingLink, Badge::MissingLink),
         (EventKind::MissingBreak, Badge::BreakHere),
@@ -281,19 +280,10 @@ pub fn state_at(
     };
     let mut open = spans(EventKind::PromiseOpened);
     open.retain(|promise| !delivered.contains(promise));
-    let mut unknown: Vec<String> = Vec::new();
-    for event in events.iter().filter(met) {
-        if event.kind == EventKind::UnfamiliarTerm {
-            if let Some(term) = event.detail.as_ref().filter(|t| !unknown.contains(t)) {
-                unknown.push(term.clone());
-            }
-        }
-    }
     // The last measurement at or before this paragraph: it is what the reader
     // came here with.
-    let latest = |values: &HashMap<usize, f64>| {
-        (0..=index).rev().find_map(|i| values.get(&i).copied())
-    };
+    let latest =
+        |values: &HashMap<usize, f64>| (0..=index).rev().find_map(|i| values.get(&i).copied());
     Some(ReaderState {
         paragraph: document.paragraphs[index].id,
         position,
@@ -301,7 +291,6 @@ pub fn state_at(
         summary: progress.summaries.get(&index).cloned(),
         open_promises: open,
         unresolved: spans(EventKind::AmbiguousReference),
-        unknown_terms: unknown,
         audience: (0..=index)
             .rev()
             .find_map(|i| progress.audience.get(&i).cloned()),
@@ -319,7 +308,6 @@ pub mod line_weights {
     pub const EVENTS: &[(EventKind, f64)] = &[
         (EventKind::SurprisalSpike, -0.5),
         (EventKind::AmbiguousReference, -0.5),
-        (EventKind::UnfamiliarTerm, -0.4),
         (EventKind::FlowBreak, -0.4),
         (EventKind::ThesisDrift, -0.4),
         (EventKind::UnusedParagraph, -0.3),
@@ -372,8 +360,7 @@ pub fn line(document: &Document, events: &[ReaderEvent], progress: &Progress) ->
             mood = mood * line_weights::CARRY + jolt;
             let held = state_at(document, events, progress, sentence.span.start);
             let standing = held.map_or(0.0, |state| {
-                line_weights::UNRESOLVED
-                    * (state.unresolved.len() + state.unknown_terms.len()) as f64
+                line_weights::UNRESOLVED * state.unresolved.len() as f64
                     + state.thesis.map_or(0.0, |t| line_weights::THESIS * t)
             });
             LinePoint {

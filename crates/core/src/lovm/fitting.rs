@@ -135,15 +135,11 @@ pub fn fitted(readouts: &FittedStore, bindings: Option<(&Dictionary, &BindingSto
 
 /// The fitting set of a concept and how it is read out: a direction where the
 /// set is contrast pairs, a probe where its items are labelled.
-fn fitting_set(
-    sets: &ReferenceSets,
-    concept: Concept,
-) -> anyhow::Result<(ReadoutKind, Vec<LabelledSpan>)> {
-    Ok(match concept {
-        Concept::UnfamiliarTerm => (ReadoutKind::Probe, sets.term_items()?),
+fn fitting_set(sets: &ReferenceSets, concept: Concept) -> (ReadoutKind, Vec<LabelledSpan>) {
+    match concept {
         Concept::Doubt => (ReadoutKind::Probe, sets.statement_items()),
         Concept::Tone(axis) => (ReadoutKind::Direction, sets.contrast_items(axis)),
-    })
+    }
 }
 
 /// The worker's held-out scores with what each item is.
@@ -221,7 +217,7 @@ pub fn fit_readout(
     concept: Concept,
     cancel: &CancellationToken,
 ) -> anyhow::Result<()> {
-    let (kind, items) = fitting_set(sets, concept)?;
+    let (kind, items) = fitting_set(sets, concept);
     let labels: Vec<bool> = items.iter().map(|item| item.label).collect();
     let found = match reader.perform(
         ReadOperation::FitReadout {
@@ -268,7 +264,7 @@ pub fn fit_binding(
     concept: Concept,
     cancel: &CancellationToken,
 ) -> anyhow::Result<()> {
-    let (_, items) = fitting_set(sets, concept)?;
+    let (_, items) = fitting_set(sets, concept);
     let labels: Vec<bool> = items.iter().map(|item| item.label).collect();
     let found = match reader.perform(
         ReadOperation::FitFeatures {
@@ -317,7 +313,7 @@ mod tests {
     #[test]
     fn a_held_out_statement_keeps_its_label_and_kind() {
         let sets = super::super::reference::sets();
-        let (_, items) = fitting_set(sets, Concept::Doubt).unwrap();
+        let (_, items) = fitting_set(sets, Concept::Doubt);
         let labels: Vec<bool> = items.iter().map(|i| i.label).collect();
         let found = held_out(sets, Concept::Doubt, &labels, &[(1, 0.5), (40, -0.5)]).unwrap();
         for (found, item) in found.iter().zip([1, 40]) {
@@ -331,7 +327,7 @@ mod tests {
     fn every_concept_has_a_fitting_set_with_both_classes() {
         let sets = super::super::reference::sets();
         for concept in Concept::ALL {
-            let (_, items) = fitting_set(sets, concept).unwrap();
+            let (_, items) = fitting_set(sets, concept);
             assert!(items.iter().any(|i| i.label) && items.iter().any(|i| !i.label));
         }
     }

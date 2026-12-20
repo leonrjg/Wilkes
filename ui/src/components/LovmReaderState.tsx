@@ -21,14 +21,12 @@ export function stateChanges(before: ReaderState | null, after: ReaderState): st
     const fresh = spans.filter((span) => !others.some((other) => overlaps(span, other))).length;
     if (fresh > 0) changes.push(`${change} ${fresh} ${fresh === 1 ? one : many}`);
   };
-  const earlier: Pick<ReaderState, "open_promises" | "unresolved" | "unknown_terms" | "audience" | "tone"> =
-    before ?? { open_promises: [], unresolved: [], unknown_terms: [], audience: null, tone: null };
+  const earlier: Pick<ReaderState, "open_promises" | "unresolved" | "audience" | "tone"> =
+    before ?? { open_promises: [], unresolved: [], audience: null, tone: null };
   count("Waiting for", after.open_promises, earlier.open_promises, "more promise", "more promises");
   count("Got", earlier.open_promises, after.open_promises, "promise delivered", "promises delivered");
   count("Unsure of", after.unresolved, earlier.unresolved, "more reference", "more references");
   count("Worked out", earlier.unresolved, after.unresolved, "reference", "references");
-  const terms = after.unknown_terms.filter((term) => !earlier.unknown_terms.includes(term));
-  if (terms.length > 0) changes.push(`Met without knowing: ${terms.join(", ")}`);
   if (after.audience && after.audience !== earlier.audience) changes.push(`Reads as written for: ${after.audience}`);
   if (after.tone && after.tone !== earlier.tone) changes.push(`Tone reads as: ${after.tone}`);
   return changes;
@@ -82,10 +80,7 @@ function StateHeld({ assistant, state }: { assistant: LovmAssistant; state: Read
           {state.unresolved.map((span) => <Passage key={span.start} assistant={assistant} span={span} />)}
         </Held>
       )}
-      {state.unknown_terms.length > 0 && (
-        <Held label="Met without knowing">{state.unknown_terms.join(", ")}</Held>
-      )}
-      {state.open_promises.length + state.unresolved.length + state.unknown_terms.length === 0 && (
+      {state.open_promises.length + state.unresolved.length === 0 && (
         <Held label="Open questions">None</Held>
       )}
     </dl>
