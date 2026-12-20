@@ -199,6 +199,13 @@ impl ReaderIdentity {
 pub type CharSpan = (usize, usize);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AttentionItem {
+    pub text: String,
+    pub queries: Vec<CharSpan>,
+    pub keys: Vec<CharSpan>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContinuationItem {
     pub context: String,
     pub candidates: Vec<String>,
@@ -294,6 +301,10 @@ pub enum ReadOperation {
         layers: Vec<usize>,
         pooled: bool,
     },
+    AttentionBatch {
+        items: Vec<AttentionItem>,
+        layers: Option<Vec<usize>>,
+    },
     Attention {
         text: String,
         queries: Vec<CharSpan>,
@@ -348,7 +359,9 @@ impl ReadOperation {
             | ReadOperation::FitReadout { .. }
             | ReadOperation::FitFeatures { .. }
             | ReadOperation::DictionaryFit { .. } => Some(ReaderOperation::HiddenStates),
-            ReadOperation::Attention { .. } => Some(ReaderOperation::Attention),
+            ReadOperation::Attention { .. } | ReadOperation::AttentionBatch { .. } => {
+                Some(ReaderOperation::Attention)
+            }
             ReadOperation::Attribution { .. } => Some(ReaderOperation::Attribution),
         }
     }
@@ -418,6 +431,14 @@ impl ReadRequest {
                 items: vec![counted(items.len())],
                 layers: layers.clone(),
                 pooled: *pooled,
+            },
+            ReadOperation::AttentionBatch { items, layers } => ReadOperation::AttentionBatch {
+                items: vec![AttentionItem {
+                    text: format!("<{} text(s)>", items.len()),
+                    queries: Vec::new(),
+                    keys: Vec::new(),
+                }],
+                layers: layers.clone(),
             },
             ReadOperation::Attention { text, layers, .. } => ReadOperation::Attention {
                 text: sized(text),
@@ -549,7 +570,10 @@ pub enum ReadResult {
     HiddenStates {
         items: Vec<Vec<Vec<Vec<Vec<f32>>>>>,
     },
-    /// Per query, per key.
+    /// Per text, per query, per key.
+    AttentionBatch {
+        items: Vec<Vec<Vec<f64>>>,
+    },
     Attention {
         weights: Vec<Vec<f64>>,
     },
@@ -682,6 +706,38 @@ pub trait Reader: Send + Sync {
                 anyhow::ensure!(
                     items.len() == expected,
                     "The reader did not go on with every text"
+                );
+                Ok(items)
+            }
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    fn attention_batch(
+        &self,
+        items: Vec<AttentionItem>,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<Vec<Vec<Vec<f64>>>> {
+        let expected: Vec<_> = items
+            .iter()
+            .map(|i| (i.queries.len(), i.keys.len()))
+            .collect();
+        match self.perform(
+            ReadOperation::AttentionBatch {
+                items,
+                layers: None,
+            },
+            cancel,
+        )? {
+            ReadResult::AttentionBatch { items } => {
+                anyhow::ensure!(
+                    items.len() == expected.len()
+                        && items
+                            .iter()
+                            .zip(expected)
+                            .all(|(matrix, (q, k))| matrix.len() == q
+                                && matrix.iter().all(|row| row.len() == k)),
+                    "The reader did not weigh every span in the batch"
                 );
                 Ok(items)
             }

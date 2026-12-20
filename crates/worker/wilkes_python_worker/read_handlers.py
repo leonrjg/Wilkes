@@ -100,9 +100,13 @@ def attribution(reader: Reader, request: ReadRequest) -> dict:
 
 def measure(reader: Reader, request: ReadRequest) -> dict:
     """One number per item, span and probe: the readouts, then the bindings."""
-    import torch
+    from .mlx_reading import MlxReader
 
     items, probes, bindings = request["items"], request["readouts"], request["bindings"]
+    if isinstance(reader, MlxReader) and probes and not bindings:
+        return {"kind": "measure", "items": reader.measure_probes(items, probes)}
+
+    import torch
     layers = sorted({p["layer"] for p in probes} | {b["layer"] for b in bindings})
     weights = [torch.tensor(p["weights"], device=reader.device) for p in probes]
     features = [
@@ -226,6 +230,9 @@ OPERATIONS = {
     "expectations": expectations,
     "hidden_states": hidden_states,
     "attention": attention,
+    "attention_batch": lambda reader, req: {
+        "kind": "attention_batch", "items": reader.attention_batch(req["items"], req.get("layers"))
+    },
     "attribution": attribution,
     "measure": measure,
     "fit_readout": fit_readout,

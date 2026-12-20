@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .models import NATIVE_PRECISION, watched_download
 from .reading import (
     BATCH_TOKENS,
+    QUIET_CHUNK_TOKENS,
     MAX_ALTERNATIVES,
     MEASURED_TOKENS,
     Reader,
@@ -345,9 +346,7 @@ class TransformersReader(Reader):
             for handle in handles:
                 handle.remove()
 
-    def attention(
-        self, text: str, queries: List[Span], keys: List[Span], layers: Optional[List[int]]
-    ) -> List[List[float]]:
+    def attention_batch(self, items: List[dict], layers: Optional[List[int]]) -> list:
         """How much each query span attends to each key span.
 
         The weight a query's tokens put on a key's tokens, averaged over heads,
@@ -361,22 +360,30 @@ class TransformersReader(Reader):
         missing = [layer for layer in wanted if layer not in self.attention_layers]
         if missing or not wanted:
             raise Unsupported(f"'{self.model_id}' exposes no attention at layers {missing}")
-        ids, offsets = self.encode(text)
-        query_rows = [span_tokens(offsets, span) for span in queries]
-        key_columns = [span_tokens(offsets, span) for span in keys]
-        total = torch.zeros(len(queries), len(keys), dtype=torch.float32)
+        entries = []
+        totals = []
+        for index, item in enumerate(items):
+            cancel_token.check()
+            ids, offsets = self.encode(item["text"])
+            queries = [span_tokens(offsets, span) for span in item["queries"]]
+            keys = [span_tokens(offsets, span) for span in item["keys"]]
+            entries.append((index, ids, queries, keys))
+            totals.append(torch.zeros(len(queries), len(keys), dtype=torch.float32,
+                                      device=self.device))
 
         def hook(_module: Any, _inputs: Any, output: Any) -> Any:
             weights = output[1]
             if weights is None:
                 raise Unsupported(f"'{self.model_id}' does not return attention weights")
-            mean = weights[0].float().mean(dim=0)
-            mean[:, 0] = 0
+            cancel_token.check()
+            mean = weights.float().mean(dim=1)
+            mean[:, :, 0] = 0
             mean = mean / mean.sum(dim=-1, keepdim=True).clamp_min(1e-9)
-            for q, rows in enumerate(query_rows):
-                weight = mean[rows].mean(dim=0)
-                for k, columns in enumerate(key_columns):
-                    total[q, k] += float(weight[columns].sum())
+            for line, (index, _, queries, keys) in enumerate(batch):
+                for q, rows in enumerate(queries):
+                    weight = mean[line, rows].mean(dim=0)
+                    for k, columns in enumerate(keys):
+                        totals[index][q, k] += weight[columns].sum()
             # Dropped here, layer by layer: kept, they are layers × heads × length².
             return (output[0], None, *output[2:])
 
@@ -384,12 +391,14 @@ class TransformersReader(Reader):
         self.model.set_attn_implementation("eager")
         handles = [self.layers[i].self_attn.register_forward_hook(hook) for i in wanted]
         try:
-            self._forward([ids], logits=False)
+            # Bound padding as well as the quadratic attention matrices.
+            for batch in self._batches(entries, QUIET_CHUNK_TOKENS):
+                self._forward([ids for _, ids, _, _ in batch], logits=False)
         finally:
             for handle in handles:
                 handle.remove()
             self.model.set_attn_implementation(before)
-        return (total / len(wanted)).tolist()
+        return [(total / len(wanted)).tolist() for total in totals]
 
     def attribution(self, text: str, target: Span, sources: List[Span]) -> List[float]:
         """What each source adds to the log-probability of `target`: the

@@ -283,6 +283,17 @@ class SharedReaderTests:
             result = reader.token_logprobs("the harbour ", "ice stop", 1, 0, None)
             self.assertEqual([(t["start"], t["end"]) for t in result["tokens"]], [(0, 3), (4, 8)])
 
+    def test_cold_paragraph_batches_match_token_means(self):
+        texts = ["the ice", TEXT, " ".join(TEXT.split()[:90]), " ".join(TEXT.split()[20:125])]
+        for _, reader in self.each():
+            batch = reader.continuations([{"context": "", "candidates": [t]} for t in texts])
+            for text, (score,) in zip(texts, batch, strict=True):
+                tokens = reader.token_logprobs("", text, 1, 0, None)["tokens"]
+                self.assertEqual(score["tokens"], len(tokens))
+                self.assertAlmostEqual(score["logprob"] / len(tokens),
+                                       sum(t["logprob"] for t in tokens) / len(tokens),
+                                       places=self.places)
+
     def test_continuations_score_alike_with_and_without_a_shared_prefix(self):
         items = [{"context": TEXT, "candidates": [" first cost", " ice"]},
                  {"context": "the ice", "candidates": [" stop"]}]
@@ -474,6 +485,19 @@ class TransformersReaderTests(SharedReaderTests, unittest.TestCase):
     engine = "transformers"
     attention_layers = {"full": [0, 1, 2, 3], "hybrid": [1, 3]}
 
+    def test_attention_batches_preserve_span_order_and_padding(self):
+        items = [{"text": "the harbour freezes in january", "queries": [(12, 19), (23, 30)],
+                  "keys": [(0, 3), (4, 11)]},
+                 {"text": "ice stop", "queries": [(4, 8)], "keys": [(0, 3)]}]
+        for _, reader in self.each():
+            alone = [reader.attention(**item, layers=None) for item in items]
+            with mock.patch.object(reader, "_forward", wraps=reader._forward) as forward:
+                together = reader.attention_batch(items, None)
+            self.assertEqual(forward.call_count, 1)
+            for left, right in zip(alone, together, strict=True):
+                for a, b in zip(sum(left, []), sum(right, []), strict=True):
+                    self.assertAlmostEqual(a, b, places=5)
+
     def test_attention_is_a_share_of_what_precedes_the_query(self):
         for _, reader in self.each():
             spans = [(0, len(TEXT) // 2), (len(TEXT) // 2, len(TEXT))]
@@ -517,6 +541,38 @@ class MlxReaderTests(SharedReaderTests, unittest.TestCase):
         patch.start()
         cls.addClassCleanup(patch.stop)
         super().setUpClass()
+
+    def test_mlx_scores_independent_contexts_in_one_forward(self):
+        items = [{"context": "the ice", "candidates": [" stop", " there"]},
+                 {"context": "the harbour freezes", "candidates": [" in january"]},
+                 {"context": "", "candidates": ["the cost of ice"]}]
+        for _, reader in self.each():
+            alone = [reader.continuations([item])[0] for item in items]
+            with mock.patch.object(reader, "model", wraps=reader.model) as model:
+                together = reader.continuations(items)
+            self.assertEqual(model.call_count, 1)
+            self.assertEqual(model.call_args.args[0].shape[0], 3)
+            for a, b in zip(sum(alone, []), sum(together, []), strict=True):
+                self.assertEqual(a["tokens"], b["tokens"])
+                self.assertAlmostEqual(a["logprob"], b["logprob"], places=self.places)
+
+    def test_cancel_interrupts_long_mlx_batches_between_chunks(self):
+        token = self.reading.cancel_token
+        self.addCleanup(token.end)
+        for _, reader in self.each():
+            token.begin(42)
+            original = reader.model
+
+            def stop(inputs, cache):
+                self.assertLessEqual(inputs.size, self.reading.CHUNK_TOKENS)
+                token.cancel(42)
+                return original(inputs, cache=cache)
+
+            with mock.patch.object(reader, "model", side_effect=stop) as model:
+                with self.assertRaises(self.reading.Cancelled):
+                    reader.continuations([{"context": "", "candidates": [TEXT]}] * 2)
+                self.assertEqual(model.call_count, 1)
+            token.end()
 
     def test_what_it_does_not_provide_is_refused(self):
         for _, reader in self.each():

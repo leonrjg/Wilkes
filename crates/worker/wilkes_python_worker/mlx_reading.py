@@ -20,6 +20,7 @@ from .reading import (
     Unsupported,
     cancel_token,
     loaded_revision,
+    span_tokens,
 )
 
 
@@ -68,8 +69,6 @@ class Tap:
 
 
 class MlxReader(Reader):
-    # A batch takes as long as its texts one after another, once each has more
-    # than a token to read: nothing is gained by reading a context twice.
     shared_context_tokens = 0
 
     side_by_side_tokens = 12_288
@@ -235,10 +234,59 @@ class MlxReader(Reader):
         return row
 
     def chosen(self, logits: Any, targets: List[int]) -> List[float]:
+        return self._chosen(logits, targets).tolist()
+
+    @staticmethod
+    def _chosen(logits: Any, targets: List[int]) -> Any:
         import mlx.core as mx
 
         picked = mx.take_along_axis(logits, mx.array(targets)[:, None], axis=-1)[:, 0]
-        return (picked - mx.logsumexp(logits, axis=-1)).tolist()
+        return picked - mx.logsumexp(logits, axis=-1)
+
+    def share_context(self, encoded, shared, cuts, count):
+        if not super().share_context(encoded, shared, cuts, count):
+            return False
+        # Preserve draft checkpoints and avoid duplicating long shared prompts
+        # for multi-token answers. Single-token choices share a predictor below.
+        return (count == 1 or (cuts and cuts[-1] >= CHUNK_TOKENS)
+                or (shared >= CHUNK_TOKENS and len(encoded) > 1
+                    and any(len(ids) > shared + 1 for ids, _ in encoded))
+                or self.checkpoints.nearest(encoded[0][0], shared).length > 0)
+
+    def score(self, batch: List[Tuple[Any, List[int], int]]) -> List[List[float]]:
+        """Right padding cannot affect earlier predictions. Each unique input
+        row runs once, even when several answers use its last distribution."""
+        import mlx.core as mx
+
+        results = [[] for _ in batch]
+        groups = {}
+        for index, (_, ids, first) in enumerate(batch):
+            groups.setdefault(tuple(ids[:-1]), []).append((index, first, ids))
+        # Bound padding and batch size, then bound logits per cancellable step.
+        entries = [(answers, ids) for ids, answers in groups.items()]
+        limit = CHUNK_TOKENS if len(groups) > CHUNK_TOKENS else QUIET_CHUNK_TOKENS
+        for rows in self._batches(entries, limit):
+            width = max(len(ids) for _, ids in rows)
+            step = CHUNK_TOKENS // len(rows)
+            padded = mx.array([ids + (self.anchor,) * (width - len(ids)) for _, ids in rows])
+            cache = self._new_cache()
+            for start in range(0, width, step):
+                cancel_token.check()
+                end = min(start + step, width)
+                logits = self.model(padded[:, start:end], cache=cache)
+                values, places = [], []
+                for line, (answers, _) in enumerate(rows):
+                    for index, first, ids in answers:
+                        left, right = max(first, start + 1), min(len(ids), end + 1)
+                        if left >= right:
+                            continue
+                        part = logits[line, left - start - 1:right - start - 1].astype(mx.float32)
+                        values.append(self._chosen(part, ids[left:right]))
+                        places.append(index)
+                mx.eval(values, [c.state for c in cache])
+                for index, value in zip(places, values, strict=True):
+                    results[index].extend(value.tolist())
+        return results
 
     def records(self, logits: Any, targets: List[int]) -> List[TokenRecord]:
         import mlx.core as mx
@@ -266,10 +314,50 @@ class MlxReader(Reader):
         mx.eval(tokens, values)
         return list(zip(tokens.tolist(), values.tolist()))
 
-    def span_states(self, items: List[dict], layers: List[int], visit: Any) -> None:
+    def measure_probes(self, items: List[dict], probes: List[dict]) -> list:
+        """Pool and project on Metal. Only final scalar scores leave MLX."""
         import mlx.core as mx
+
+        layers = sorted({p["layer"] for p in probes})
+        weights = [mx.array(p["weights"], dtype=mx.float32) for p in probes]
+        results = [None] * len(items)
+
+        def project(batch, whole):
+            values, places = [], []
+            for line, (row, _, offsets) in enumerate(batch):
+                spans = [mx.array(span_tokens(offsets, s)) for s in items[row]["spans"]]
+                if not spans:
+                    results[row] = []
+                    continue
+                means = {layer: mx.stack([whole[layer][line, tokens].mean(axis=0)
+                                          for tokens in spans]) for layer in layers}
+                values.append(mx.stack([means[p["layer"]] @ w
+                                        for p, w in zip(probes, weights)], axis=1))
+                places.append(row)
+            mx.eval(values)
+            for row, scores in zip(places, values, strict=True):
+                results[row] = [[score + p["bias"] for score, p in zip(line, probes)]
+                                for line in scores.tolist()]
+
+        self._state_batches(items, layers, project)
+        return results
+
+    def span_states(self, items: List[dict], layers: List[int], visit: Any) -> None:
         import numpy as np
         import torch
+
+        def export(batch, whole):
+            arrays = {layer: np.array(states) for layer, states in whole.items()}
+            for line, (row, ids, offsets) in enumerate(batch):
+                visit(row, offsets, {
+                    layer: torch.from_numpy(arrays[layer][line, :len(ids)]).to(self.device)
+                    for layer in layers
+                })
+
+        self._state_batches(items, layers, export)
+
+    def _state_batches(self, items: List[dict], layers: List[int], visit: Any) -> None:
+        import mlx.core as mx
 
         for layer in layers:
             if not 0 <= layer < self.layer_count:
@@ -279,7 +367,10 @@ class MlxReader(Reader):
         try:
             for layer, original in originals.items():
                 self.layers[layer] = Tap(original, kept, layer)
-            entries = [(row, *self.encode(item["text"])) for row, item in enumerate(items)]
+            entries = []
+            for row, item in enumerate(items):
+                cancel_token.check()
+                entries.append((row, *self.encode(item["text"])))
             # No more at once than a cancel can wait for.
             for batch in self._batches(entries, QUIET_CHUNK_TOKENS):
                 width = max(len(ids) for _, ids, _ in batch)
@@ -297,13 +388,9 @@ class MlxReader(Reader):
                     # neither it nor the logits cost anything.
                     mx.eval(found, [c.state for c in cache[: max(layers) + 1]])
                     for layer, states in zip(layers, found):
-                        parts[layer].append(np.array(states))
-                whole = {layer: np.concatenate(parts[layer], axis=1) for layer in layers}
-                for line, (row, ids, offsets) in enumerate(batch):
-                    visit(row, offsets, {
-                        layer: torch.from_numpy(whole[layer][line, : len(ids)]).to(self.device)
-                        for layer in layers
-                    })
+                        parts[layer].append(states)
+                cancel_token.check()
+                visit(batch, {layer: mx.concatenate(parts[layer], axis=1) for layer in layers})
         finally:
             for layer, original in originals.items():
                 self.layers[layer] = original
@@ -325,8 +412,7 @@ def load(model_id: str, device: str, ignore_repo_code: bool) -> MlxReader:
         )
     import torch
 
-    # Beside the model, where there is room; the readouts' own arithmetic is
-    # small either way.
+    # Dictionary encoders and fitting still consume Torch tensors.
     beside = "mps" if torch.backends.mps.is_available() else "cpu"
     # The wrapper adds streaming this does not use, and hides the offsets.
     plain = getattr(tokenizer, "_tokenizer", tokenizer)

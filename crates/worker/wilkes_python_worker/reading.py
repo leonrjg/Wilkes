@@ -397,6 +397,9 @@ class Reader:
     def attention(
         self, text: str, queries: List[Span], keys: List[Span], layers: Optional[List[int]]
     ) -> List[List[float]]:
+        return self.attention_batch([{"text": text, "queries": queries, "keys": keys}], layers)[0]
+
+    def attention_batch(self, items: List[dict], layers: Optional[List[int]]) -> list:
         raise Unsupported(f"'{self.model_id}' exposes no attention on this engine")
 
     def attribution(self, text: str, target: Span, sources: List[Span]) -> List[float]:
@@ -662,6 +665,9 @@ class Reader:
             for ids, total in zip(chosen, totals)
         ]
 
+    def share_context(self, encoded, shared, cuts, count):
+        return self.prefix_reuse and shared >= max(1, self.shared_context_tokens)
+
     def continuations(self, items: List[dict]) -> List[List[dict]]:
         """The log-probability of each candidate after its item's context."""
         results: List[List[Optional[dict]]] = [[None] * len(i["candidates"]) for i in items]
@@ -671,6 +677,7 @@ class Reader:
             context, candidates = item["context"], item["candidates"]
             encoded, cuts = [], []
             for candidate in candidates:
+                cancel_token.check()
                 if not candidate:
                     raise ValueError("A candidate continuation is empty")
                 ids, offsets = self.encode(context + candidate)
@@ -681,7 +688,7 @@ class Reader:
             for ids, _ in encoded[1:]:
                 while ids[:shared] != encoded[0][0][:shared]:
                     shared -= 1
-            if self.prefix_reuse and shared >= max(1, self.shared_context_tokens):
+            if self.share_context(encoded, shared, cuts, len(items)):
                 for column, logprobs in enumerate(self._after_context(encoded, shared, cuts)):
                     results[row][column] = {"logprob": sum(logprobs), "tokens": len(logprobs)}
             else:
@@ -690,7 +697,7 @@ class Reader:
                 )
         for batch in self._batches(batched, BATCH_TOKENS):
             cancel_token.check()
-            for ((row, column), _, _), values in zip(batch, self.score(batch)):
+            for ((row, column), _, _), values in zip(batch, self.score(batch), strict=True):
                 results[row][column] = {"logprob": sum(values), "tokens": len(values)}
         return results
 
