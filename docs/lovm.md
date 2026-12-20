@@ -15,7 +15,7 @@ signals  ->  events  ->  verdicts and reader state  ->  editor surfaces
 - **Verdict**: the badge a sentence gets, derived from its events.
 - **Reader state**: what the reader holds at a position: inferred thesis, open promises, unresolved references, unknown terms, assumed audience.
 
-Signal sources are the three model roles: the existing `Embedder` and `Generator`, and a new `Reader` (3.1).
+Signal sources are the model roles: the existing `Embedder` and `Generator`, a second embedder slot for style (3.11), and a new `Reader` (3.1).
 
 ## 2. Inputs from the writer
 
@@ -41,7 +41,8 @@ Operations, each optional per engine and model:
 
 - **`ReaderCapability`**: what a model on an engine provides, known without loading it, in the manner of `EmbedderCapability`: which operations, how many layers, which layers expose attention, context length, size.
 - **Reader identity**: engine, model, artifact revision, precision or quantisation, tokenizer. Everything fitted or measured against a reader (readouts, feature bindings, tiers) is stored under this identity, as embedding indexes are under `EmbeddingSpaceIdentity`.
-- A reader and a generator backed by the same weights can share one resident model.
+- **Worker kind**: the Reader is its own worker kind with its own residency permit, beside embed, generate and recognize.
+- **First engine**: the Python worker. Transformers returns every operation above from one forward pass for an arbitrary Hugging Face model, and a model that needs a different Transformers release gets its own environment through the existing per-model environments. Candle and Ollama can later report the subset they expose (token log-probabilities and continuation scoring from the decoder's logits).
 
 ### 3.2 Feature dictionaries (sparse autoencoders)
 
@@ -90,6 +91,16 @@ For a configuration (embedder, style embedder, reader, dictionary), each availab
 - **Tentative**: raises an event marked tentative.
 - **Corroborating**: adds to or subtracts from the strength of an event raised by another signal.
 
+| Tier | Planted unit ranked first | AUC, for signals that score many units |
+|---|---|---|
+| Established | at least 90% | at least 0.95 |
+| Tentative | at least 60% | at least 0.80 |
+| Corroborating | above chance | at least 0.65 |
+| Uninformative (listed, not used) | below that | below that |
+
+- The band is read from the lower bound of the score's confidence interval, over at least 30 planted documents per signal.
+- A signal that has a control set takes the lower of its planted-flaw score and its control score.
+
 Tiers are stored per configuration identity and recomputed when the configuration or the reference-set version changes. Settings lists every signal with its availability, score and tier, so the effect of changing models is visible.
 
 ### 3.7 Analysis session
@@ -104,6 +115,10 @@ One per open document. It owns:
   - *idle or on request*: per-paragraph removal tests, attribution, explanations.
 - **Cancellation**: an edit cancels work it has made stale.
 - **Normalisation**: each score is expressed as a rank within the document and relative to the writer baseline.
+- **Windows** for documents longer than the reader can hold. The window size comes from memory per token, measured for the installed reader at install.
+  - *Local signals* (predictability, promises, reference, term familiarity, tone) read overlapping windows aligned to paragraph boundaries, each prefixed with the brief's thesis and the opening paragraph.
+  - *Document-level signals* (dependency, thesis likelihood) read a packed window: the opening, the conclusion and the candidate paragraphs. Dependency is measured per section first, then per paragraph inside the sections that carry weight.
+  - Hidden states and attention are requested for the spans and layers a signal needs.
 
 It emits events as they are established, revised or withdrawn.
 
@@ -137,6 +152,10 @@ In the document editor:
 - draft comparison: badges that appeared, cleared or changed between two versions;
 - dismissing a badge with a reason, kept with the document;
 - the brief editor, and a switch for tentative signals.
+
+### 3.11 Style embedder
+
+A second embedder slot: a separately selected embedding model with its own identity and setting, used by LOVM for voice and kept out of the semantic index. The embed worker keeps it loaded beside the main embedder, as the recognize worker keeps its several models.
 
 ## 4. Signal catalogue
 
@@ -180,19 +199,68 @@ First-pass results are from `Qwen3.5-2B-Base` and three embedding models on smal
 | Great, brilliant | Surprising and depended on; provisional until the draft is complete |
 | Turning point | The paragraph where thesis likelihood jumps |
 
-## 6. Build order
+## 6. Implementation tasks
 
-1. **Reader role**: capability, identity, engine dispatch, worker role; token log-probabilities and continuation scoring on the first engine.
-2. **Session and registry**: segmentation, caches, scheduling, the signal registry; the embedder signals and predictability; events, verdicts, and badges with an explanation panel in the editor.
-3. **Reference sets and validation**: planters, the validation run, tiers, the settings listing.
-4. **Hidden states and readouts**: term familiarity, tone directions, doubt; the continuation-scoring signals (promises, reference, audience, thesis likelihood).
-5. **Feature dictionaries**: catalogue, encode, fit check, feature finder; tone and term familiarity by features.
-6. **Dependency and reader state**: attention, removal tests, input attribution; reader state, the line, lenses.
-7. **Explanations and review**: the `Generator` tasks; margin remarks, review walkthrough, retry, draft comparison, dismissals.
+Grouped by milestone, in build order. Each milestone leaves something usable; tasks within one are listed in dependency order.
 
-## 7. Open questions
+### M1. Reader role
 
-- Which engine implements `Reader` first. The Python worker's stack exposes every operation; the others would report a subset.
-- The score bands that separate the three tiers.
-- Whether the style embedder is a second embedder slot or a role on the existing one.
-- How long documents are windowed when a reader's memory grows with length (18 GB at 4,000 tokens for the 2B model at full precision on a 24 GB machine).
+- **R1** Types: the `Reader` trait with its operations, `ReaderCapability`, reader identity, reader settings (enabled, engine, model, device).
+- **R2** Worker kind for reading, with its residency permit and manager; request and event messages for token log-probabilities and continuation scoring.
+- **R3** Python worker: load a causal language model; token log-probabilities with offsets and top alternatives; continuation scoring over a shared context; a capability report.
+- **R4** Reader engine dispatch and catalogue: listing, download, per-model environment needs; the capability manifest exposed to the API and the UI.
+- **R5** Prefix reuse in the Python worker.
+
+### M2. Session, registry and first signals
+
+- **S1** Segmentation of a document into paragraphs, sentences and tokens with ids that survive edits.
+- **S2** Analysis session: caches, the three cadences, cancellation, the event stream to the UI.
+- **S3** Signal registry: the entry shape, availability from capabilities, within-document normalisation.
+- **S4** Embedder signals: flow, thesis drift, redundancy, filler, coverage, ending on topic, structure.
+- **S5** Predictability: predictable runs, surprisal spikes, the expected continuation.
+- **S6** Event types and the verdict mapping.
+- **S7** The brief: stored with the document, with an editor.
+- **S8** Windows for local signals, sized from the per-model memory measurement.
+- **S9** Editor: badges after sentences, the explanation panel, tentative styling.
+
+### M3. Reference sets and validation
+
+- **V1** Reference-set format and the bundled sets: contrast pairs, labelled sets, control sets, host essays.
+- **V2** Planters that insert or move text: unrelated paragraph, tangent, swapped words, hedged sentence, truncated enumeration.
+- **V3** Planters that rewrite through the `Generator`: paraphrase, restating sentence, register rewrite, opposite conclusion.
+- **V4** Validation run: scores with confidence bounds, tiers per configuration identity, recomputation when the configuration or set version changes.
+- **V5** Settings: every signal with its availability, score and tier.
+- **V6** Writer baseline: choosing the documents, per-signal baseline statistics, use as host texts.
+
+### M4. Style embedder
+
+- **E1** The second embedder slot: setting, identity, both models loaded in the embed worker.
+- **E2** Voice signal.
+
+### M5. Hidden states and readouts
+
+- **H1** Reader operation for hidden states (layers, spans, pooled or per token) in the Python worker and the messages for it.
+- **H2** Readouts: fitting directions and probes from reference sets, layer choice by cross-validation, the store per reader identity, applying them beside the reader.
+- **H3** Signals: term familiarity, tone, doubt.
+- **H4** Continuation-scoring signals: open promise, reference, audience, thesis likelihood.
+
+### M6. Feature dictionaries
+
+- **F1** Dictionary catalogue, download and loading; encoding beside the reader.
+- **F2** Fit check at install.
+- **F3** Feature finder and the binding store.
+- **F4** Tone and term familiarity by feature bindings.
+
+### M7. Dependency and reader state
+
+- **D1** Reader operations for attention and input attribution.
+- **D2** Signals: unused paragraph by attention and by removal, dependency ordering, reference by attention.
+- **D3** Packed windows for document-level signals, with the section-then-paragraph pass.
+- **D4** Reader state and the line, with its weights in one place.
+- **D5** Editor: the line, lenses, the expected continuation at the caret.
+
+### M8. Explanations and review
+
+- **X1** `Generator` tasks: explain an event, margin remark, stance check, claim check.
+- **X2** Ending stance and hanging claim, as events fed by the stance and claim checks.
+- **X3** Editor: margin remarks, review walkthrough, retry, draft comparison, dismissals.
