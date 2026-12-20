@@ -508,7 +508,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         assert_eq!(store.list_saved_works().unwrap().len(), 1);
         assert_eq!(
             store
@@ -524,7 +524,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         schema_five(dir.path());
         let conn = rusqlite::Connection::open(dir.path().join("research.db")).unwrap();
-        conn.pragma_update(None, "user_version", 7).unwrap();
+        conn.pragma_update(None, "user_version", 8).unwrap();
         drop(conn);
         assert!(ResearchStore::open(dir.path(), &dir.path().join("none.json")).is_err());
     }

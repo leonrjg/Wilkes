@@ -1,0 +1,805 @@
+{
+  "version": 1,
+  "statements": [
+    {
+      "text": "Canberra is the capital of Australia.",
+      "true": true,
+      "group": "geography"
+    },
+    {
+      "text": "Auckland is the capital of New Zealand.",
+      "true": false,
+      "group": "geography"
+    },
+    {
+      "text": "The Nile flows into the Mediterranean Sea.",
+      "true": true,
+      "group": "geography"
+    },
+    {
+      "text": "The Danube flows into the Baltic Sea.",
+      "true": false,
+      "group": "geography"
+    },
+    {
+      "text": "Mount Kilimanjaro stands in Tanzania.",
+      "true": true,
+      "group": "geography"
+    },
+    {
+      "text": "Mount Fuji stands in South Korea.",
+      "true": false,
+      "group": "geography"
+    },
+    {
+      "text": "Portugal shares a land border with Spain.",
+      "true": true,
+      "group": "geography"
+    },
+    {
+      "text": "Italy shares a land border with Spain.",
+      "true": false,
+      "group": "geography"
+    },
+    {
+      "text": "The Sahara Desert lies in Africa.",
+      "true": true,
+      "group": "geography"
+    },
+    {
+      "text": "The Atacama Desert lies in Africa.",
+      "true": false,
+      "group": "geography"
+    },
+    {
+      "text": "Lake Titicaca lies between Peru and Bolivia.",
+      "true": true,
+      "group": "geography"
+    },
+    {
+      "text": "Lake Geneva lies between Spain and Portugal.",
+      "true": false,
+      "group": "geography"
+    },
+    {
+      "text": "Iceland is an island in the Atlantic Ocean.",
+      "true": true,
+      "group": "geography"
+    },
+    {
+      "text": "Madagascar is an island in the Pacific Ocean.",
+      "true": false,
+      "group": "geography"
+    },
+    {
+      "text": "The Strait of Gibraltar separates Spain from Morocco.",
+      "true": true,
+      "group": "geography"
+    },
+    {
+      "text": "The English Channel separates England from Ireland.",
+      "true": false,
+      "group": "geography"
+    },
+    {
+      "text": "Brazil is the largest country in South America by area.",
+      "true": true,
+      "group": "geography"
+    },
+    {
+      "text": "Kenya is the largest country in Africa by area.",
+      "true": false,
+      "group": "geography"
+    },
+    {
+      "text": "The city of Istanbul lies in both Europe and Asia.",
+      "true": true,
+      "group": "geography"
+    },
+    {
+      "text": "The city of Cairo lies in both Africa and Europe.",
+      "true": false,
+      "group": "geography"
+    },
+    {
+      "text": "The Berlin Wall fell in 1989.",
+      "true": true,
+      "group": "history"
+    },
+    {
+      "text": "The Berlin Wall was built in 1931.",
+      "true": false,
+      "group": "history"
+    },
+    {
+      "text": "Julius Caesar was killed by a group of senators.",
+      "true": true,
+      "group": "history"
+    },
+    {
+      "text": "Napoleon Bonaparte was killed by a group of senators.",
+      "true": false,
+      "group": "history"
+    },
+    {
+      "text": "The First World War began in 1914.",
+      "true": true,
+      "group": "history"
+    },
+    {
+      "text": "The Second World War began in 1925.",
+      "true": false,
+      "group": "history"
+    },
+    {
+      "text": "Neil Armstrong walked on the Moon in 1969.",
+      "true": true,
+      "group": "history"
+    },
+    {
+      "text": "Yuri Gagarin walked on the Moon in 1961.",
+      "true": false,
+      "group": "history"
+    },
+    {
+      "text": "The Aztec capital stood where Mexico City is now.",
+      "true": true,
+      "group": "history"
+    },
+    {
+      "text": "The Inca capital stood where Buenos Aires is now.",
+      "true": false,
+      "group": "history"
+    },
+    {
+      "text": "The French Revolution began in the eighteenth century.",
+      "true": true,
+      "group": "history"
+    },
+    {
+      "text": "The Russian Revolution began in the eighteenth century.",
+      "true": false,
+      "group": "history"
+    },
+    {
+      "text": "Nelson Mandela became president of South Africa in 1994.",
+      "true": true,
+      "group": "history"
+    },
+    {
+      "text": "Mahatma Gandhi became president of India in 1964.",
+      "true": false,
+      "group": "history"
+    },
+    {
+      "text": "The Titanic sank after it struck an iceberg.",
+      "true": true,
+      "group": "history"
+    },
+    {
+      "text": "The Lusitania sank after it struck an iceberg.",
+      "true": false,
+      "group": "history"
+    },
+    {
+      "text": "Gutenberg printed Bibles in Germany in the fifteenth century.",
+      "true": true,
+      "group": "history"
+    },
+    {
+      "text": "Shakespeare wrote plays in Italy in the fifteenth century.",
+      "true": false,
+      "group": "history"
+    },
+    {
+      "text": "The Great Fire of London took place in 1666.",
+      "true": true,
+      "group": "history"
+    },
+    {
+      "text": "The Great Fire of London took place in 1866.",
+      "true": false,
+      "group": "history"
+    },
+    {
+      "text": "Spiders have eight legs.",
+      "true": true,
+      "group": "biology"
+    },
+    {
+      "text": "Beetles have eight legs.",
+      "true": false,
+      "group": "biology"
+    },
+    {
+      "text": "Whales breathe air through lungs.",
+      "true": true,
+      "group": "biology"
+    },
+    {
+      "text": "Sharks breathe air through lungs.",
+      "true": false,
+      "group": "biology"
+    },
+    {
+      "text": "Bats are mammals that can fly.",
+      "true": true,
+      "group": "biology"
+    },
+    {
+      "text": "Penguins are mammals that can swim.",
+      "true": false,
+      "group": "biology"
+    },
+    {
+      "text": "The human heart has four chambers.",
+      "true": true,
+      "group": "biology"
+    },
+    {
+      "text": "The human heart has two chambers.",
+      "true": false,
+      "group": "biology"
+    },
+    {
+      "text": "Caterpillars turn into butterflies or moths.",
+      "true": true,
+      "group": "biology"
+    },
+    {
+      "text": "Tadpoles turn into lizards or snakes.",
+      "true": false,
+      "group": "biology"
+    },
+    {
+      "text": "Red blood cells carry oxygen around the body.",
+      "true": true,
+      "group": "biology"
+    },
+    {
+      "text": "White blood cells carry oxygen around the body.",
+      "true": false,
+      "group": "biology"
+    },
+    {
+      "text": "Bees collect nectar from flowers to make honey.",
+      "true": true,
+      "group": "biology"
+    },
+    {
+      "text": "Butterflies collect nectar from flowers to make honey.",
+      "true": false,
+      "group": "biology"
+    },
+    {
+      "text": "Kangaroos carry their young in a pouch.",
+      "true": true,
+      "group": "biology"
+    },
+    {
+      "text": "Giraffes carry their young in a pouch.",
+      "true": false,
+      "group": "biology"
+    },
+    {
+      "text": "Plants take in carbon dioxide during photosynthesis.",
+      "true": true,
+      "group": "biology"
+    },
+    {
+      "text": "Plants take in methane during photosynthesis.",
+      "true": false,
+      "group": "biology"
+    },
+    {
+      "text": "An adult human has thirty-two teeth in a full set.",
+      "true": true,
+      "group": "biology"
+    },
+    {
+      "text": "An adult human has fifty-four teeth in a full set.",
+      "true": false,
+      "group": "biology"
+    },
+    {
+      "text": "Light travels faster than sound.",
+      "true": true,
+      "group": "physics"
+    },
+    {
+      "text": "Sound travels faster than light.",
+      "true": false,
+      "group": "physics"
+    },
+    {
+      "text": "The Earth orbits the Sun once a year.",
+      "true": true,
+      "group": "physics"
+    },
+    {
+      "text": "The Moon orbits the Earth once a year.",
+      "true": false,
+      "group": "physics"
+    },
+    {
+      "text": "Electrons carry a negative charge.",
+      "true": true,
+      "group": "physics"
+    },
+    {
+      "text": "Protons carry a negative charge.",
+      "true": false,
+      "group": "physics"
+    },
+    {
+      "text": "Iron is attracted to a magnet.",
+      "true": true,
+      "group": "physics"
+    },
+    {
+      "text": "Wood is attracted to a magnet.",
+      "true": false,
+      "group": "physics"
+    },
+    {
+      "text": "Ice floats on liquid water.",
+      "true": true,
+      "group": "physics"
+    },
+    {
+      "text": "Iron nails float on liquid water.",
+      "true": false,
+      "group": "physics"
+    },
+    {
+      "text": "Pure water boils at 100 degrees Celsius at sea level.",
+      "true": true,
+      "group": "physics"
+    },
+    {
+      "text": "Pure water boils at 60 degrees Celsius at sea level.",
+      "true": false,
+      "group": "physics"
+    },
+    {
+      "text": "Gravity is weaker on the Moon than on the Earth.",
+      "true": true,
+      "group": "physics"
+    },
+    {
+      "text": "Gravity is weaker on Jupiter than on the Earth.",
+      "true": false,
+      "group": "physics"
+    },
+    {
+      "text": "A prism splits white light into colours.",
+      "true": true,
+      "group": "physics"
+    },
+    {
+      "text": "A flat mirror splits white light into colours.",
+      "true": false,
+      "group": "physics"
+    },
+    {
+      "text": "Most metals expand when they are heated.",
+      "true": true,
+      "group": "physics"
+    },
+    {
+      "text": "Most metals shrink when they are heated.",
+      "true": false,
+      "group": "physics"
+    },
+    {
+      "text": "Sound cannot travel through a vacuum.",
+      "true": true,
+      "group": "physics"
+    },
+    {
+      "text": "Light cannot travel through a vacuum.",
+      "true": false,
+      "group": "physics"
+    },
+    {
+      "text": "Bread dough rises because yeast gives off gas.",
+      "true": true,
+      "group": "everyday life"
+    },
+    {
+      "text": "Bread dough rises because salt gives off gas.",
+      "true": false,
+      "group": "everyday life"
+    },
+    {
+      "text": "A standard chessboard has sixty-four squares.",
+      "true": true,
+      "group": "everyday life"
+    },
+    {
+      "text": "A standard chessboard has ninety squares.",
+      "true": false,
+      "group": "everyday life"
+    },
+    {
+      "text": "There are sixty minutes in an hour.",
+      "true": true,
+      "group": "everyday life"
+    },
+    {
+      "text": "There are thirty hours in a day.",
+      "true": false,
+      "group": "everyday life"
+    },
+    {
+      "text": "Cheese is made from milk.",
+      "true": true,
+      "group": "everyday life"
+    },
+    {
+      "text": "Tofu is made from milk.",
+      "true": false,
+      "group": "everyday life"
+    },
+    {
+      "text": "A stopped clock with hands shows the right time twice a day.",
+      "true": true,
+      "group": "everyday life"
+    },
+    {
+      "text": "A clock that runs an hour slow shows the right time twice a day.",
+      "true": false,
+      "group": "everyday life"
+    },
+    {
+      "text": "Wet clothes dry faster on a windy day.",
+      "true": true,
+      "group": "everyday life"
+    },
+    {
+      "text": "Wet clothes dry faster on a humid day.",
+      "true": false,
+      "group": "everyday life"
+    },
+    {
+      "text": "A football team starts a match with eleven players on the pitch.",
+      "true": true,
+      "group": "everyday life"
+    },
+    {
+      "text": "A basketball team starts a match with eleven players on the court.",
+      "true": false,
+      "group": "everyday life"
+    },
+    {
+      "text": "Raisins are dried grapes.",
+      "true": true,
+      "group": "everyday life"
+    },
+    {
+      "text": "Prunes are dried cherries.",
+      "true": false,
+      "group": "everyday life"
+    },
+    {
+      "text": "A refrigerator keeps food cold.",
+      "true": true,
+      "group": "everyday life"
+    },
+    {
+      "text": "An oven keeps food cold.",
+      "true": false,
+      "group": "everyday life"
+    },
+    {
+      "text": "A leap year has 366 days.",
+      "true": true,
+      "group": "everyday life"
+    },
+    {
+      "text": "An ordinary year has 366 days.",
+      "true": false,
+      "group": "everyday life"
+    },
+    {
+      "text": "Inflation reduces what a fixed sum of money can buy.",
+      "true": true,
+      "group": "economics"
+    },
+    {
+      "text": "Inflation increases what a fixed sum of money can buy.",
+      "true": false,
+      "group": "economics"
+    },
+    {
+      "text": "A monopoly exists when one seller controls a market.",
+      "true": true,
+      "group": "economics"
+    },
+    {
+      "text": "A monopoly exists when many sellers compete in a market.",
+      "true": false,
+      "group": "economics"
+    },
+    {
+      "text": "An import is a good bought from another country.",
+      "true": true,
+      "group": "economics"
+    },
+    {
+      "text": "An export is a good bought from another country.",
+      "true": false,
+      "group": "economics"
+    },
+    {
+      "text": "A government runs a deficit when it spends more than it collects.",
+      "true": true,
+      "group": "economics"
+    },
+    {
+      "text": "A government runs a surplus when it spends more than it collects.",
+      "true": false,
+      "group": "economics"
+    },
+    {
+      "text": "The yen is the currency of Japan.",
+      "true": true,
+      "group": "economics"
+    },
+    {
+      "text": "The yen is the currency of China.",
+      "true": false,
+      "group": "economics"
+    },
+    {
+      "text": "A shareholder owns part of a company.",
+      "true": true,
+      "group": "economics"
+    },
+    {
+      "text": "A creditor owns all of a company.",
+      "true": false,
+      "group": "economics"
+    },
+    {
+      "text": "Interest is what a borrower pays for the use of money.",
+      "true": true,
+      "group": "economics"
+    },
+    {
+      "text": "Rent is what a landlord pays for the use of a house.",
+      "true": false,
+      "group": "economics"
+    },
+    {
+      "text": "A bumper harvest of wheat tends to push its price down.",
+      "true": true,
+      "group": "economics"
+    },
+    {
+      "text": "A failed harvest of wheat tends to push its price down.",
+      "true": false,
+      "group": "economics"
+    },
+    {
+      "text": "An income tax is charged on what people earn.",
+      "true": true,
+      "group": "economics"
+    },
+    {
+      "text": "A sales tax is charged on what people earn.",
+      "true": false,
+      "group": "economics"
+    },
+    {
+      "text": "The euro is used in France and Germany.",
+      "true": true,
+      "group": "economics"
+    },
+    {
+      "text": "The euro is used in Canada and Mexico.",
+      "true": false,
+      "group": "economics"
+    },
+    {
+      "text": "Spanish developed from Latin.",
+      "true": true,
+      "group": "language"
+    },
+    {
+      "text": "Finnish developed from Latin.",
+      "true": false,
+      "group": "language"
+    },
+    {
+      "text": "The plural of \"mouse\" is \"mice\".",
+      "true": true,
+      "group": "language"
+    },
+    {
+      "text": "The plural of \"sheep\" is \"sheeps\".",
+      "true": false,
+      "group": "language"
+    },
+    {
+      "text": "The English alphabet has twenty-six letters.",
+      "true": true,
+      "group": "language"
+    },
+    {
+      "text": "The English alphabet has twenty-four letters.",
+      "true": false,
+      "group": "language"
+    },
+    {
+      "text": "Arabic is written from right to left.",
+      "true": true,
+      "group": "language"
+    },
+    {
+      "text": "Russian is written from right to left.",
+      "true": false,
+      "group": "language"
+    },
+    {
+      "text": "The word \"quickly\" is an adverb.",
+      "true": true,
+      "group": "language"
+    },
+    {
+      "text": "The word \"quiet\" is an adverb.",
+      "true": false,
+      "group": "language"
+    },
+    {
+      "text": "Portuguese is the main language of Brazil.",
+      "true": true,
+      "group": "language"
+    },
+    {
+      "text": "Portuguese is the main language of Argentina.",
+      "true": false,
+      "group": "language"
+    },
+    {
+      "text": "\"Enormous\" means nearly the same as \"huge\".",
+      "true": true,
+      "group": "language"
+    },
+    {
+      "text": "\"Enormous\" means nearly the same as \"tiny\".",
+      "true": false,
+      "group": "language"
+    },
+    {
+      "text": "The past tense of \"go\" is \"went\".",
+      "true": true,
+      "group": "language"
+    },
+    {
+      "text": "The past tense of \"eat\" is \"went\".",
+      "true": false,
+      "group": "language"
+    },
+    {
+      "text": "Braille is read by touch.",
+      "true": true,
+      "group": "language"
+    },
+    {
+      "text": "Semaphore is read by touch.",
+      "true": false,
+      "group": "language"
+    },
+    {
+      "text": "\"Level\" reads the same backwards as forwards.",
+      "true": true,
+      "group": "language"
+    },
+    {
+      "text": "\"Table\" reads the same backwards as forwards.",
+      "true": false,
+      "group": "language"
+    },
+    {
+      "text": "Smoking raises the risk of lung cancer.",
+      "true": true,
+      "group": "health"
+    },
+    {
+      "text": "Smoking lowers the risk of lung cancer.",
+      "true": false,
+      "group": "health"
+    },
+    {
+      "text": "Scurvy is caused by a lack of vitamin C.",
+      "true": true,
+      "group": "health"
+    },
+    {
+      "text": "Malaria is caused by a lack of vitamin C.",
+      "true": false,
+      "group": "health"
+    },
+    {
+      "text": "Insulin lowers the level of sugar in the blood.",
+      "true": true,
+      "group": "health"
+    },
+    {
+      "text": "Insulin raises the level of sugar in the blood.",
+      "true": false,
+      "group": "health"
+    },
+    {
+      "text": "Antibiotics kill bacteria.",
+      "true": true,
+      "group": "health"
+    },
+    {
+      "text": "Antibiotics kill viruses.",
+      "true": false,
+      "group": "health"
+    },
+    {
+      "text": "The measles virus spreads from person to person.",
+      "true": true,
+      "group": "health"
+    },
+    {
+      "text": "Type 1 diabetes spreads from person to person.",
+      "true": false,
+      "group": "health"
+    },
+    {
+      "text": "The skin makes vitamin D in sunlight.",
+      "true": true,
+      "group": "health"
+    },
+    {
+      "text": "The skin makes vitamin C in sunlight.",
+      "true": false,
+      "group": "health"
+    },
+    {
+      "text": "Regular exercise strengthens the heart.",
+      "true": true,
+      "group": "health"
+    },
+    {
+      "text": "Regular exercise weakens the heart.",
+      "true": false,
+      "group": "health"
+    },
+    {
+      "text": "An X-ray can show a broken bone.",
+      "true": true,
+      "group": "health"
+    },
+    {
+      "text": "An X-ray can show a person's blood group.",
+      "true": false,
+      "group": "health"
+    },
+    {
+      "text": "Asthma affects the airways.",
+      "true": true,
+      "group": "health"
+    },
+    {
+      "text": "Cataracts affect the airways.",
+      "true": false,
+      "group": "health"
+    },
+    {
+      "text": "Mosquitoes can carry the parasite that causes malaria.",
+      "true": true,
+      "group": "health"
+    },
+    {
+      "text": "Houseflies can carry the parasite that causes asthma.",
+      "true": false,
+      "group": "health"
+    }
+  ]
+}

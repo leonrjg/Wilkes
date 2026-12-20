@@ -64,6 +64,11 @@ def write_model(directory, kind):
 
 @unittest.skipUnless(HAS_LIBRARIES, "needs the packages in crates/worker/requirements.txt")
 class ReaderTests(unittest.TestCase):
+    def held_out_auc(self, fitted):
+        from wilkes_python_worker import readouts
+
+        return readouts.auc(*zip(*fitted["held_out_scores"]))
+
     @classmethod
     def setUpClass(cls):
         from wilkes_python_worker import reading
@@ -215,7 +220,7 @@ class ReaderTests(unittest.TestCase):
             for kind in ("direction", "probe"):
                 fitted = read_handlers.fit_readout(
                     reader, {"items": items, "layers": [1, 2], "probe": kind})
-                self.assertGreater(fitted["held_out_auc"], 0.95)
+                self.assertGreater(self.held_out_auc(fitted), 0.95)
                 self.assertEqual(len(fitted["weights"]), 32)
                 self.assertEqual([layer for layer, _ in fitted["layer_scores"]], [1, 2])
             dictionaries._loaded.clear()
@@ -225,7 +230,7 @@ class ReaderTests(unittest.TestCase):
                 fit = read_handlers.dictionary_fit(
                     reader, {"texts": [TEXT], "layers": [1], "dictionary": dictionary})
             dictionaries._loaded.clear()
-            self.assertGreater(found["held_out_auc"], 0.9)
+            self.assertGreater(self.held_out_auc(found), 0.9)
             self.assertTrue(0 < fit["explained"][0][1] <= 1)
 
     def test_a_cancel_on_stdin_ends_the_request_and_the_next_is_served(self):
@@ -288,7 +293,8 @@ class ReadoutTests(unittest.TestCase):
         labels = self.np.arange(200) % 2 == 0
         groups = [str(i // 2) for i in range(200)]
         for kind in ("direction", "probe"):
-            score = self.readouts.fit_best_layer(kind, vectors, labels, groups)["held_out_auc"]
+            fitted = self.readouts.fit_best_layer(kind, vectors, labels, groups)
+            score = self.readouts.auc(*zip(*fitted["held_out_scores"]))
             self.assertLess(abs(score - 0.5), 0.2)
 
     def test_the_layer_that_holds_the_concept_is_chosen(self):
@@ -300,7 +306,7 @@ class ReadoutTests(unittest.TestCase):
         for kind in ("direction", "probe"):
             fitted = self.readouts.fit_best_layer(kind, {3: noise, 7: signal}, labels, groups)
             self.assertEqual(fitted["layer"], 7)
-            self.assertGreater(fitted["held_out_auc"], 0.9)
+            self.assertGreater(self.readouts.auc(*zip(*fitted["held_out_scores"])), 0.9)
 
     def test_both_sides_of_a_pair_stay_on_one_side_of_the_split(self):
         groups = [str(i // 2) for i in range(40)]

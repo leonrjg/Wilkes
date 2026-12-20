@@ -234,6 +234,22 @@ pub struct GenerationSettings {
     pub sampling_overrides: HashMap<GenerationTask, crate::generate::Sampling>,
 }
 
+/// The reading role's settings. Its own toggle for the reason generation has
+/// one: each role is a resident model, and turning one on must not load
+/// another.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReaderSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub engine: crate::read::ReaderEngine,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// "auto", "cpu", "mps", "cuda". Absent lets the engine choose.
+    #[serde(default)]
+    pub device: Option<String>,
+}
+
 /// Which of a document's pictures a recognizer is spent on.
 ///
 /// Not a quality setting — a cost one. Every raster a PDF embeds costs one
@@ -371,6 +387,12 @@ pub enum GenerationTask {
     SearchResultsSummary,
     HypotheticalContinuation,
     GroundedCompletion,
+    /// Why the reader reacted as they did to a passage of a draft.
+    EventExplanation,
+    /// That reaction, as a note in the margin.
+    MarginRemark,
+    /// A flagged sentence written again.
+    SentenceRetry,
 }
 
 /// One event protocol for every user-facing token stream. Task inputs and

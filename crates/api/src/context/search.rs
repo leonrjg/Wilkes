@@ -376,6 +376,15 @@ pub struct AppContext {
     /// The worker that recognizes the text drawn inside images. Its own, for
     /// the reason `new` gives.
     pub recognize_manager: WorkerManager,
+    /// The worker that reads drafts. Its own, for the reason `new` gives.
+    pub read_manager: WorkerManager,
+    pub(super) reader: PLMutex<Option<Arc<dyn Reader>>>,
+    /// Serialise and date reader loads, as the generator's are.
+    pub(super) reader_load_lock: tokio::sync::Mutex<()>,
+    pub(super) reader_epoch: AtomicU64,
+    /// The second embedder slot: what voice is measured with. Never the index's.
+    pub(super) style_embedder: PLMutex<Option<Arc<dyn Embedder>>>,
+    pub(super) lovm: super::lovm::LovmRuntime,
     pub(super) generator: PLMutex<Option<Arc<dyn Generator>>>,
     /// Serialises `load_generator`, so two settings changes cannot download and
     /// attach concurrently.

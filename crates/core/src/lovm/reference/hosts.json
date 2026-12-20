@@ -1,0 +1,1483 @@
+{
+  "version": 1,
+  "essays": [
+    {
+      "id": "ward-handover",
+      "title": "Twenty Minutes at Seven O'Clock",
+      "thesis": "Hospitals should treat the nursing handover as protected clinical time, with paid minutes on the rota and no interruptions.",
+      "audience": "hospital managers and senior ward staff",
+      "tone": "plain, firm, first-hand",
+      "paragraphs": [
+        "At seven in the evening on my ward, two groups of nurses stand around a whiteboard, and a great many people want something from them. The day team has been on its feet for twelve hours. The night team is trying to learn the condition of twenty-eight people, half of whom they have never met. A phone is ringing, a son is waiting at the desk for news of his mother, and a porter needs a signature before he can take bed four to X-ray.",
+        "I have stood at that whiteboard for nineteen years, and I want the hospital to guard those twenty minutes as closely as it guards an operating theatre. Put them on the rota. Pay both teams for them. Let nobody break in unless a heart has stopped.",
+        "People outside nursing assume we are reading the chart aloud, which would indeed be a waste of forty wages. The chart says that the man in bed nine had two litres of fluid and a normal temperature. It does not say that he stopped complaining about the food this afternoon, and that a man who has complained for six days and then stops is a man to look at twice. That sentence travels from one nurse to another by mouth or it does not travel.",
+        "In my third year a colleague was telling me about a patient's potassium when the phone went. She answered it, dealt with a pharmacist, and came back to the next name on the list. Neither of us noticed the gap until four in the morning, when the monitor did. He lived, and the report on that night recorded a communication failure between staff, as if the phone had not been in the room.",
+        "The reason nobody stopped the phone is that, officially, nothing was happening. Our rota ends the day shift at seven and begins the night shift at seven. Handover lives in the crack between them, so it belongs to nobody and costs nobody anything. The nurses pay for it themselves by staying late, a quarter of an hour at a time, about a full working week by the end of the year.",
+        "Work that is done for free gets done fast. When the bus leaves at twenty-five past, the patients in crisis are described properly and the quiet ones get a bed number and the word \"stable\". Quiet patients are where nights go wrong, because an old woman with a slow infection does not look like an emergency at seven. She looks like an emergency at three, to somebody who was told she was stable.",
+        "Other trades solved this long ago. Below ten thousand feet, an airline crew is forbidden to talk about anything except flying the aircraft, and cabin staff know better than to ring the cockpit with a question about coffee. The rule exists because investigators kept finding accidents in which competent pilots had been chatting. Nobody took it as an insult to pilots, and nobody asked them to observe it in their own time.",
+        "A manager once told me that the electronic record would make all this unnecessary, since everyone could simply log in and read. I use that record every shift and I am glad of it. It holds four hundred entries for a patient who has been with us a week, and it gives the same weight to each of them. A colleague who has spent the day with him can tell me which three matter, and I can ask her why.",
+        "The money is the serious objection, so here are the sums for my ward. Twenty minutes for eleven nurses, twice a day, comes to a little over seven paid hours. That is less than one extra nurse on one shift. A single patient sent back to intensive care for two nights costs the hospital more than a month of it.",
+        "Last spring our matron ran the experiment without asking anyone's permission. She put a healthcare assistant on the desk from seven until twenty past, sent every call to her, and hung a red sign on the door of the staff room. For ten weeks we finished handover on time, and the night staff rang the day staff at home twice instead of most evenings. Then the assistant was moved to another ward to fill a gap, and the phone came back.",
+        "That sign is still in a drawer, and it would take an administrator one afternoon to make it permanent. Write the twenty minutes into the shift pattern, give the desk to someone who is not in the room, and tell the consultants that the door is shut. We already accept that a surgeon cannot be called away halfway through a stitch. The nurse who is learning about bed nine is closing something up as well."
+      ],
+      "thesis_paragraph": 1,
+      "sections": [
+        0,
+        4,
+        7
+      ],
+      "tangents": [
+        "Our whiteboard is older than the ward itself. It came from a school that was being pulled down, and if the light is right you can still make out the seven times table behind the bed numbers. Somebody in the nineties replaced the frame with wood from a cot. The infection control team condemns it every year, and every year it is wiped down with something stronger and put back.",
+        "Night staff eat strangely, and every ward has its own version of it. Ours had a toaster until the fire officer found it, and after that a rice cooker that was never officially there. I have had birthday cake at four in the morning and cold curry at six. My sister works in a bakery and is the only person I know whose meals make less sense than mine.",
+        "Uniforms have changed four times since I qualified. The first was a dress with a belt and a fob watch, and it had one pocket that tore under the weight of a pair of scissors. Then we had tunics in a blue that turned grey after a month of hospital laundry. The present ones are comfortable and shapeless, and patients can no longer tell the sister from the physiotherapist.",
+        "The staff room looks out on the old chapel, which is used now for storing beds. In summer swifts nest under its gutters, and the consultants on the third floor keep a list of the date they arrive. I have seen a professor of medicine lean half out of a window to count them. The hospital nearly blocked the holes one year, and there were more letters about it than about the car park."
+      ],
+      "hedges": [
+        {
+          "direct": "A single patient sent back to intensive care for two nights costs the hospital more than a month of it.",
+          "hedged": "A single patient sent back to intensive care for two nights might cost the hospital more than perhaps a month of it."
+        },
+        {
+          "direct": "Work that is done for free gets done fast.",
+          "hedged": "Work that is done for free probably tends to get done fast."
+        },
+        {
+          "direct": "The rule exists because investigators kept finding accidents in which competent pilots had been chatting.",
+          "hedged": "The rule seems to exist because investigators kept finding accidents in which pilots had possibly been chatting."
+        },
+        {
+          "direct": "Then the assistant was moved to another ward to fill a gap, and the phone came back.",
+          "hedged": "Then the assistant was, I believe, moved to another ward, and the phone more or less came back."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "Three things go missing when the phone rings halfway through a patient.",
+          "items": [
+            "The first is the detail that was about to be said, because nobody remembers where the sentence stopped.",
+            "The second is the question the listener was forming.",
+            "The third is the order of the list, so that the next name spoken is the wrong one."
+          ]
+        },
+        {
+          "promise": "A good handover answers two questions about every bed.",
+          "items": [
+            "It says what has changed since the morning.",
+            "It says what the day nurse would be watching for if she were staying the night."
+          ]
+        },
+        {
+          "promise": "The hospital would need to change four things to make this work.",
+          "items": [
+            "The rota would have to overlap the shifts by twenty minutes.",
+            "The payroll system would have to count those minutes for both teams.",
+            "Somebody outside the nursing numbers would have to sit at the desk.",
+            "The medical staff would have to be told, in writing, to stay away."
+          ]
+        },
+        {
+          "promise": "There were two complaints during the ten weeks of the red sign.",
+          "items": [
+            "One came from a registrar who had walked up from the second floor to ask about a discharge letter.",
+            "The other came from a visitor who wanted a vase."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Interview study of ward nurses: verbal exchange passes on hunches and changes in behaviour that never reach the written notes.",
+          "paragraph": 2
+        },
+        {
+          "text": "Incident review, medical ward: a blood result was left out after a telephone call interrupted the shift report, and the error surfaced overnight.",
+          "paragraph": 3
+        },
+        {
+          "text": "Staff survey on unpaid overtime: most nurses leave around fifteen minutes after their contracted finish because of the changeover.",
+          "paragraph": 4
+        },
+        {
+          "text": "Audit of night deteriorations: a large share involved patients described as having no concerns at the evening report.",
+          "paragraph": 5
+        },
+        {
+          "text": "Aviation regulation, 1981: crews must avoid all non-essential activity and conversation during taxi, take-off, landing and flight under 10,000 ft.",
+          "paragraph": 6
+        },
+        {
+          "text": "Review of digital records: clinicians report long scrolling lists with no indication of which entries are important.",
+          "paragraph": 7
+        },
+        {
+          "text": "Finance office figures: daily price of an intensive care bed against hourly rates for registered nurses.",
+          "paragraph": 8
+        },
+        {
+          "text": "Matron's log, spring trial: calls diverted to an assistant, meetings ended punctually, and calls to off-duty colleagues fell sharply.",
+          "paragraph": 9
+        }
+      ],
+      "unused_notes": [
+        "Comparison of handwashing rates before and after the introduction of alcohol gel dispensers at every bedside.",
+        "Recruitment figures for overseas nurses over the past decade, broken down by region.",
+        "A trial of coloured wristbands to mark patients at risk of falling.",
+        "Guidance on visiting hours for children on adult wards."
+      ]
+    },
+    {
+      "id": "container-standards",
+      "title": "The Committee That Shrank the World",
+      "thesis": "The shipping container transformed world trade because competing firms and states agreed on its dimensions, and the box itself was the minor part of the achievement.",
+      "audience": "general readers with an interest in economic history",
+      "tone": "measured, scholarly, lightly ironic",
+      "paragraphs": [
+        "On 26 April 1956 a converted tanker named the Ideal X left Newark for Houston with fifty-eight metal boxes on its deck. The man who had paid for the voyage, Malcom McLean, owned a trucking company and disliked traffic. Loading the ship cost him about sixteen cents a ton, at a time when loading loose cargo by hand cost closer to six dollars. Histories of globalisation like to begin on that quay, and it makes an attractive beginning.",
+        "It is also a misleading one, because boxes of this kind were not new. British railways had been swinging wooden containers between wagons and lorries since the 1920s. The American army packed equipment in steel ones during the Korean War. Each of these systems worked, and each stayed a local convenience that ended at the gate of whoever owned it.",
+        "What turned a local convenience into the foundation of modern trade was a decade of meetings. Between 1958 and the end of the following decade, engineers, shipowners and civil servants argued over lengths, heights and corner castings until they had a box that any ship, crane, train or lorry could take. The credit that popular accounts give to an inventor belongs to that agreement. The steel was the easy part.",
+        "Consider what a shipping line faced without it. McLean's containers were thirty-five feet long, because that was the longest trailer permitted on certain highways. Matson, sailing to Hawaii with pineapples, had calculated that twenty-four feet suited its trade best. A crane built for one could not lift the other, and a ship whose cells were cut for one had no use for its competitor's cargo.",
+        "A port in those years therefore had to choose its customer before it poured its concrete. A railway had to do the same before it ordered wagons. Since each investment paid only if everyone else picked the same size, sensible people waited. By the early 1960s a good many executives were convinced that containers were the future and that this was an excellent reason not to buy any yet.",
+        "The committees broke that deadlock slowly and without glamour. Delegates settled on lengths of ten, twenty, thirty and forty feet, which happened to suit none of the leading firms exactly. The corner fitting, the small casting by which a box is lifted and locked, was harder, since the best design was under patent. McLean's company gave up its claim and released the design for general use, a decision worth more to commerce than the voyage of 1956.",
+        "After that, money moved. A port authority with no shipping line of its own was able to order cranes in the confidence that somebody's boxes would come. Leasing companies appeared that owned containers and nothing else, which makes sense only if a container is the same thing everywhere. Shipowners ordered vessels with steel cells from keel to hatch, and these were useless for any purpose except the agreed one.",
+        "The old ports supply the negative proof. London's upstream docks had warehouses, skilled men and two centuries of custom, and nearly all of them closed between 1967 and 1981. Felixstowe, a minor harbour with little to lose, built for the standard box and became the busiest container port in Britain. Nothing in the box itself favoured Suffolk over London. The advantage went to whoever was willing to build for a rule.",
+        "One objection deserves an answer, namely that the American military did the real work by sending containers to Vietnam from 1967. The traffic was enormous, and it rescued at least one company's accounts. Yet the army had used boxes for fifteen years before that without altering civilian trade at all. Its orders mattered in 1967 because the ships, cranes and lorries they paid for were fit to carry anybody's freight once the war contracts ended.",
+        "The same pattern is easy to find in other places, from the gauge of railways to the voltage of sockets, and it is seldom celebrated. An inventor has a birthday and a photograph. A standard has minutes, annexes and a list of members who sent apologies. Anyone who wishes to know why a shirt costs less to ship across the Pacific than to drive across a city should read the minutes."
+      ],
+      "thesis_paragraph": 2,
+      "sections": [
+        0,
+        3,
+        7
+      ],
+      "tangents": [
+        "McLean himself is a figure worth a biography. He began with one second-hand lorry in North Carolina during the Depression, carrying dirt for road crews. In later life he bought a ruined tract of wetland and tried to farm it on a scale nobody had attempted. He went bankrupt in the 1980s, started another shipping company at the age of seventy-seven, and was remembered by his staff as a man who hated holidays.",
+        "Containers have also had a long second career on land. Architects have stacked them into student housing in Amsterdam, and there are restaurants, laboratories and swimming pools made from them. The results photograph well. Residents report that they are hot in July, cold in January and noisy in the rain, which any docker might have told the architect for nothing.",
+        "The vocabulary of the docks disappeared along with the work. Longshoremen spoke of dunnage, of slings and tallymen, and of broaching, which meant helping oneself to the whisky. Songs were sung to time a lift, and several survive in archives on wax cylinders. A modern crane operator sits alone in a glass cabin forty metres up and listens to the radio.",
+        "About the boxes that fall overboard there is a small literature of its own. In 1992 a container of plastic bath toys broke open in the Pacific, and oceanographers spent years collecting reports of yellow ducks on beaches from Alaska to Maine. The ducks improved several models of ocean currents. They faded to white in the sun, and collectors now pay good prices for them."
+      ],
+      "hedges": [
+        {
+          "direct": "Yet the army had used boxes for fifteen years before that without altering civilian trade at all.",
+          "hedged": "Yet the army had apparently used boxes for some years before that without altering civilian trade very much."
+        },
+        {
+          "direct": "A port in those years therefore had to choose its customer before it poured its concrete.",
+          "hedged": "A port in those years perhaps had to choose its customer, or so it seems, before pouring concrete."
+        },
+        {
+          "direct": "Nothing in the box itself favoured Suffolk over London.",
+          "hedged": "Little in the box itself appears to have favoured Suffolk over London."
+        },
+        {
+          "direct": "The credit that popular accounts give to an inventor belongs to that agreement.",
+          "hedged": "The credit that popular accounts give to an inventor could be said to belong partly to that agreement."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "The delegates had three questions in front of them.",
+          "items": [
+            "They had to decide how long the box should be.",
+            "They had to decide how strong its corners should be, given that six or more would be stacked on top.",
+            "They had to decide how a crane in any country would take hold of it."
+          ]
+        },
+        {
+          "promise": "Two kinds of business existed after the agreement that had made no sense before it.",
+          "items": [
+            "The first was the leasing firm, which owned tens of thousands of boxes and not a single ship.",
+            "The second was the public terminal, which handled the cargo of whoever paid."
+          ]
+        },
+        {
+          "promise": "A railway considering containers in 1960 had four reasons to wait.",
+          "items": [
+            "It did not know which length would win.",
+            "It did not know whether the ports on its lines would buy cranes.",
+            "Its existing wagons had twenty years of life left in them.",
+            "Its competitors were waiting too."
+          ]
+        },
+        {
+          "promise": "London's docks failed for two connected reasons.",
+          "items": [
+            "Their basins were too narrow and too far upriver for ships built around the standard box.",
+            "Their owners spent the decisive years repairing warehouses that the standard box had made unnecessary."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Port records, spring 1956: 58 trailer bodies lifted aboard a former oil tanker; handling expense per ton a small fraction of the usual figure.",
+          "paragraph": 0
+        },
+        {
+          "text": "Railway company photographs from the interwar period show timber freight containers being craned from flat wagons to road vehicles.",
+          "paragraph": 1
+        },
+        {
+          "text": "Two American operators ran incompatible equipment, one at 35 ft for the eastern coast, the other at 24 ft for the island trade.",
+          "paragraph": 3
+        },
+        {
+          "text": "Trade press, 1961: managers express faith in the new method and postpone orders until sizes are settled.",
+          "paragraph": 4
+        },
+        {
+          "text": "A trucking entrepreneur surrendered patent rights on the locking corner so that it could be adopted internationally.",
+          "paragraph": 5
+        },
+        {
+          "text": "Emergence of rental businesses holding fleets of identical boxes, late 1960s.",
+          "paragraph": 6
+        },
+        {
+          "text": "Closure dates of the Thames docks from St Katharine to the Royals, set against tonnage growth on the Suffolk coast.",
+          "paragraph": 7
+        },
+        {
+          "text": "Cam Ranh Bay contract: monthly sailings of containerised military supplies, with empty boxes available for commercial loads on the return.",
+          "paragraph": 8
+        }
+      ],
+      "unused_notes": [
+        "Working conditions of seafarers on vessels registered under flags of convenience.",
+        "Customs inspection rates and the use of X-ray scanners at major terminals.",
+        "Sulphur limits on marine fuel and their effect on freight rates.",
+        "The design of the Panama Canal's third set of locks."
+      ]
+    },
+    {
+      "id": "ten-dishes",
+      "title": "Learn Ten Dinners",
+      "thesis": "A home cook gets further by learning about ten dishes by heart than by cooking new recipes all the time.",
+      "audience": "people who cook at home and feel they are bad at it",
+      "tone": "chatty, funny, encouraging",
+      "paragraphs": [
+        "My friend Dale owns sixty-one cookbooks and eats toast. I have counted the cookbooks. They're on a lovely shelf, they're full of sticky notes, and on a Wednesday night Dale stands in front of them like a man at an airport whose flight isn't on the board.",
+        "So here is what I tell Dale, and what I'd tell you. Stop looking for recipes. Pick ten dinners you already like and make them over and over until you could do it with a head cold and a child asking you about sharks. Then you can cook, and I mean properly cook, which the sixty-one books have never managed to teach anybody.",
+        "A new recipe is a set of directions to a house you've never been to. You drive slowly, you miss turnings, and you can't talk to anyone in the car. You get there, fine. But you learned nothing about the town, because you spent the whole time looking at the piece of paper.",
+        "Make the same lentil soup for the fifth time and something different goes on. Your hands do the onions, so your nose is free. You notice that the onions smell sharp, then sweet, then a bit like toffee, and that the soup is better when you wait for the toffee. No recipe ever told me that. Mine said \"soften, 5 minutes\", which is a lie every onion in the world would be happy to expose.",
+        "Then you start messing about, and this is where it gets good. You're out of cumin, so you use what's left of the curry powder, and it's different, and you know exactly how different because you know the original like your own front door. Change one thing in a dish you've made once and you've no idea what you did. Change one thing in a dish you've made twenty times and you've run an experiment.",
+        "The shopping sorts itself out too. Ten dinners share a lot of ingredients, so the half a cabbage from Monday has somewhere to go on Thursday. My bin used to be a museum of things bought for one recipe: a jar of something Danish, fresh dill, a fennel bulb with a tragic expression. These days I do the shop in fifteen minutes and I haven't thrown out a fennel since 2019.",
+        "And you stop being frightened, which nobody mentions because it sounds silly. Cooking from a page you've never tried, at seven o'clock, for people who are hungry, is an exam. Loads of people who say they hate cooking hate that, and fair enough. Nobody's nervous about a dish they made last week and the week before.",
+        "\"But I'll be bored,\" says Dale, who, remember, eats toast. Ten dinners gets you through a week and a half without a repeat. Most of the world's grandmothers worked from a list about that long and I've never heard of a grandchild complaining. Anyway, by month three your ten dinners aren't the same ten dinners, because you've been fiddling with them since February.",
+        "The other thing people say is that you need technique first, that you should learn knife skills and the five French sauces and then go from there. Backwards! I learned to brown meat by making the same stew until I got sick of it being grey. Nobody learns to ride a bike by studying balance. Technique is what's left in your hands when you've made the stew enough times.",
+        "Choosing the ten matters a bit, so don't pick impressive ones. Pick what you'd order if nobody was watching. Mine has a fried rice, a roast chicken, that lentil soup, and a thing with sausages that my brother calls The Situation. If you wouldn't be happy to see it on a wet Tuesday, it's off the list.",
+        "Dale's on four, by the way. He rang me last week about his third go at the fried rice, and he was furious, because he'd worked out that his rice had been too wet the whole time and no book had ever said so. He'd worked that out standing at the cooker, on his own, with his nose. I told him that was the best news I'd had all month and he should do it again on Friday."
+      ],
+      "thesis_paragraph": 1,
+      "sections": [
+        0,
+        3,
+        7
+      ],
+      "tangents": [
+        "Dale's shelf, I should say, is gorgeous. He built it himself out of scaffolding planks and it took him most of a summer. It's level, which is more than I can say for anything I've ever put on a wall. People come round and take pictures of it, and one woman asked if he did commissions.",
+        "I love a cookbook as a thing to read in bed, mind you. The old ones are the best. I've got a 1970s one where every photo is the colour of gravy and there's a whole chapter on setting things in jelly, including a trout. The trout looks at you. I've had dinner guests who refused to sit facing it.",
+        "My kitchen's about the size of a wardrobe, since you ask. The oven door and the back door can't both be open, so if the bins need doing while there's a chicken in, the bins wait. There's a window over the sink that looks straight into next door's window over their sink. We wave. We've never once spoken about it in the street.",
+        "Dale and I met at a pub quiz, where we came last out of fourteen teams. The round that finished us was flags. He was convinced about Paraguay and he was wrong about it in front of everyone, loudly, twice. We've been back most years since, and our best result is ninth, on a night when there was football on."
+      ],
+      "hedges": [
+        {
+          "direct": "Change one thing in a dish you've made twenty times and you've run an experiment.",
+          "hedged": "Change one thing in a dish you've made twenty times and maybe you've sort of run an experiment."
+        },
+        {
+          "direct": "Ten dinners gets you through a week and a half without a repeat.",
+          "hedged": "Ten dinners might get you through a week or so, I suppose, without a repeat."
+        },
+        {
+          "direct": "Technique is what's left in your hands when you've made the stew enough times.",
+          "hedged": "Technique, I'd guess, is probably what's left in your hands after enough stews."
+        },
+        {
+          "direct": "Nobody's nervous about a dish they made last week and the week before.",
+          "hedged": "Hardly anybody seems all that nervous about a dish they made last week."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "There are three signs that a dinner has made it onto the list.",
+          "items": [
+            "You buy the stuff for it without writing anything down.",
+            "You can hold a conversation while you make it.",
+            "Somebody in the house has given it a nickname."
+          ]
+        },
+        {
+          "promise": "I only ever give Dale two rules.",
+          "items": [
+            "Don't add a fifth dinner until the fourth one comes out right twice running.",
+            "Don't apologise for it at the table."
+          ]
+        },
+        {
+          "promise": "Making the same soup over and over taught me four things about onions.",
+          "items": [
+            "They take twenty minutes, whatever anyone says.",
+            "They need more salt than you think and they need it early.",
+            "A lid makes them sweet and no lid makes them brown.",
+            "Red ones go a horrible colour in soup."
+          ]
+        },
+        {
+          "promise": "You'll go through three stages with every one of these dinners.",
+          "items": [
+            "First you follow it like the law.",
+            "Then you get cocky and ruin it.",
+            "Then one night it just comes out right, and you couldn't say what you did."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Study of novice cooks: attention goes to reading the instructions, and little is remembered about the food itself afterwards.",
+          "paragraph": 2
+        },
+        {
+          "text": "Test kitchen timing: onions need far longer to colour than the figure printed in most published methods.",
+          "paragraph": 3
+        },
+        {
+          "text": "Teaching handbook: altering a single variable is informative only when the learner has a stable version to compare with.",
+          "paragraph": 4
+        },
+        {
+          "text": "Household waste diary: leftover produce falls when the week's meals draw on overlapping ingredients.",
+          "paragraph": 5
+        },
+        {
+          "text": "Survey on reluctance to cook: pressure and fear of failure rank above lack of time.",
+          "paragraph": 6
+        },
+        {
+          "text": "Oral history interviews: older women describe feeding families from roughly a dozen regular meals.",
+          "paragraph": 7
+        },
+        {
+          "text": "Apprentice chefs describe picking up browning and seasoning by preparing one dish daily for months.",
+          "paragraph": 8
+        },
+        {
+          "text": "Advice column: base your regular meals on what you enjoy eating, and leave the showpieces alone.",
+          "paragraph": 9
+        }
+      ],
+      "unused_notes": [
+        "Price comparison of gas and induction hobs over ten years of use.",
+        "The history of the recipe format, from lists of spices to numbered steps.",
+        "Nutritional value of frozen vegetables compared with fresh ones.",
+        "How supermarket layouts encourage unplanned purchases."
+      ]
+    },
+    {
+      "id": "leave-the-leaves",
+      "title": "Put Down the Blower",
+      "thesis": "Gardeners should let autumn leaves lie on beds and under trees, because clearing them removes the garden's winter shelter and its best free soil.",
+      "audience": "suburban gardeners who read a weekend newspaper",
+      "tone": "opinionated, dry, observant",
+      "paragraphs": [
+        "Every November the people of my road spend three weekends removing from their gardens the one thing their gardens have made for themselves, and then in April they drive to a warehouse and buy it back in bags. I have given this up, and I recommend that you give it up as well. Leave the leaves on the beds, under the hedge and round the feet of the trees. Keep the rake for the path and the lawn.",
+        "A fallen leaf looks like litter because we see it from above. Seen from the soil it is a roof. Under four inches of beech and maple, on a morning when the birdbath has frozen solid, I have put my hand down and found the ground soft enough to take a finger. The bare bed beside it, scraped tidy by the previous owner's habits, rang like a plate.",
+        "A good many lodgers depend on that roof. Queen bumblebees dig themselves in an inch or two below the surface and sit out the winter there alone, each one carrying the whole of next year's colony. The caterpillars of several moths spend the cold months rolled in a dead leaf, and the chrysalises of others look so much like one that you will bag them without knowing. Ladybirds pack themselves into the dry curls like commuters.",
+        "When the bags go to the kerb, the lodgers go with them. We then wonder in June why there are so few bees on the beans, and somebody writes to this newspaper about pesticides. I have no kind word for pesticides. But the blue tit feeding nine chicks needs several hundred caterpillars a day, and last autumn we posted the caterpillars to the council.",
+        "Then there is the matter of soil, on which gardeners will spend any sum provided it comes in plastic. A leaf left alone is pulled underground by worms, a job they do at night with the enthusiasm of burglars. Within two years it has become the dark crumbly stuff that professionals call leaf mould and charge you for. It holds water through a dry July, and it makes clay behave.",
+        "A wood manages the whole business without a single trip to the garden centre. Nobody feeds an oak wood, nobody mulches it, and it has not had its beds edged since the last ice age. It drops its leaves where its roots are and gets them back. The suburban tree does exactly the same thing in good faith, and we stand underneath with a machine and interrupt it.",
+        "About that machine I shall try to be fair. It is loud enough to be heard across four gardens and it moves leaves from a place where they are useful to a place where they are not. The man three doors down blows his into the road, the wind returns them by Tuesday, and he begins again. I have watched this for six autumns and have come to regard it as a form of prayer.",
+        "The sensible objection is that leaves smother things, and on a lawn they do. Grass wants light in winter and will go yellow under a wet blanket of sycamore, so rake the lawn and tip the result on to the borders. Paths get the same treatment, since nobody's hip ever mended faster for the sake of a moth. What is left after those exceptions is most of the garden.",
+        "Slugs are the other charge, usually brought by people with hostas. There are slugs under my leaves, I admit it freely. There are also the ground beetles that eat them, along with frogs, a slow-worm and a thrush that turns the litter over each morning like a customer in a bookshop. My hostas are no worse than my neighbour's, and she has been scraping her beds bare since the Coronation.",
+        "The last obstacle is shame. A tidy garden in December tells the street that somebody respectable lives there, and a brown one tells it that somebody has died. I felt this keenly for about a year. Then in the second spring the wood anemones came up through the old leaves by the gate, quite unassisted, and three people stopped to ask me what I had done."
+      ],
+      "thesis_paragraph": 0,
+      "sections": [
+        0,
+        4,
+        7
+      ],
+      "tangents": [
+        "My road was an orchard until 1934, and a few of the old trees remain. There is a Bramley at number twelve which still crops so heavily that they leave carrier bags of apples on the wall. The developer named the streets after the varieties, so one can live on Pippin Avenue and turn left into Russet. I live on Codlin Close, and I have had to spell it for every call centre in the country.",
+        "I was given a sundial for my sixtieth birthday and have been unable to find a place for it. The lawn gets sun until two and the terrace gets it after three, so a truthful dial would have to be carried across the garden at lunchtime. It sits at present in the shed, where it is always noon. My wife says it is the only clock in the house that has never made us late.",
+        "Garden gates deserve more attention than they get. The one at the vicarage is wrought iron and closes with a sound like a good car door. Ours has been painted eleven times, to judge by the chips, and the fourth coat was a pink that I think about often. A gate is the only part of a garden that everyone touches, including the people who are delivering pizza to the wrong address.",
+        "The village show has a class for the longest runner bean, and feeling runs high. One exhibitor was accused some years ago of joining two together with a cocktail stick. The committee appointed a retired dentist to examine the entries, and he does so with a small mirror. Last August the winner was a shade under seventeen inches, and it was entirely inedible."
+      ],
+      "hedges": [
+        {
+          "direct": "Seen from the soil it is a roof.",
+          "hedged": "Seen from the soil it is perhaps a kind of roof."
+        },
+        {
+          "direct": "It holds water through a dry July, and it makes clay behave.",
+          "hedged": "It may hold water through a dry July, and it arguably helps clay behave."
+        },
+        {
+          "direct": "When the bags go to the kerb, the lodgers go with them.",
+          "hedged": "When the bags go to the kerb, some of the lodgers possibly go too."
+        },
+        {
+          "direct": "What is left after those exceptions is most of the garden.",
+          "hedged": "What is left after those exceptions would seem to be most of the garden, or thereabouts."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "Leaves do three jobs for a bed between November and March.",
+          "items": [
+            "They keep the worst of the frost off the roots.",
+            "They stop heavy rain from beating the surface into a crust.",
+            "They feed the worms, who do the digging."
+          ]
+        },
+        {
+          "promise": "There are only two places from which I still clear them.",
+          "items": [
+            "One is the lawn, which needs its light.",
+            "The other is the front path, which needs its postman."
+          ]
+        },
+        {
+          "promise": "Four creatures have moved into my borders since I stopped tidying them.",
+          "items": [
+            "The first was a hedgehog, who arrived in October and was audible.",
+            "A pair of wrens followed.",
+            "Then came a toad the size of a bread roll.",
+            "The slow-worm turned up last, under a piece of slate."
+          ]
+        },
+        {
+          "promise": "The man with the blower gives two reasons for owning it.",
+          "items": [
+            "He says that it is quicker than a rake, although he has been out there since nine.",
+            "He says that his back is bad, and then he lifts the thing on to his shoulder."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Soil temperature readings under a layer of litter stayed several degrees above those of exposed ground during frosts.",
+          "paragraph": 1
+        },
+        {
+          "text": "Entomology guide: many moths overwinter as pupae or larvae in fallen foliage, and bumblebee queens hibernate just beneath it.",
+          "paragraph": 2
+        },
+        {
+          "text": "Nest-box study: a brood of tits is fed hundreds of larvae each day until fledging.",
+          "paragraph": 3
+        },
+        {
+          "text": "Earthworms drag foliage into their burrows after dark; decomposition to a usable conditioner takes about two years.",
+          "paragraph": 4
+        },
+        {
+          "text": "Forest ecology text: nutrients dropped by trees in autumn are returned to the same trees through the litter layer.",
+          "paragraph": 5
+        },
+        {
+          "text": "Noise measurements of petrol garden equipment at distances of up to fifty metres.",
+          "paragraph": 6
+        },
+        {
+          "text": "Turf advice: grass covered by wet foliage over winter yellows and thins, so clear it promptly.",
+          "paragraph": 7
+        },
+        {
+          "text": "Survey of predators in undisturbed borders: carabid beetles, amphibians and thrushes all take slugs.",
+          "paragraph": 8
+        }
+      ],
+      "unused_notes": [
+        "Best dates for pruning apple trees in maritime climates.",
+        "A comparison of peat-free composts for raising seedlings.",
+        "The chemistry that turns maple foliage red while birch goes yellow.",
+        "Water use by lawn sprinklers during hosepipe bans."
+      ]
+    },
+    {
+      "id": "slow-practice",
+      "title": "Half Speed",
+      "thesis": "Music students should practise slowly enough to make no mistakes, since repetition fixes whatever is played, wrong notes included.",
+      "audience": "adult amateur pianists and parents of young ones",
+      "tone": "patient, exact, teacherly",
+      "paragraphs": [
+        "You arrive at your lesson on Tuesday and tell me that the piece went well at home. I believe you. Then you sit down and play it for me, and at the ninth bar your left hand lands on an F sharp that Schumann did not write. You stop, say sorry, go back two bars, and land on the F sharp again.",
+        "It is worth asking where that F sharp came from. You can read, and the page in front of you says G. If I cover your right hand and ask for the bar alone, you give me the G without thinking. The wrong note lives somewhere below reading, in the part of you that also knows how to tie a shoe.",
+        "You put it there yourself, and you did it by working hard. Last Wednesday you played the bar too fast to see what was coming, and your hand guessed. On Thursday it guessed the same way, because a hand likes to do what it did yesterday. By Sunday you had played an F sharp forty times, and forty repetitions is a very thorough education.",
+        "Hands do not know which of their habits are mistakes. They keep everything they are given, in proportion to how often they are given it. So the speed at which you practise has to be the speed at which you play the right notes, every one of them, the first time. If that is a third of the marked tempo, then for this week a third of the marked tempo is how the piece goes.",
+        "Take the same ninth bar and set the metronome to fifty. There is now time between one chord and the next to look at where the fourth finger has to be and to send it there before it is needed. Nothing is guessed. Play it like that six times and you have practised the G six times, which is more than you managed in the whole of last week.",
+        "Something else turns up at this speed, which is the cause of the trouble. At full tempo a stumble looks like bad luck. At fifty you can see that your thumb was still holding the previous chord and that the hand had no way of reaching the G in time. We change one fingering, and a bar that has beaten you for eleven days is over.",
+        "You will tell me that slow playing is dull, and for the first two evenings it is. The dullness goes when you begin to listen instead of steering. You hear that the tune in the right hand leans on the second beat, and that the bass moves by step the whole way down the page. Students who have only ever played the piece quickly are surprised to learn that there is a bass.",
+        "The speed comes back by itself if you are patient with it. Move the metronome up by four when the passage has gone right three times running, and down by eight when it has not. A bar that is secure at fifty is secure at ninety within a fortnight, since the hand is doing the same movements with less waiting in between. I have never had to teach anyone to play fast, only to stop them from doing it too early.",
+        "Parents ask me whether this wastes time when there is an examination in March. They count the minutes at the keyboard, and slow minutes look like fewer pages. Count corrections instead. A child who learns the piece wrongly in October spends January unlearning it, and I have sat through a great many Januaries.",
+        "The professionals I have known are the slowest practisers of all. My own teacher played in public for forty years, and through the wall of her studio you would have heard her taking a Chopin study at the pace of a hymn. She was not warming up. She was making sure that on the night, when nerves took away everything she was thinking, there would be only one version of the piece left in her hands.",
+        "So please go home this week and play me nothing. Play bars seven to twelve at fifty, with the new fingering, and stop while they are still right. On Tuesday I shall ask for the ninth bar, and I expect to hear a G."
+      ],
+      "thesis_paragraph": 3,
+      "sections": [
+        0,
+        4,
+        8
+      ],
+      "tangents": [
+        "The piano in my front room is a Blüthner from 1911 that belonged to a cinema. Two of its ivories are missing, and a tuner once found a ticket stub for a Harold Lloyd film underneath the keys. It came to me on the back of a coal lorry. In damp weather the lowest D buzzes, and I have stopped apologising for it.",
+        "Schumann wrote a good deal of his music for children in a very short time, in the autumn of 1848, for his daughter's birthday. He kept adding to the set until there were more than forty pieces. His handwriting was dreadful, and his wife made many of the fair copies. I keep a facsimile on the music stand, and small pupils enjoy the blots.",
+        "You will have noticed the cat. She comes in for Bach and leaves for anything with octaves, and several pupils have taken this personally. She is fourteen now and deaf on one side, so her opinions are less reliable than they were. Please do not let her sit on the pedals.",
+        "Metronomes used to be handsome objects. Mine is a mahogany pyramid made in Paris, and it ticks unevenly unless I put a folded postcard under the left foot. The postcard is from Whitby. A pupil offered to replace it with something on his telephone, and I thanked him and turned the postcard round so that he could see the abbey."
+      ],
+      "hedges": [
+        {
+          "direct": "Nothing is guessed.",
+          "hedged": "Nothing much, perhaps, is guessed."
+        },
+        {
+          "direct": "They keep everything they are given, in proportion to how often they are given it.",
+          "hedged": "They seem to keep most of what they are given, roughly in proportion to how often it comes."
+        },
+        {
+          "direct": "The wrong note lives somewhere below reading, in the part of you that also knows how to tie a shoe.",
+          "hedged": "The wrong note probably lives somewhere below reading, maybe in the part of you that can tie a shoe."
+        },
+        {
+          "direct": "A child who learns the piece wrongly in October spends January unlearning it, and I have sat through a great many Januaries.",
+          "hedged": "A child who learns the piece wrongly in October could spend January unlearning it, and I think I have sat through a few such Januaries."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "Before you raise the tempo, I want you to be able to say yes to three questions.",
+          "items": [
+            "Did every note sound when it was meant to?",
+            "Did you know where your hand was going before it left?",
+            "Was your shoulder as loose at the end as it was at the beginning?"
+          ]
+        },
+        {
+          "promise": "There are two ways to ruin a week of careful work.",
+          "items": [
+            "One is to play the piece through at full speed for a visiting aunt.",
+            "The other is to keep going when you are tired, because a tired hand begins to guess again."
+          ]
+        },
+        {
+          "promise": "I divide half an hour of practice into four parts.",
+          "items": [
+            "Five minutes go to the bar that went worst yesterday.",
+            "Ten go to the passage we marked in the lesson, at the slow speed.",
+            "Ten go to the same passage, four notches faster.",
+            "The last five are for playing anything you like."
+          ]
+        },
+        {
+          "promise": "Three pupils have argued with me about this and then changed their minds.",
+          "items": [
+            "The first was a bus driver who recorded himself and heard the same slip nine times in a row.",
+            "The second was a girl of eleven who wanted to beat her sister.",
+            "The third was a surgeon, and he said at once that his own trade was taught in the same way."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Motor learning research: errors that are rehearsed become as stable as correct movements, according to the number of trials.",
+          "paragraph": 2
+        },
+        {
+          "text": "Pedagogy manual: choose a pace at which accuracy is complete on the first attempt, and only then repeat.",
+          "paragraph": 3
+        },
+        {
+          "text": "Classroom experiment with a metronome: giving performers longer between chords lets them prepare each finger in advance.",
+          "paragraph": 4
+        },
+        {
+          "text": "Observation of intermediate players: most recurring slips trace back to an awkward fingering on the note before.",
+          "paragraph": 5
+        },
+        {
+          "text": "Listening study: learners notice accompaniment and phrasing more when the pace is reduced.",
+          "paragraph": 6
+        },
+        {
+          "text": "Training schedule: raise the beat by small steps after several clean runs, and lower it after a failure.",
+          "paragraph": 7
+        },
+        {
+          "text": "Teachers' survey: correcting a habit learned early takes longer than learning the passage afresh.",
+          "paragraph": 8
+        },
+        {
+          "text": "Memoir of a concert pianist: difficult studies rehearsed for hours at a crawl, up to the day of the recital.",
+          "paragraph": 9
+        }
+      ],
+      "unused_notes": [
+        "Effects of early musical training on mathematical ability.",
+        "Prices of second-hand upright pianos by maker and decade.",
+        "The physics of string tension and inharmonicity in short pianos.",
+        "Reasons teenagers give for abandoning an instrument."
+      ]
+    },
+    {
+      "id": "sunday-referees",
+      "title": "Who'd Be a Ref?",
+      "thesis": "Amateur football leagues must punish abuse of referees with points deductions for the club, because fining individuals has failed and the referees are leaving.",
+      "audience": "club secretaries and league officials in amateur football",
+      "tone": "blunt, angry, conversational",
+      "paragraphs": [
+        "I refereed Sunday football for sixteen seasons and packed it in on a wet pitch in February, with a man's forehead against mine over a throw-in. It was nil-nil. There were eleven people watching, and three of them were filming. I gave the throw, finished the match, drove home and posted my whistle back to the county.",
+        "The league sent me a nice letter. It sent the player a forty-pound fine, which his manager paid out of the subs, and he played the following week. I know that because the lad who took over my fixtures told me, about a month before he quit as well. He was nineteen.",
+        "So here's what I'd like voted through at the annual meeting. If one of your players threatens an official, the club loses three points. Do it twice in a season and it's six, and the third time you're relegated. No fine, no letter, no hearing in a function room eight weeks later when everyone's forgotten which match it was.",
+        "Fines don't work because the wrong people feel them. A club of twenty-two blokes splits forty quid and it comes to less than a pint each. Half the time the lad who did it never finds out he was charged. I've seen a treasurer put \"ref money\" in the budget in August, before anybody had kicked a ball.",
+        "Points are different, because everybody in that dressing room wants them. Cost your team three and you've wrecked the Saturday training, the lifts, the kit washing and the cup run of twenty other people. They'll deal with you, and they'll do it on Sunday afternoon in the car park. No disciplinary panel on earth has that kind of pull.",
+        "It also wakes up the captain. At the moment his job ends at the coin toss, and when his centre-half starts screaming at a teenager in black he finds something interesting to look at on the far touchline. Put three points on it and watch how fast he gets across the pitch. I had four captains in sixteen years who'd step in, and not one of their teams ever gave me trouble.",
+        "\"You can't punish the whole team for one idiot.\" I hear that every time, usually from the manager of the idiot. We already do. If he's sent off you play with ten, and if you field him under a false name you forfeit the match, and nobody calls that unfair. A team sport has always meant paying for each other's stupidity.",
+        "Somebody will say that refs will use it to settle scores. Then have the report backed by a second person, a linesman or the opposition secretary or one of those eleven people with a phone. We had footage of my forehead from three angles. Proof stopped being the problem around the time phones got cameras.",
+        "Now look at what happens if you leave it alone. Our league had fifty-four registered officials when I started and it's got nineteen. Last month, seven fixtures were refereed by a substitute off one of the benches, and two of those were abandoned. A match with no referee is twenty-two men arguing in a field, and the council won't rent you a field for that much longer.",
+        "The county league across the river brought in a points rule three seasons ago. They docked two clubs before Christmas in the first year, there was uproar, and they've docked one since. They've also got a waiting list for their referees' course. I rang their secretary to ask what else they'd changed, and he said nothing, they'd just started meaning it."
+      ],
+      "thesis_paragraph": 2,
+      "sections": [
+        0,
+        3,
+        6
+      ],
+      "tangents": [
+        "My first whistle was an Acme Thunderer that belonged to my grandad, who used it for calling greyhounds. It had a dent in it and a cork pea, and it went flat in the cold. I've still got it. The plastic ones they give you now are louder, but they sound like a smoke alarm having an argument.",
+        "You want to see some of the pitches we played on. There was one behind the gasworks with a slope so bad that corners from the top end used to go straight out for goal kicks. One had a manhole cover in the centre circle. My favourite was next to a farm, and we once lost fifteen minutes to a goat.",
+        "Half-time oranges have gone, I noticed. It used to be a carrier bag of quarters that somebody's mum had cut up the night before, and now it's those blue drinks and a banana. One team had a bloke who made bacon rolls on a camping stove behind the goal. They were bottom of the table every single year and they never had trouble getting a side out.",
+        "I miss the names. In sixteen years I booked three Beckhams, two lads called Pele, and a goalkeeper whose surname was Butterfingers, or that's what he told me and his captain backed him up. There was a full-back who gave a different name every week. I had him down as nine separate people before I recognised the tattoo."
+      ],
+      "hedges": [
+        {
+          "direct": "Points are different, because everybody in that dressing room wants them.",
+          "hedged": "Points are maybe a bit different, because most people in that dressing room seem to want them."
+        },
+        {
+          "direct": "A club of twenty-two blokes splits forty quid and it comes to less than a pint each.",
+          "hedged": "A club of twenty-two blokes splits forty quid and it probably comes to something like a pint each."
+        },
+        {
+          "direct": "Proof stopped being the problem around the time phones got cameras.",
+          "hedged": "Proof possibly stopped being so much of a problem around the time phones got cameras."
+        },
+        {
+          "direct": "A team sport has always meant paying for each other's stupidity.",
+          "hedged": "A team sport has perhaps always meant paying a bit for each other's stupidity."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "I've heard three excuses for what goes on, and I'm sick of all of them.",
+          "items": [
+            "It's a passionate game.",
+            "The ref was poor.",
+            "He's a lovely lad once he's calmed down."
+          ]
+        },
+        {
+          "promise": "A club that gets docked has two choices.",
+          "items": [
+            "It can get rid of the player.",
+            "It can keep him and explain to the rest of the squad why they're going down."
+          ]
+        },
+        {
+          "promise": "The rule needs four things written into it so that nobody can wriggle.",
+          "items": [
+            "Say what counts as a threat, in plain English.",
+            "Say who can be the second witness.",
+            "Put a seven-day limit on the decision.",
+            "Make the deduction count in the current season, never the next one."
+          ]
+        },
+        {
+          "promise": "Since I packed it in, three things have come back to me.",
+          "items": [
+            "I've got my Sundays.",
+            "I've got my blood pressure down to something the doctor doesn't whistle at.",
+            "I've got the nerve to say all this in front of the people who used to pay me."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Exit interviews with young match officials: most leave within two years, citing intimidation and weak sanctions.",
+          "paragraph": 1
+        },
+        {
+          "text": "League accounts: several teams set aside money for disciplinary charges at the start of the year, and players contribute a pound or two.",
+          "paragraph": 3
+        },
+        {
+          "text": "Team psychology review: peer pressure controls conduct better than penalties imposed by a distant authority.",
+          "paragraph": 4
+        },
+        {
+          "text": "Observation of grassroots matches: skippers seldom step in when a team-mate confronts an official.",
+          "paragraph": 5
+        },
+        {
+          "text": "Rule book: fielding an ineligible player means forfeiting the result, whatever the rest of the side knew.",
+          "paragraph": 6
+        },
+        {
+          "text": "Disciplinary cases increasingly decided on video recorded by spectators.",
+          "paragraph": 7
+        },
+        {
+          "text": "Registration data: the number of qualified officials in the district has dropped by almost two thirds.",
+          "paragraph": 8
+        },
+        {
+          "text": "Neighbouring competition, three-year review: deductions were rare after the opening season, and applications to train as an official rose.",
+          "paragraph": 9
+        }
+      ],
+      "unused_notes": [
+        "Injury rates on artificial turf compared with natural grass.",
+        "The introduction of video assistant referees in professional competitions.",
+        "Growth in registrations for women's and girls' teams since 2015.",
+        "Costs of floodlighting a community pitch."
+      ]
+    },
+    {
+      "id": "error-messages",
+      "title": "The Page Everyone Reads",
+      "thesis": "Software teams should write error messages with the same care as their main documentation, because an error message is the only text a user is certain to read.",
+      "audience": "software engineers and the people who manage them",
+      "tone": "brisk, technical, matter-of-fact",
+      "paragraphs": [
+        "Our product has four hundred pages of documentation. Last year I looked at the logs to find out which of them people open. The median page had been read nine times, two of those by me. In the same period the string \"Invalid configuration\" was shown to users 1.3 million times.",
+        "That string is the most widely read sentence our company has ever published, and it took somebody four seconds to write. It went through no review, has no owner, and tells the reader nothing. A team that assigns a technical writer to the manual and leaves its errors to whoever typed the exception has put its effort in the wrong place. Errors are documentation, delivered at the one moment when the reader is paying attention.",
+        "Look at that reader's situation. They were doing something else, and our software stopped them. They won't open the manual, because the manual is organised by feature and they don't know which feature failed. What they will do is read the message, twice, and then paste it into a search engine.",
+        "\"Invalid configuration\" sends them away with nothing to search for. The program knew more than it said. At the moment it raised that error it had the file name, the line, the key, the value it found and the type it wanted, all sitting in local variables. We threw away five facts and printed two words.",
+        "Here is the replacement we shipped in March: \"config.yaml line 14: `timeout` is \"30s\", expected a whole number of seconds, for example 30.\" It took one engineer twenty minutes. Support tickets about that file fell from sixty a week to eleven. No feature we released that quarter saved as much of anybody's time.",
+        "The change also found bugs. To say what value was expected, the code has to know, and in seven places ours didn't. One parser accepted a negative timeout and waited forever. Being made to finish the sentence \"expected a...\" forced someone to decide what the rule was, which is design work that should have happened two years earlier.",
+        "Writing the messages is cheap if it happens with the code. The person adding a check knows exactly what goes wrong and why, and will have forgotten by Friday. So we made it part of review: a new error must name the thing that failed, give the value, and say what to do next. Reviewers reject vague ones the way they reject missing tests.",
+        "The usual pushback is that detailed errors leak information. For a login form that's correct, and ours says only that the name or password is wrong. The rule covers strangers at the front door. It has no bearing on a build tool running on the user's own machine, which is hiding the path of a file from the person who wrote it.",
+        "The other pushback is that users don't read errors at all. They've been trained not to, by thirty years of messages that rewarded reading with nothing. Watch someone use a compiler that points to the exact character and suggests a fix, and you'll see them read every word. Attention follows usefulness, and it follows quickly.",
+        "We now keep a list of our twenty most frequent errors, with counts, and the top one gets rewritten each month. It's a small job and it never runs out. The manual still has its four hundred pages and I still like them. But when a new writer joined in June, I sent them to the error list first, because that's where the readers are."
+      ],
+      "thesis_paragraph": 1,
+      "sections": [
+        0,
+        4,
+        7
+      ],
+      "tangents": [
+        "The configuration file itself has a history. It started life as an INI file, spent two unhappy years as XML, and became YAML after a vote that people still bring up at parties. There's a comment near the top that says \"temporary, remove before launch\" with a date from 2014. Nobody has dared to find out what it does.",
+        "Our logging system deserves a word. It writes about two terabytes a day to a cluster named after a brand of breakfast cereal, and the on-call rota for it is decided by a wheel that someone bought for a trade show. The wheel has a section marked \"free pizza\". In four years it has landed there once, on a public holiday.",
+        "We used to number our errors, in the tradition of the mainframe. E1047 meant a full disk and E1048 meant that a tape had been loaded upside down, which had not been physically possible for some time. The numbers were printed in a binder. Two of the engineers could recite the first hundred from memory, and did so at a leaving do.",
+        "The office moved in April, from a floor above a gym to a former carpet showroom. It's bigger and the light is better. The meeting rooms are still named after weaves, so you can be double-booked in Axminster. There's one socket in the whole of Berber, and the team that sits near it has become territorial."
+      ],
+      "hedges": [
+        {
+          "direct": "Writing the messages is cheap if it happens with the code.",
+          "hedged": "Writing the messages is probably fairly cheap if it happens with the code."
+        },
+        {
+          "direct": "No feature we released that quarter saved as much of anybody's time.",
+          "hedged": "I suspect that few features we released that quarter saved quite as much time."
+        },
+        {
+          "direct": "Attention follows usefulness, and it follows quickly.",
+          "hedged": "Attention tends to follow usefulness, and perhaps it follows quickly."
+        },
+        {
+          "direct": "They won't open the manual, because the manual is organised by feature and they don't know which feature failed.",
+          "hedged": "They possibly won't open the manual, since it seems organised by feature and they may not know which one failed."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "A useful error message contains three parts.",
+          "items": [
+            "It names the thing that failed, with its path or its identifier.",
+            "It states the value that was found beside the kind of value that was wanted.",
+            "It gives the next action, as a command the user can copy."
+          ]
+        },
+        {
+          "promise": "Two habits produce most of the bad messages in our codebase.",
+          "items": [
+            "One is catching an exception and raising a new one that drops the original.",
+            "The other is writing the check on a Friday and promising to fill in the text on Monday."
+          ]
+        },
+        {
+          "promise": "When we rewrote the top error, four numbers moved.",
+          "items": [
+            "Tickets about the configuration file dropped by four fifths.",
+            "The time to close the remaining ones halved.",
+            "Searches for the phrase on our help site almost vanished.",
+            "Page views of the configuration guide went up for the first time in a year."
+          ]
+        },
+        {
+          "promise": "Three kinds of reader meet the same message.",
+          "items": [
+            "The first is a newcomer who has never seen the file it mentions.",
+            "The second is an expert at two in the morning.",
+            "The third is a script, which needs an exit code that means something."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Web analytics export: half of all manual pages received fewer than ten visits, while one generic failure notice appeared over a million times.",
+          "paragraph": 0
+        },
+        {
+          "text": "Usability sessions: after a failure participants copied the text into a search box and ignored the product guide.",
+          "paragraph": 2
+        },
+        {
+          "text": "Code audit: at most raise sites the path, position and offending value were in scope and were left out of the output.",
+          "paragraph": 3
+        },
+        {
+          "text": "Helpdesk statistics, spring: requests about one settings file dropped by more than 80% after its wording changed.",
+          "paragraph": 4
+        },
+        {
+          "text": "Retrospective: composing precise expectations exposed several validation rules that had never been defined.",
+          "paragraph": 5
+        },
+        {
+          "text": "Team guideline: reviewers must refuse any newly added failure text that omits the cause and the remedy.",
+          "paragraph": 6
+        },
+        {
+          "text": "Security handbook: authentication failures should not reveal whether the account or the passphrase was at fault.",
+          "paragraph": 7
+        },
+        {
+          "text": "Developer survey: programmers praise toolchains whose diagnostics mark the exact location and propose a correction.",
+          "paragraph": 8
+        }
+      ],
+      "unused_notes": [
+        "Comparison of static and dynamic typing in large codebases.",
+        "How dark mode affects reading speed on laptop screens.",
+        "The cost of translating a user interface into fourteen languages.",
+        "Best practice for rotating API keys."
+      ]
+    },
+    {
+      "id": "name-the-translator",
+      "title": "The Second Name",
+      "thesis": "Publishers should print the translator's name on the front cover of every translated book, since every word the reader meets was chosen by that person.",
+      "audience": "readers of a literary magazine",
+      "tone": "elegant, argumentative, bookish",
+      "paragraphs": [
+        "There is a sentence near the beginning of a Portuguese novel I love in which rain comes down on Lisbon as if it had been told to. I have quoted it to friends, copied it into a notebook and once, regrettably, used it in a wedding speech. It was years before I opened the original. The rain there simply falls.",
+        "Nobody had cheated me. The Portuguese verb carries a faint note of obedience that the English one lacks, and somebody had heard it and had gone looking for a way to let me hear it as well. The way was found, and it was lovely, and it was not the novelist's. I turned the book over to see whom I should thank, and found a quotation from a newspaper praising the author's prose.",
+        "The name was inside, on the page with the printer's address and the notice about acid-free paper. It was set in type slightly smaller than the name of the typeface. I had owned the book for eleven years.",
+        "That name belongs on the front, under the author's, on this book and on all the others. A reader who opens a translated novel does not read one word the author wrote. Each was picked from among its rivals by a second writer, who had to find a rhythm, pitch a joke, and decide how rude a Norwegian fisherman sounds in English. To sell the result under one name is to misdescribe the goods.",
+        "The differences are large, and anybody can check them. Put two versions of the same Russian story side by side and you will find that one heroine is tired and the other is bored. Constance Garnett gave English readers a Dostoevsky who was brisk and well mannered, and generations formed their idea of the Russian soul from sentences composed in an English cottage. Later translators roughened him. Neither group was careless, and a person choosing between them in a shop is choosing between two writers.",
+        "We have no trouble with this idea in the other arts. A recording of the Goldberg Variations has the pianist's face on it, and nobody feels that Bach has been robbed. People will cross a city to hear a particular voice sing songs that a thousand others have sung. Performance is understood there as authorship of a kind, and the poster says who is performing.",
+        "Publishers, when asked, speak of the market. A second name, they say, warns the customer that the book is foreign, and customers are afraid of foreign books. I have heard this from people who printed the title in three colours beside a photograph of a Neapolitan alley. The reader who picks up a novel called after a street in Naples has already been warned, and has picked it up.",
+        "The evidence that exists points the other way. Edith Grossman's name stood on the jacket of her Don Quixote in 2003, and the book sold in very large numbers. The International Booker Prize has divided its money equally between author and translator since 2016, and its shortlist reaches the tables at the front of the shop. Readers follow a translator they trust to authors they have never heard of, which is a service no advertisement performs.",
+        "There is the question of wages as well, and it hangs upon the question of the cover. A person whose name is on the front can ask for a royalty, because the name is visibly part of what is being sold. A person whose name is beside the printer's is paid by the thousand words, like a typist, and is as easily replaced. The modesty that the trade admires in translators has been extremely convenient for the trade.",
+        "A few houses have already made the change, and it costs them one line of type. I look for that line now before I look at the price. When I find it I know that somebody will be answerable for the rain, and when it is missing I do what I should have done eleven years earlier. I open the book at the printer's address, and I read the name aloud in the shop."
+      ],
+      "thesis_paragraph": 3,
+      "sections": [
+        0,
+        4,
+        7
+      ],
+      "tangents": [
+        "The notebook, since I have mentioned it, is the fourth of its kind. I buy them from a stationer behind the cathedral in Porto who wraps each one in brown paper, as if it were meat. The first was lost on a train. The second was lent to a poet, which amounts to the same thing, and the third is full.",
+        "Jackets have a melancholy history of their own. They began as plain wrappers to be thrown away on arrival, and collectors now pay more for the wrapper than for the book inside it. I knew a man who stored his in a separate room, flat, between sheets of tissue. He lent the naked books to anybody who asked and would not let you breathe near the paper.",
+        "Bookshops smell different from one country to another. In Lisbon it is dust and floor polish, in Paris it is the neighbouring bakery, and in London for some years now it has been coffee. I was once asked to leave a shop in Trieste for sniffing. The owner relented when I bought an atlas, and he told me that it had come from a ship.",
+        "The wedding speech deserves its own confession. I had been asked to speak for three minutes and had prepared nine, with a passage on storks. The bride's uncle fell asleep during the storks and was woken by the applause, which he joined with great warmth. They have been married for fourteen years now and they send me a card with a stork on it."
+      ],
+      "hedges": [
+        {
+          "direct": "To sell the result under one name is to misdescribe the goods.",
+          "hedged": "To sell the result under one name is perhaps, in some sense, to misdescribe the goods."
+        },
+        {
+          "direct": "Neither group was careless, and a person choosing between them in a shop is choosing between two writers.",
+          "hedged": "Neither group was careless, I think, and a person choosing between them may be choosing between two writers."
+        },
+        {
+          "direct": "The modesty that the trade admires in translators has been extremely convenient for the trade.",
+          "hedged": "The modesty that the trade seems to admire in translators has possibly been rather convenient for it."
+        },
+        {
+          "direct": "The evidence that exists points the other way.",
+          "hedged": "Such evidence as exists would appear to point, if anything, the other way."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "A translator at work on a single line of dialogue has four decisions to make.",
+          "items": [
+            "How old is this speaker in English?",
+            "How educated?",
+            "Is the insult a fond one?",
+            "Would the pause fall before the name or after it?"
+          ]
+        },
+        {
+          "promise": "I have heard two arguments for silence from translators themselves.",
+          "items": [
+            "Some say that a good translation is a pane of glass, and that one does not sign a window.",
+            "Others say that they need the next contract."
+          ]
+        },
+        {
+          "promise": "Three changes would follow from a second name on the cover.",
+          "items": [
+            "Reviewers would have to say something about the English.",
+            "Libraries would be able to shelve the same translator's books where a curious reader could find them.",
+            "Bad translations would have an author, and would become rarer."
+          ]
+        },
+        {
+          "promise": "The house that published my Portuguese novel has issued it in two further editions.",
+          "items": [
+            "The first has a new photograph of the same tram.",
+            "The second has an introduction by an actor, whose name is on the front."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Bibliographic survey: in most editions the credit appears only on the copyright page.",
+          "paragraph": 2
+        },
+        {
+          "text": "Essay by a working translator: each phrase results from weighing alternatives of tone, pace and register in the receiving language.",
+          "paragraph": 3
+        },
+        {
+          "text": "Comparative reading of English versions of nineteenth-century Russian fiction, showing sharp changes in mood and character.",
+          "paragraph": 4
+        },
+        {
+          "text": "Concert programmes credit interpreters as prominently as composers, with no loss to the latter.",
+          "paragraph": 5
+        },
+        {
+          "text": "Trade interview: marketing departments believe that shoppers avoid titles visibly brought over from another language.",
+          "paragraph": 6
+        },
+        {
+          "text": "Prize rules: the award is split half and half between the writer and the person who rendered the work in English.",
+          "paragraph": 7
+        },
+        {
+          "text": "Contract survey: flat fees by word count remain the norm, and royalties go chiefly to those credited prominently.",
+          "paragraph": 8
+        },
+        {
+          "text": "List of independent presses that now display both credits on the jacket.",
+          "paragraph": 9
+        }
+      ],
+      "unused_notes": [
+        "The performance of machine translation on legal contracts.",
+        "Sales of audiobooks read by their authors.",
+        "The history of the paperback and its early distribution in railway stations.",
+        "Arguments over the restitution of manuscripts held in national libraries."
+      ]
+    },
+    {
+      "id": "dark-after-midnight",
+      "title": "A Submission on Street Lighting",
+      "thesis": "The town council should dim its residential street lights to a quarter of their output between midnight and five, because the light is wasted, costly and harmful while the fear of crime is unfounded.",
+      "audience": "members of a town council's environment committee",
+      "tone": "formal, courteous, evidence-led",
+      "paragraphs": [
+        "Members will have before them the contract for replacing the town's remaining sodium lamps with LED units. The work covers 2,140 columns and will fix the character of our streets for a quarter of a century. I write as a resident of Priory Road and as a retired surveyor who spent some years specifying lamps of this kind. The decision before the committee concerns hardware, and I ask that it also settle how the hardware is used.",
+        "My request is that the residential columns be programmed to fall to a quarter of their full output at midnight and to return to it at five in the morning. The new units permit this at no additional cost. The main road, the station approach and the pedestrian crossings would be excluded. All that is needed is a sentence in the specification, and it is needed before the contract is signed.",
+        "The first ground is simply that nobody is there. The county's own traffic counter on Priory Road records an average of four vehicles between one and four in the morning. For those three hours we illuminate twenty-six columns to the standard required for the evening rush. A household that left every lamp burning in order to be ready for four visitors would be thought eccentric.",
+        "The second ground is the cost, which falls on a budget the committee has twice had to reduce. Dimming on this schedule removes a little under a third of the annual consumption of each column. On the tariff quoted in the officers' report, the saving across the residential network is about thirty-eight thousand pounds a year. The library's Saturday opening, which was withdrawn last autumn, cost thirty-one thousand.",
+        "The third concerns living things other than ratepayers. Moths circle a lamp until they are exhausted or eaten, and in doing so they leave unpollinated the flowers that open at night. The bats that roost in the priory wall will not cross a brightly lit street to feed, so that a row of lamps divides their territory as effectively as a fence. White LED units are richer in blue light than the orange lamps they replace, and it is blue light to which insects respond most strongly.",
+        "People are affected by the same part of the spectrum. Light of this colour delays the hormone that prepares the body for sleep, and a bedroom on the first floor stands almost level with the lantern. Eleven households in my road have fitted blackout blinds since the trial units were installed in March. They bought these at their own expense, to protect themselves from a service for which they also pay.",
+        "Residents who oppose dimming do so because they fear crime, and that fear must be met with evidence. In 2015 researchers examined sixty-two councils in England and Wales that had dimmed, shortened or switched off their street lighting. They found no resulting increase in recorded crime or in road collisions. The committee is therefore being asked to adopt a practice that has already been tested on a large scale.",
+        "The fear has a reasonable core, which is that a person walking home late needs to see and be seen. The proposal respects it. A street at a quarter of full output remains far brighter than one under a full moon, and it is lit evenly, without the pools of glare and shadow that make a pavement difficult to read. Darkness is not what is being proposed, and it would assist the debate if opponents ceased to describe it so.",
+        "Should the arrangement prove mistaken, it can be undone in an afternoon. Each column is controlled from a desk in the county offices, and a single street can be restored to full output by a telephone call. The contract itself allows no such freedom. If it is signed without a dimming schedule, the contractor will charge for a variation at every column.",
+        "I ask the committee accordingly to insert the schedule now, to exclude the three locations I have named, and to review the crime figures after twelve months. The town would recover the cost of its library on Saturdays. It would also recover, above Priory Road, a number of stars that residents under the age of forty have not seen from their own gardens. I should be glad to attend and to answer questions."
+      ],
+      "thesis_paragraph": 1,
+      "sections": [
+        0,
+        3,
+        7
+      ],
+      "tangents": [
+        "The existing columns have some claim to our attention as objects. Those on Abbey Street were cast in 1911 at a foundry in Derby and bear the borough arms, with the motto misspelled. Three were struck by lorries during the last war and were repaired with sections from a bandstand. The Civic Society has photographed the entire set and will produce a calendar.",
+        "Members may recall the discussion of benches in 2019. The committee considered oak, recycled plastic and steel, and received forty letters, a number since exceeded only by the question of the swans. Oak was chosen. The bench outside the chemist has since been occupied almost without interruption by the same two gentlemen, who have declined to be interviewed by the local paper.",
+        "Priory Road takes its name from a house of Augustinian canons, of which one wall and a fishpond survive. The canons were reprimanded in 1437 for keeping hounds. Their cellar is said to run beneath the present post office, and a postmaster in the 1920s charged visitors sixpence to look at a blocked doorway. The doorway was afterwards found to belong to a coal hole.",
+        "The surveyor's profession has altered a great deal since I entered it. We carried a brass level in a fitted case and a staff marked in feet, and a junior was sent across the field with a flag. Distances were entered in pencil in a waterproof book. I still have mine, and the entry for a certain Thursday in 1974 records only that a bull was present."
+      ],
+      "hedges": [
+        {
+          "direct": "The new units permit this at no additional cost.",
+          "hedged": "The new units would appear to permit this at little additional cost."
+        },
+        {
+          "direct": "The committee is therefore being asked to adopt a practice that has already been tested on a large scale.",
+          "hedged": "The committee is arguably being asked to adopt a practice that may already have been tested on some scale."
+        },
+        {
+          "direct": "White LED units are richer in blue light than the orange lamps they replace, and it is blue light to which insects respond most strongly.",
+          "hedged": "White LED units are possibly richer in blue light than the lamps they replace, and insects may respond most strongly to blue light."
+        },
+        {
+          "direct": "If it is signed without a dimming schedule, the contractor will charge for a variation at every column.",
+          "hedged": "If it is signed without a dimming schedule, the contractor could perhaps seek to charge for some variations."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "The specification would require three additions.",
+          "items": [
+            "It should state the hours between which output is reduced.",
+            "It should state the level to which output falls.",
+            "It should list the columns to which the reduction does not apply."
+          ]
+        },
+        {
+          "promise": "Two other towns in the county have adopted a schedule of this kind.",
+          "items": [
+            "The first did so in 2017 and has since extended it by an hour.",
+            "The second began last year with four streets and will add the remainder in the spring."
+          ]
+        },
+        {
+          "promise": "Officers have raised four practical questions, all of which have been answered by the manufacturer.",
+          "items": [
+            "The lamps do not flicker at reduced output.",
+            "Their working life is lengthened by it.",
+            "The control signal does not interfere with household equipment.",
+            "An emergency service can override the schedule from its own control room."
+          ]
+        },
+        {
+          "promise": "There are three places at which I would not support any reduction.",
+          "items": [
+            "The station approach is used by passengers from the last train.",
+            "The crossings on the main road are used by night staff walking to the hospital.",
+            "The main road itself carries freight at all hours."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Product data sheet: the drivers in the proposed lantern accept a programmable output schedule as standard.",
+          "paragraph": 1
+        },
+        {
+          "text": "Automatic traffic count, residential street: single-figure flows in the small hours.",
+          "paragraph": 2
+        },
+        {
+          "text": "Officers' report, appendix: electricity tariff and estimated reduction in consumption from part-night operation.",
+          "paragraph": 3
+        },
+        {
+          "text": "Ecology review: artificial light at night disrupts nocturnal pollinators and severs bat commuting routes.",
+          "paragraph": 4
+        },
+        {
+          "text": "Sleep research: short-wavelength light in the evening suppresses melatonin.",
+          "paragraph": 5
+        },
+        {
+          "text": "Public health study of 62 local authorities, 2015: reduced lighting was not associated with more offences or more accidents.",
+          "paragraph": 6
+        },
+        {
+          "text": "Photometric survey: a lantern at 25% delivers many times the illuminance of a clear moonlit night, with better uniformity.",
+          "paragraph": 7
+        },
+        {
+          "text": "Draft contract, clause on variations: any later change to the programming is chargeable for each unit.",
+          "paragraph": 8
+        }
+      ],
+      "unused_notes": [
+        "Grants available for solar canopies over public car parks.",
+        "The archaeological record of gas lighting in the market place.",
+        "Preferences of residents regarding the colour of replacement columns.",
+        "Average broadband speeds in the northern wards."
+      ]
+    },
+    {
+      "id": "parts-for-sale",
+      "title": "The Nine-Pound Pump",
+      "thesis": "The law should oblige appliance manufacturers to sell spare parts and publish repair instructions to anyone, because repair fails for want of parts and information and not for want of skill or interest.",
+      "audience": "readers of a consumer affairs magazine",
+      "tone": "clear, practical, quietly indignant",
+      "paragraphs": [
+        "The washing machine in question was six years old and had stopped draining. The engineer who came to look at it charged seventy pounds, diagnosed a dead pump in four minutes, and told its owner that the pump could not be had. She could buy a complete base assembly for two hundred and ninety. A new machine was three hundred and forty, so she bought one, and two men took away sixty-eight kilos of steel and glass in which one small motor had failed.",
+        "She rang our advice line because she was cross, and because she had found the pump. A marketplace seller in Poland had a box of them at nine pounds each. The manufacturer makes tens of thousands every year for its own assembly line. It had simply decided that nobody outside the building should be able to purchase one.",
+        "That decision should not be the manufacturer's to make. Anyone who sells a large appliance in this country ought to be required to sell its parts, individually and at a fair price, for at least ten years after the last one leaves the factory. The manual that its own engineers use should be free for anybody to read. Our files show that when these two conditions are met, machines get mended.",
+        "We asked forty independent repairers why they had turned away their last ten jobs. The customer's reluctance hardly figured. In more than half of the cases the part was not sold, or was sold only as a lump containing five others. In a further quarter the machine displayed a code that only the maker's software could read.",
+        "Both obstacles are recent. Until the nineties a drum bearing was a ring of steel from a standard catalogue, and any workshop could press in a new one. Now the bearing is moulded into the drum, and the drum is welded shut. The change saves a few pence in assembly, and it turns a twenty-pound repair into a reason to visit the showroom.",
+        "The skill to do the work is plentiful. There is a volunteer repair café in most large towns, staffed by retired fitters and by teenagers who learned from videos, and the ones we visited had waiting lists. A retired bus mechanic in Hull showed us a dryer he had kept going since 1998. He had machined the last belt pulley himself, because it was easier than persuading the company to answer his letters.",
+        "Owners want the work done as well. Of the callers who reported a fault to us last year, seven in ten had already tried to get a price for mending it. They had stopped when the price was withheld or absurd. People who are told that the public has become wasteful should ask who threw away the pump.",
+        "Manufacturers reply that amateurs will flood their kitchens or electrocute themselves. The same amateurs are permitted to change a car's brake pads, and every motor factor in the country will sell them the parts. Cars are heavier than dishwashers and travel faster. The industry manages because the information is available, and a person who can read the right procedure is safer than one who is guessing.",
+        "They also say that ten years of stock is expensive. It would be, if the parts were special to each model, and here the rule does its best work. A company that has to keep selling a pump for a decade has an excellent reason to use the same pump in all its machines. Commercial laundry equipment is built in exactly this way, since hotels refuse to buy it on any other terms.",
+        "Europe has taken a first step, and its limits are instructive. Since 2021 the makers of washing machines have had to keep a list of parts available for ten years. Several of the most useful items on it are supplied only to professional repairers, and nothing stops a company from pricing a seal like a piece of jewellery. A law worth having would drop the restriction and publish the prices.",
+        "Our caller's old machine went to a scrapyard nine miles from her house. We telephoned, out of curiosity, and were told that it had been crushed on the Thursday. Its drum, its motor, its door and its electronics had been in working order. The replacement has the same pump, from the same factory, and we have advised her to buy a spare from the man in Poland while he still has the box."
+      ],
+      "thesis_paragraph": 2,
+      "sections": [
+        0,
+        3,
+        7
+      ],
+      "tangents": [
+        "The washing machine has a longer past than most people imagine. Patents for hand-cranked tubs go back to the eighteenth century, and one inventor proposed harnessing a donkey. An electric model was on sale before the First World War, with the motor hung in the open beneath a tub of water. Advertisements of the time promised that it would save marriages.",
+        "Our advice line is staffed by six people in a room above a bank. It receives its highest number of calls on the first working day of January, and most of those concern sofas. The longest call on record ran for two hours and was about a parrot. The bird had learned to imitate the hold music, and the caller wished to know whether it was protected by copyright.",
+        "The scrapyard turned out to be a cheerful place. Its owner keeps a row of rescued garden gnomes along the weighbridge, and he names the crane after whichever of his daughters is in favour that week. He has found a wedding ring in a tumble dryer and returned it. He once found a set of false teeth as well, and those are on a shelf.",
+        "Colour is making a return to the kitchen. After thirty years of white and ten of brushed steel, the showrooms have filled up with mint green and a yellow that the catalogues call butter. Designers say that the trend began with refrigerators shaped like the ones in old films. Our photographer, who has a pink kettle, regards herself as vindicated."
+      ],
+      "hedges": [
+        {
+          "direct": "The skill to do the work is plentiful.",
+          "hedged": "The skill to do the work seems reasonably plentiful."
+        },
+        {
+          "direct": "The change saves a few pence in assembly, and it turns a twenty-pound repair into a reason to visit the showroom.",
+          "hedged": "The change perhaps saves a few pence, and it can arguably turn a small repair into a reason to visit the showroom."
+        },
+        {
+          "direct": "The customer's reluctance hardly figured.",
+          "hedged": "The customer's reluctance did not, it appears, figure very much."
+        },
+        {
+          "direct": "A company that has to keep selling a pump for a decade has an excellent reason to use the same pump in all its machines.",
+          "hedged": "A company that has to keep selling a pump for a decade might have some reason to use the same one in most of its machines."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "A repairer needs three things before starting on a machine.",
+          "items": [
+            "He needs a diagram that shows how the casing comes apart.",
+            "He needs a way to read the fault code.",
+            "He needs the replacement part in his hand, at a price his customer will accept."
+          ]
+        },
+        {
+          "promise": "The company gave our caller two explanations, a week apart.",
+          "items": [
+            "The first was that the pump was a safety-critical component.",
+            "The second was that no such pump existed."
+          ]
+        },
+        {
+          "promise": "We tested the manufacturers' helplines by asking for four common parts.",
+          "items": [
+            "The door seal was available in nine days.",
+            "The heating element was available only with its housing.",
+            "The drain pump was described as obsolete, in a model still on sale.",
+            "Nobody could tell us what a drum bearing was."
+          ]
+        },
+        {
+          "promise": "A useful law would contain three clauses.",
+          "items": [
+            "The first would list the parts, so that nobody could hide a pump inside an assembly.",
+            "The second would set the number of years.",
+            "The third would fine a company for each refusal, at a rate above the price of a new machine."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Online listing: identical drain motor offered by a Polish trader for a single-digit sum.",
+          "paragraph": 1
+        },
+        {
+          "text": "Poll of forty small workshops: unavailable or bundled components and locked diagnostics explain most refused jobs.",
+          "paragraph": 3
+        },
+        {
+          "text": "Teardown comparison: older models had replaceable bearings, whereas current tubs are sealed for life.",
+          "paragraph": 4
+        },
+        {
+          "text": "Field visits to community repair events: capable volunteers, long queues, shortages of components.",
+          "paragraph": 5
+        },
+        {
+          "text": "Helpline records: the majority of those with a broken appliance had asked for a repair quotation first.",
+          "paragraph": 6
+        },
+        {
+          "text": "Motor trade comparison: brake components and workshop manuals are sold freely to the general public.",
+          "paragraph": 7
+        },
+        {
+          "text": "Commercial laundry suppliers use common pumps and motors across ranges because buyers insist on long-term support.",
+          "paragraph": 8
+        },
+        {
+          "text": "EU ecodesign rules in force from 2021: ten-year availability for certain washing machine components, some reserved for the trade.",
+          "paragraph": 9
+        }
+      ],
+      "unused_notes": [
+        "Energy labels and the rescaling of the A to G bands.",
+        "Microfibres released by synthetic clothing during a hot cycle.",
+        "Extended warranties and how they are sold at the till.",
+        "Working hours in appliance assembly plants."
+      ]
+    },
+    {
+      "id": "what-sorry-is-for",
+      "title": "What Sorry Is For",
+      "thesis": "An apology is a commitment about future conduct, so it should be judged by what the person does afterwards and not by how deeply they seem to feel.",
+      "audience": "general readers of personal essays",
+      "tone": "reflective, intimate, unsentimental",
+      "paragraphs": [
+        "My father apologised beautifully. He would sit on the end of my bed with his hands between his knees and find the exact words for what he had done, better words than I had. He had shouted at me in front of my friends, and he knew what that was like for a boy of ten. His eyes filled. I forgave him on the spot every time, and there were a great many times.",
+        "My grandmother, who lived with us, never said sorry in her life as far as I know. One afternoon she threw out a shoebox of mine, thinking it was rubbish, and in it was everything I had collected on a beach the summer before. I cried and she looked at me. From that day until she died she knocked on my bedroom door and asked before she moved so much as a sock.",
+        "For most of my life I would have told you that he was the one who knew how to apologise. He had the feeling and the language. She had nothing to show but a changed habit, and I was nearly forty before I noticed the habit at all. It came to me while I was folding laundry, listening to my own son knock.",
+        "We are taught early to look at the wrong part. A teacher marches one child up to another and says \"say it like you mean it\", and the class learns that meaning it is a matter of the face. We grade celebrities in the same way, on whether the tears came and whether the voice shook. Actors are excellent at this, and so are a certain kind of husband.",
+        "I have come to think of an apology as a promise that happens to be phrased in the past tense. \"I'm sorry I read your letters\" says that your letters are safe now. If they are not safe, then the sentence was false when it was spoken, whatever the speaker felt while speaking it. The feeling was real, as my father's was, and it was beside the question.",
+        "This explains something that used to puzzle me, which is why a second apology for the same thing is worth so much less than the first. If sorrow were what we wanted, the second would be better, since the person has more to be sorry for. We hear it and go cold. We are listening to somebody renew a promise they have just shown us they do not keep.",
+        "It explains, too, why we accept clumsy ones. A friend of mine once missed the funeral of someone I loved, for a reason that was no reason. He did not explain himself, and what he said was badly put and over in a moment. He has driven four hours to every difficult day I have had since, and I could not tell you what words he used.",
+        "A woman I worked with objected to all this over lunch. She said that I was describing good behaviour, and that the hurt person is owed something more, some sign that they have been seen. I agree that they are owed it. But think of what the sign is for. It tells us that the other person knows which thing not to do again, and a person who has truly understood that shows it by not doing it.",
+        "There is a cost to judging this way, and I have paid it. You cannot know at the time whether you have been apologised to. You have to wait, and the waiting feels ungenerous when somebody is in front of you with wet eyes asking whether things are all right. I have learned to say \"thank you for telling me\" and to leave the other question open, since only the next year can answer it.",
+        "I say it to myself as well, when I am the one on the end of the bed. I have my father's gift. I can feel the good sentences arriving, and I have seen my son's shoulders come down when he hears them, and I know how easily it would all work. So I keep it short now. Then I write down on a card what I am going to do differently, and I put the card in the drawer with my socks, where I will have to see it every morning.",
+        "My father is eighty-one and has become gentle, as men sometimes do when they are tired. Last month he lost his temper with me over a parking space and began to find the words for it, and they were still very good. I put my hand on his arm. I told him that he didn't have to say it, and that next time he could let me park the car."
+      ],
+      "thesis_paragraph": 4,
+      "sections": [
+        0,
+        4,
+        8
+      ],
+      "tangents": [
+        "The house we lived in then had a long corridor with a runner that slid. My brother and I used to take it at speed in our socks and finish against the airing cupboard. There was a dent at the height of my head which my mother covered with a calendar. When they sold the house the calendar was still up, eleven years out of date, open at a picture of Lake Garda.",
+        "My grandmother came from a fishing town and could gut a herring in the time it takes to say so. She distrusted rivers. She thought that fresh water was a kind of mistake, and on picnics she would sit with her back to it. She taught me a song about a drowned sailor with a cheerful chorus, and I sang it at school and was asked to choose another.",
+        "My son collects keys. He has about two hundred, on a hoop like a jailer's, and not one of them opens anything we own. He finds them in charity shops and in the gutter, and an aunt sends them from Canada. He has asked me what happens to a lock when its key is lost, and he did not find my answer satisfactory.",
+        "I fold laundry badly, I should admit. Fitted sheets defeat me. A colleague once showed me a method with the corners tucked into one another, and for an afternoon I had a shelf like a hotel's. By the following week I had gone back to rolling the thing into a ball and closing the cupboard quickly."
+      ],
+      "hedges": [
+        {
+          "direct": "His eyes filled.",
+          "hedged": "His eyes filled, I think."
+        },
+        {
+          "direct": "The feeling was real, as my father's was, and it was beside the question.",
+          "hedged": "The feeling was perhaps real, as I suppose my father's was, and possibly beside the question."
+        },
+        {
+          "direct": "Actors are excellent at this, and so are a certain kind of husband.",
+          "hedged": "Actors tend to be rather good at this, and so, maybe, are a certain kind of husband."
+        },
+        {
+          "direct": "You cannot know at the time whether you have been apologised to.",
+          "hedged": "You probably cannot quite know at the time, I think, whether you have been apologised to."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "There were three kinds of silence in our house after a quarrel.",
+          "items": [
+            "My father's was loud, and you could hear it through a door.",
+            "My mother's had the radio on.",
+            "My grandmother's was the same as her ordinary silence, and it was the only one I could sleep through."
+          ]
+        },
+        {
+          "promise": "I have kept two of the cards from my sock drawer.",
+          "items": [
+            "One says that I will not answer the telephone during supper.",
+            "The other says only \"ask him first\"."
+          ]
+        },
+        {
+          "promise": "When somebody apologises to me now, I ask myself three questions, and I do not ask them aloud.",
+          "items": [
+            "Do they know what it was?",
+            "Would they know it again if it came in different clothes?",
+            "What will it cost them to stop?"
+          ]
+        },
+        {
+          "promise": "My friend made that drive four times.",
+          "items": [
+            "He came when my mother went into hospital.",
+            "He came when I lost the job.",
+            "He came for the court date, and sat at the back.",
+            "He came on an ordinary Sunday in November, because I had sounded odd on the telephone."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Developmental memoirs: children remember adults who altered a routine after hurting them, even with nothing said.",
+          "paragraph": 1
+        },
+        {
+          "text": "Media analysis: coverage of public statements of regret concentrates on tears, tone and posture.",
+          "paragraph": 3
+        },
+        {
+          "text": "Philosophy of language: expressions of regret function as undertakings about how the speaker will act from now on.",
+          "paragraph": 4
+        },
+        {
+          "text": "Experiment on trust: repeated expressions of remorse for an identical offence lose their effect on the injured party.",
+          "paragraph": 5
+        },
+        {
+          "text": "Friendship study: people recall supportive acts after a lapse far better than the wording of any statement.",
+          "paragraph": 6
+        },
+        {
+          "text": "Victims interviewed after mediation say they wanted proof that the offender grasped precisely what had been wrong.",
+          "paragraph": 7
+        },
+        {
+          "text": "Counselling guide: it is legitimate to acknowledge a statement of regret and postpone forgiveness.",
+          "paragraph": 8
+        },
+        {
+          "text": "Behaviour change manual: written, specific intentions kept in view are carried out more reliably than vague resolve.",
+          "paragraph": 9
+        }
+      ],
+      "unused_notes": [
+        "How the etiquette of condolence letters has changed since 1900.",
+        "Legal consequences of admitting fault after a road accident.",
+        "Differences in how languages mark politeness in verbs.",
+        "The effect of birth order on adult temperament."
+      ]
+    },
+    {
+      "id": "wrong-theory-right-sewer",
+      "title": "The Right Sewer for the Wrong Reason",
+      "thesis": "London's Victorian sewers show that a government facing a clear harm should act generously on the evidence it has, without waiting for the correct explanation.",
+      "audience": "students of public policy and history",
+      "tone": "academic, lucid, controlled",
+      "paragraphs": [
+        "In the summer of 1858 the Thames at Westminster smelled so strongly that the curtains of the House of Commons were soaked in chloride of lime. Members abandoned the rooms overlooking the river. Within weeks Parliament had passed an act giving the Metropolitan Board of Works the money and the powers to rebuild the drainage of the capital. The Board's engineer, Joseph Bazalgette, had been submitting plans for this purpose for two years without result.",
+        "Almost everybody involved believed that the smell was the danger. According to the prevailing doctrine, cholera and other fevers arose from foul air given off by decaying matter, and a city that did not stink would be a city in good health. The doctrine was wrong. John Snow had argued since 1849 that cholera was swallowed in contaminated water, and the committees that examined his evidence had politely set it aside.",
+        "The sewers worked regardless, and the reasons they worked deserve the attention of anyone who must spend public money before the science is complete. The Board acted on a harm that was beyond dispute, and it built far more than its own theory demanded. Those two choices protected the city from the mistake in its reasoning. Had ministers insisted on settling the cause first, they would have waited for another quarter of a century.",
+        "The harm was plain enough. Three epidemics since 1831 had killed more than thirty thousand Londoners, and the river from which many of them drank received the waste of over two million people. Physicians disagreed about the mechanism by which filth became disease. None of them disagreed about the filth, or about the association between the two, which any parish register could demonstrate.",
+        "An association of that kind was sufficient for action because the proposed remedy broke it at the source. Bazalgette's scheme caught the old sewers before they reached the river and carried their contents by gravity and steam many miles to the east. This removed the smell, as intended. It removed the sewage from the drinking water as well, and it made no difference to the germs that nobody had told them to leave.",
+        "The second choice was one of scale. Bazalgette is reported to have calculated the diameter required for the densest population and the most generous allowance of waste, and then to have doubled it. He used Portland cement, which was costly and little tried, and had every batch tested. His contemporaries grumbled at the expense of some eighty miles of brick tunnel large enough to walk through.",
+        "That margin was an answer to ignorance, although its author would not have described it in such terms. A system sized exactly for the London of 1858 would have embodied every error in the forecasts of 1858. The population doubled within fifty years, and the tunnels took the increase. They carried the water closets, the baths and the tower blocks of the following century, none of which appears in the original estimates.",
+        "The epidemic of 1866 supplied the proof, and it did so with the cruelty of a controlled experiment. Cholera returned to London and killed more than five thousand people in the East End, in districts supplied by a single water company. These were the streets that the new works had not yet reached. Elsewhere in the capital, where the tunnels were in operation, the disease found little hold, and it never came back as an epidemic.",
+        "It will be objected that the Board was merely lucky, and that a government acting on a false theory does harm more often than good. The London record contains such a case. In the 1840s the reformer Edwin Chadwick, guided by the same belief in foul air, had cesspools flushed into the Thames, and so delivered the disease to the waterworks. What distinguishes the two policies is that Chadwick moved a known nuisance to a place where people drank, whereas Bazalgette carried it beyond their reach.",
+        "The distinction yields a rule of some practical use. A remedy is defensible under uncertainty when it removes the suspected material altogether, so that it succeeds under any of the competing explanations. Chadwick's flushing was safe only if the miasmatists were right. The intercepting sewers were safe whether the enemy was a vapour, a poison or, as Robert Koch was to show in 1884, a bacterium shaped like a comma.",
+        "Governments today are seldom short of advisers who recommend further study. The advice is respectable, and in cases where the harm itself is in doubt it is correct. The men of 1858 had the harm in their nostrils and a remedy that did not depend upon being right about the cause. They signed the contracts, and the city has been drinking the benefit ever since."
+      ],
+      "thesis_paragraph": 2,
+      "sections": [
+        0,
+        3,
+        8
+      ],
+      "tangents": [
+        "The pumping stations are among the strangest buildings of the period. At Crossness the ironwork is painted in red, green and gold, with figs and senna pods worked into the capitals as a joke about laxatives. Four beam engines, named after members of the royal family, stood in an octagon of columns. The Prince of Wales opened the building in 1865 and took lunch there with five hundred guests.",
+        "Bazalgette himself was a slight man who suffered from asthma and worked to the point of collapse. His grandfather had come from France and had prospered as a tailor to the future George IV. He had eleven children and kept a small farm at Morden. A bust of him stands on the Embankment near Charing Cross, with a Latin inscription that few of the passing commuters can have read.",
+        "The old river had an economy of its own, recorded by Henry Mayhew in the previous decade. Boys known as mudlarks waded out at low tide for coal, rope and copper nails. Others, called toshers, entered the sewers by night with lanterns and long poles to search for coins. They told Mayhew of a race of wild pigs under Hampstead, and he printed the story with evident pleasure.",
+        "Historians of architecture have devoted more space to the chamber than to the river outside it. Charles Barry and Augustus Pugin had rebuilt the Palace of Westminster after the fire of 1834, and they quarrelled over the credit, as did their sons. The stone was chosen by a committee that toured the quarries of England. It began to crumble almost as soon as it was laid."
+      ],
+      "hedges": [
+        {
+          "direct": "The doctrine was wrong.",
+          "hedged": "The doctrine was possibly wrong."
+        },
+        {
+          "direct": "That margin was an answer to ignorance, although its author would not have described it in such terms.",
+          "hedged": "That margin was arguably an answer to ignorance, although its author would perhaps not have described it in such terms."
+        },
+        {
+          "direct": "The sewers worked regardless, and the reasons they worked deserve the attention of anyone who must spend public money before the science is complete.",
+          "hedged": "The sewers seem to have worked regardless, and the reasons may deserve some attention from anyone who must spend public money before the science is complete."
+        },
+        {
+          "direct": "None of them disagreed about the filth, or about the association between the two, which any parish register could demonstrate.",
+          "hedged": "Few of them appear to have disagreed about the filth, or about the association between the two, which a parish register might show."
+        }
+      ],
+      "enumerations": [
+        {
+          "promise": "The Board's decision rested on three facts that no party contested.",
+          "items": [
+            "The river received the city's waste.",
+            "The city drew much of its water from the river.",
+            "Deaths were most numerous where the water was worst."
+          ]
+        },
+        {
+          "promise": "Two conditions separate a defensible gamble from a reckless one.",
+          "items": [
+            "The harm must be visible to people who disagree about its cause.",
+            "The remedy must remove the suspected agent instead of moving it elsewhere."
+          ]
+        },
+        {
+          "promise": "The act of 1858 altered the position of the Board in four respects.",
+          "items": [
+            "It allowed the Board to borrow three million pounds.",
+            "It guaranteed the loan from the Treasury.",
+            "It removed the power of ministers to veto the plans.",
+            "It set a term of five and a half years for the work."
+          ]
+        },
+        {
+          "promise": "The spare capacity paid for itself on three later occasions.",
+          "items": [
+            "It absorbed the general adoption of the water closet.",
+            "It absorbed the suburbs that followed the railways.",
+            "It absorbed the rebuilding of the city after 1945."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "text": "Medical opinion of the 1850s held that epidemic disease was produced by noxious exhalations; a rival account of waterborne transmission was dismissed.",
+          "paragraph": 1
+        },
+        {
+          "text": "Mortality returns for the outbreaks of 1831-32, 1848-49 and 1853-54.",
+          "paragraph": 3
+        },
+        {
+          "text": "Engineering plan: interceptors running parallel to the river diverted waste to outfalls well downstream of the capital.",
+          "paragraph": 4
+        },
+        {
+          "text": "Works records: oversized bores, and systematic strength testing of a then novel binding material.",
+          "paragraph": 5
+        },
+        {
+          "text": "Twentieth-century survey: the nineteenth-century network was still coping with a far larger population and new domestic plumbing.",
+          "paragraph": 6
+        },
+        {
+          "text": "Registrar's analysis of the 1866 outbreak: fatalities clustered in eastern parishes served by one supplier and awaiting connection.",
+          "paragraph": 7
+        },
+        {
+          "text": "Earlier sanitary reform emptied household pits into the watercourse, worsening contamination of supplies.",
+          "paragraph": 8
+        },
+        {
+          "text": "Bacteriological identification of the comma-shaped organism in the 1880s.",
+          "paragraph": 9
+        }
+      ],
+      "unused_notes": [
+        "The construction of the first underground railway by cut and cover.",
+        "Wages and accidents among Victorian bricklayers.",
+        "The purification of sewage by bacterial filter beds after 1890.",
+        "Paris under Haussmann and the design of its boulevards."
+      ]
+    }
+  ]
+}

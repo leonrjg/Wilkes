@@ -248,6 +248,12 @@ pub struct Settings {
     /// default.
     #[serde(default)]
     pub image_analysis: ImageAnalysisSettings,
+    /// The language model drafts are read with. Off by default.
+    #[serde(default)]
+    pub reader: ReaderSettings,
+    /// Reading drafts as a first-time reader would. Off by default.
+    #[serde(default)]
+    pub lovm: crate::lovm::types::LovmSettings,
 }
 
 pub const DEFAULT_MAX_DOWNLOAD_BYTES: u64 = 1_000_000_000;
@@ -411,6 +417,8 @@ impl Default for Settings {
             generation: GenerationSettings::default(),
             retrieval: RetrievalSettings::default(),
             image_analysis: ImageAnalysisSettings::default(),
+            reader: ReaderSettings::default(),
+            lovm: crate::lovm::types::LovmSettings::default(),
         }
     }
 }

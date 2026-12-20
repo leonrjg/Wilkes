@@ -1284,7 +1284,7 @@ impl AppContext {
             if !ctx.embed_cancel_in_progress.load(Ordering::Acquire) {
                 return;
             }
-            for manager in ctx.managers() {
+            for manager in ctx.managers_a_build_stops() {
                 let Some(pid) = manager.live_pid() else {
                     continue;
                 };

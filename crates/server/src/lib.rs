@@ -420,6 +420,11 @@ pub fn api_router(state: Arc<AppState>, token: ApiToken) -> Router {
             get(session_steering_handler).delete(reset_session_steering_handler),
         )
         .route("/api/document/save", post(save_document_handler))
+        .route("/api/reader/ready", get(is_reader_ready_handler))
+        .route("/api/reader/models", get(list_reader_models_handler))
+        .route("/api/reader/models/size", get(reader_model_size_handler))
+        .route("/api/reader/load", post(load_reader_model_handler))
+        .route("/api/lovm/{command}", post(lovm_handler))
         .route(
             "/api/http-requests",
             get(get_http_calls_handler).delete(clear_http_calls_handler),

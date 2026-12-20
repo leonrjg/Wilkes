@@ -43,6 +43,7 @@ use wilkes_core::generate::tasks::search_results_summary::{
     summarize_search_results as generate_search_results_summary, SearchResultsSummaryInput,
 };
 use wilkes_core::generate::{Generated, GenerationEngine, Generator};
+use wilkes_core::read::{dispatch as read_dispatch, Reader, ReaderCapability};
 use wilkes_core::integrations::zotero::model::ZoteroItem;
 use wilkes_core::integrations::zotero::ZoteroClient;
 use wilkes_core::integrations::{IntegrationRegistry, LiteratureSource};
@@ -64,7 +65,7 @@ use wilkes_core::types::{
     TopicLibraryCoverage, UpdateSmartCollection, UpdateTag,
 };
 use wilkes_core::types::{
-    GenerationSettings, GenerationStreamEvent, GenerationTask, GeneratorDescriptor,
+    GenerationSettings, GenerationStreamEvent, GenerationTask, GeneratorDescriptor, ReaderSettings,
     LiteratureSearchResult, NewSavedWork, SavedWork,
 };
 use wilkes_core::worker::ipc::WorkerKind;
@@ -100,8 +101,10 @@ mod generation;
 mod image_analysis;
 mod indexing;
 mod literature;
+mod lovm;
 mod managed;
 mod metadata;
+mod reading;
 mod research;
 mod restore;
 mod search;
@@ -226,7 +229,11 @@ impl AppContext {
         // every alternation.
         wilkes_core::worker::sweep_python_envs(&paths);
         let (recognize_manager, recognize_event_rx, recognize_loop_fut) =
-            WorkerManager::new(paths, WorkerKind::Recognize);
+            WorkerManager::new(paths.clone(), WorkerKind::Recognize);
+        // And a fourth: a draft is read between keystrokes, and a build or an
+        // answer being written must not stand in its way.
+        let (read_manager, read_event_rx, read_loop_fut) =
+            WorkerManager::new(paths, WorkerKind::Read);
         let bookmarks_path = data_dir.join("bookmarks.json");
         let model_dir = shared_data_dir.join("models");
         let catalogue_dir = shared_data_dir.join("catalogue");
@@ -259,6 +266,12 @@ impl AppContext {
             worker_manager,
             generate_manager,
             recognize_manager,
+            read_manager,
+            reader: PLMutex::new(None),
+            reader_load_lock: tokio::sync::Mutex::new(()),
+            reader_epoch: AtomicU64::new(0),
+            style_embedder: PLMutex::new(None),
+            lovm: lovm::LovmRuntime::default(),
             generator: PLMutex::new(None),
             generator_load_lock: tokio::sync::Mutex::new(()),
             image_analyzer_load_lock: tokio::sync::Mutex::new(()),
@@ -292,9 +305,11 @@ impl AppContext {
                 loop_fut,
                 generate_loop_fut,
                 recognize_loop_fut,
+                read_loop_fut,
                 forward_manager_events(event_rx, merged_tx.clone()),
                 forward_manager_events(generate_event_rx, merged_tx.clone()),
-                forward_manager_events(recognize_event_rx, merged_tx),
+                forward_manager_events(recognize_event_rx, merged_tx.clone()),
+                forward_manager_events(read_event_rx, merged_tx),
             );
         };
         (ctx, merged_rx, combined)

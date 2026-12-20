@@ -128,9 +128,10 @@ impl WorkerReader {
 }
 
 impl Reader for WorkerReader {
-    fn perform(
+    fn perform_reporting(
         &self,
         operation: ReadOperation,
+        progress: Option<&ProgressTx>,
         cancel: &CancellationToken,
     ) -> anyhow::Result<ReadResult> {
         if let Some(needed) = operation.requires() {
@@ -142,7 +143,7 @@ impl Reader for WorkerReader {
             );
         }
         self.tokio_handle
-            .block_on(submit(&self.manager, &self.target, operation, None, cancel))
+            .block_on(submit(&self.manager, &self.target, operation, progress, cancel))
     }
 
     fn model_id(&self) -> &str {

@@ -6,6 +6,7 @@
 //! each token is, what it would say next, what its layers hold — and never to
 //! write one. See `docs/lovm.md`, section 3.1.
 
+pub mod dictionaries;
 pub mod engines;
 pub(crate) mod store;
 pub mod worker;
@@ -16,6 +17,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
+
+use crate::models::progress::ProgressTx;
 
 pub use engines::dispatch;
 
@@ -470,8 +473,8 @@ pub struct ScoredContinuation {
 pub struct FittedReadout {
     #[serde(flatten)]
     pub readout: LinearReadout,
-    pub held_out_auc: f64,
-    pub held_out_items: usize,
+    /// Score and label of every item kept out of the fit.
+    pub held_out_scores: Vec<(f64, bool)>,
     /// Cross-validated score of every layer tried.
     pub layer_scores: Vec<(usize, f64)>,
 }
@@ -480,8 +483,7 @@ pub struct FittedReadout {
 pub struct FoundFeatures {
     pub layer: usize,
     pub features: Vec<(usize, f64)>,
-    pub held_out_auc: f64,
-    pub held_out_items: usize,
+    pub held_out_scores: Vec<(f64, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -529,16 +531,25 @@ pub fn is_cancelled(error: &anyhow::Error) -> bool {
 
 /// A model asked to read.
 ///
-/// [`Self::perform`] is the primitive, and each operation below is optional:
+/// [`Self::perform_reporting`] is the primitive, and each operation below is optional:
 /// one the model lacks is refused before anything is sent.
 pub trait Reader: Send + Sync {
     /// Blocks until answered or until `cancel` is raised, which it answers with
-    /// [`ReadCancelled`].
+    /// [`ReadCancelled`]. `progress` hears of a download, where there is one.
+    fn perform_reporting(
+        &self,
+        operation: ReadOperation,
+        progress: Option<&ProgressTx>,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<ReadResult>;
+
     fn perform(
         &self,
         operation: ReadOperation,
         cancel: &CancellationToken,
-    ) -> anyhow::Result<ReadResult>;
+    ) -> anyhow::Result<ReadResult> {
+        self.perform_reporting(operation, None, cancel)
+    }
 
     fn model_id(&self) -> &str;
     fn report(&self) -> &ReaderReport;

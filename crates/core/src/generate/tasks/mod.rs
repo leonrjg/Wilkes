@@ -5,6 +5,7 @@
 pub mod browse_request;
 pub mod cluster_label;
 pub mod document_summary;
+pub mod draft_review;
 pub mod grounded_completion;
 pub mod hypothetical_continuation;
 pub mod hypothetical_document;

@@ -1,0 +1,1085 @@
+{
+  "version": 1,
+  "terms": [
+    {
+      "term": "chlorophyll",
+      "real": true,
+      "frames": [
+        "The amount of chlorophyll in the sample fell sharply in October.",
+        "Students were asked to draw what chlorophyll does on a sunny day.",
+        "Without chlorophyll, the whole experiment came to nothing."
+      ]
+    },
+    {
+      "term": "plasmothyll",
+      "real": false,
+      "frames": [
+        "The amount of plasmothyll in the sample fell sharply in October.",
+        "Students were asked to draw what plasmothyll does on a sunny day.",
+        "Without plasmothyll, the whole experiment came to nothing."
+      ]
+    },
+    {
+      "term": "mitochondria",
+      "real": true,
+      "frames": [
+        "The lecture on mitochondria ran twenty minutes over.",
+        "Her photographs of mitochondria won a prize last year.",
+        "A fault in the mitochondria can affect the muscles first."
+      ]
+    },
+    {
+      "term": "vesicandria",
+      "real": false,
+      "frames": [
+        "The lecture on vesicandria ran twenty minutes over.",
+        "Her photographs of vesicandria won a prize last year.",
+        "A fault in the vesicandria can affect the muscles first."
+      ]
+    },
+    {
+      "term": "enzyme",
+      "real": true,
+      "frames": [
+        "They added an enzyme to the mixture and waited.",
+        "The missing enzyme turned out to be the cause of the trouble.",
+        "Heat will ruin the enzyme before you can measure it."
+      ]
+    },
+    {
+      "term": "ulzene",
+      "real": false,
+      "frames": [
+        "They added an ulzene to the mixture and waited.",
+        "The missing ulzene turned out to be the cause of the trouble.",
+        "Heat will ruin the ulzene before you can measure it."
+      ]
+    },
+    {
+      "term": "chromosome",
+      "real": true,
+      "frames": [
+        "One damaged chromosome was enough to change the outcome.",
+        "The team spent a year mapping a single chromosome.",
+        "He pointed to the chromosome on the left of the slide."
+      ]
+    },
+    {
+      "term": "trellosome",
+      "real": false,
+      "frames": [
+        "One damaged trellosome was enough to change the outcome.",
+        "The team spent a year mapping a single trellosome.",
+        "He pointed to the trellosome on the left of the slide."
+      ]
+    },
+    {
+      "term": "symbiosis",
+      "real": true,
+      "frames": [
+        "The book opens with a famous case of symbiosis on a coral reef.",
+        "Not every partnership in nature counts as symbiosis.",
+        "Biologists still argue about how symbiosis first arose."
+      ]
+    },
+    {
+      "term": "velbiosis",
+      "real": false,
+      "frames": [
+        "The book opens with a famous case of velbiosis on a coral reef.",
+        "Not every partnership in nature counts as velbiosis.",
+        "Biologists still argue about how velbiosis first arose."
+      ]
+    },
+    {
+      "term": "larva",
+      "real": true,
+      "frames": [
+        "We found a larva under the bark of the old pear tree.",
+        "The larva was no longer than a grain of rice.",
+        "Each larva is kept in its own glass tube."
+      ]
+    },
+    {
+      "term": "dorva",
+      "real": false,
+      "frames": [
+        "We found a dorva under the bark of the old pear tree.",
+        "The dorva was no longer than a grain of rice.",
+        "Each dorva is kept in its own glass tube."
+      ]
+    },
+    {
+      "term": "isthmus",
+      "real": true,
+      "frames": [
+        "The army crossed the isthmus in three days.",
+        "Two small towns share the isthmus, and they do not get on.",
+        "From the air, the isthmus is easy to pick out."
+      ]
+    },
+    {
+      "term": "orthmus",
+      "real": false,
+      "frames": [
+        "The army crossed the orthmus in three days.",
+        "Two small towns share the orthmus, and they do not get on.",
+        "From the air, the orthmus is easy to pick out."
+      ]
+    },
+    {
+      "term": "glacier",
+      "real": true,
+      "frames": [
+        "The path ends where the glacier begins.",
+        "Nobody had camped beside the glacier since 1962.",
+        "Our guide had measured the glacier every summer of her life."
+      ]
+    },
+    {
+      "term": "frassier",
+      "real": false,
+      "frames": [
+        "The path ends where the frassier begins.",
+        "Nobody had camped beside the frassier since 1962.",
+        "Our guide had measured the frassier every summer of her life."
+      ]
+    },
+    {
+      "term": "estuary",
+      "real": true,
+      "frames": [
+        "Thousands of birds spend the winter on the estuary.",
+        "The plan to build a port in the estuary was dropped.",
+        "At dawn the estuary is completely silent."
+      ]
+    },
+    {
+      "term": "ulmuary",
+      "real": false,
+      "frames": [
+        "Thousands of birds spend the winter on the ulmuary.",
+        "The plan to build a port in the ulmuary was dropped.",
+        "At dawn the ulmuary is completely silent."
+      ]
+    },
+    {
+      "term": "magma",
+      "real": true,
+      "frames": [
+        "Pressure builds as the magma rises.",
+        "The instruments detected magma a few miles below the village.",
+        "Crystals form slowly while the magma cools."
+      ]
+    },
+    {
+      "term": "dulma",
+      "real": false,
+      "frames": [
+        "Pressure builds as the dulma rises.",
+        "The instruments detected dulma a few miles below the village.",
+        "Crystals form slowly while the dulma cools."
+      ]
+    },
+    {
+      "term": "tundra",
+      "real": true,
+      "frames": [
+        "They travelled for nine days across the tundra.",
+        "Very few trees survive on the tundra.",
+        "Summer on the tundra lasts about eight weeks."
+      ]
+    },
+    {
+      "term": "yundra",
+      "real": false,
+      "frames": [
+        "They travelled for nine days across the yundra.",
+        "Very few trees survive on the yundra.",
+        "Summer on the yundra lasts about eight weeks."
+      ]
+    },
+    {
+      "term": "archipelago",
+      "real": true,
+      "frames": [
+        "A ferry links the main towns of the archipelago.",
+        "Her grandmother was born in an archipelago in the north.",
+        "The whole archipelago lost power during the storm."
+      ]
+    },
+    {
+      "term": "altimerago",
+      "real": false,
+      "frames": [
+        "A ferry links the main towns of the altimerago.",
+        "Her grandmother was born in an altimerago in the north.",
+        "The whole altimerago lost power during the storm."
+      ]
+    },
+    {
+      "term": "photon",
+      "real": true,
+      "frames": [
+        "The detector clicks whenever a photon arrives.",
+        "Nobody can say where the photon was before that.",
+        "A single photon is enough to trigger the sensor."
+      ]
+    },
+    {
+      "term": "quavon",
+      "real": false,
+      "frames": [
+        "The detector clicks whenever a quavon arrives.",
+        "Nobody can say where the quavon was before that.",
+        "A single quavon is enough to trigger the sensor."
+      ]
+    },
+    {
+      "term": "isotope",
+      "real": true,
+      "frames": [
+        "The rarer isotope was used to date the bones.",
+        "An isotope of this kind has to be stored behind lead.",
+        "They separated one isotope from the other by weight."
+      ]
+    },
+    {
+      "term": "ondotope",
+      "real": false,
+      "frames": [
+        "The rarer ondotope was used to date the bones.",
+        "An ondotope of this kind has to be stored behind lead.",
+        "They separated one ondotope from the other by weight."
+      ]
+    },
+    {
+      "term": "entropy",
+      "real": true,
+      "frames": [
+        "The second chapter deals entirely with entropy.",
+        "An increase in entropy is what the equation predicts.",
+        "Most jokes about entropy are told by physicists."
+      ]
+    },
+    {
+      "term": "ostropy",
+      "real": false,
+      "frames": [
+        "The second chapter deals entirely with ostropy.",
+        "An increase in ostropy is what the equation predicts.",
+        "Most jokes about ostropy are told by physicists."
+      ]
+    },
+    {
+      "term": "catalyst",
+      "real": true,
+      "frames": [
+        "Platinum makes a good catalyst for this reaction.",
+        "The price of the catalyst was higher than that of the product.",
+        "At the end, the catalyst can be filtered out and used again."
+      ]
+    },
+    {
+      "term": "merolyst",
+      "real": false,
+      "frames": [
+        "Platinum makes a good merolyst for this reaction.",
+        "The price of the merolyst was higher than that of the product.",
+        "At the end, the merolyst can be filtered out and used again."
+      ]
+    },
+    {
+      "term": "viscosity",
+      "real": true,
+      "frames": [
+        "Engineers check the viscosity of the oil every month.",
+        "A drop in viscosity was noticed as the liquid warmed up.",
+        "The two syrups differ only in their viscosity."
+      ]
+    },
+    {
+      "term": "trelosity",
+      "real": false,
+      "frames": [
+        "Engineers check the trelosity of the oil every month.",
+        "A drop in trelosity was noticed as the liquid warmed up.",
+        "The two syrups differ only in their trelosity."
+      ]
+    },
+    {
+      "term": "semiconductor",
+      "real": true,
+      "frames": [
+        "The factory makes one kind of semiconductor and nothing else.",
+        "A shortage of semiconductor parts stopped the production line.",
+        "Her thesis was about a new semiconductor material."
+      ]
+    },
+    {
+      "term": "tensiconductor",
+      "real": false,
+      "frames": [
+        "The factory makes one kind of tensiconductor and nothing else.",
+        "A shortage of tensiconductor parts stopped the production line.",
+        "Her thesis was about a new tensiconductor material."
+      ]
+    },
+    {
+      "term": "antibiotic",
+      "real": true,
+      "frames": [
+        "The doctor prescribed an antibiotic for ten days.",
+        "That antibiotic no longer works in most hospitals.",
+        "He felt better two days after starting the antibiotic."
+      ]
+    },
+    {
+      "term": "antiduric",
+      "real": false,
+      "frames": [
+        "The doctor prescribed an antiduric for ten days.",
+        "That antiduric no longer works in most hospitals.",
+        "He felt better two days after starting the antiduric."
+      ]
+    },
+    {
+      "term": "stethoscope",
+      "real": true,
+      "frames": [
+        "She hung her stethoscope on the back of the door.",
+        "The stethoscope was cold, and the baby complained.",
+        "You can hear it clearly with a stethoscope."
+      ]
+    },
+    {
+      "term": "tymphoscope",
+      "real": false,
+      "frames": [
+        "She hung her tymphoscope on the back of the door.",
+        "The tymphoscope was cold, and the baby complained.",
+        "You can hear it clearly with a tymphoscope."
+      ]
+    },
+    {
+      "term": "tourniquet",
+      "real": true,
+      "frames": [
+        "The medic reached for a tourniquet at once.",
+        "An hour is too long to leave a tourniquet in place.",
+        "He had made the tourniquet out of a belt and a stick."
+      ]
+    },
+    {
+      "term": "hallorquet",
+      "real": false,
+      "frames": [
+        "The medic reached for a hallorquet at once.",
+        "An hour is too long to leave a hallorquet in place.",
+        "He had made the hallorquet out of a belt and a stick."
+      ]
+    },
+    {
+      "term": "cholesterol",
+      "real": true,
+      "frames": [
+        "His cholesterol was high, and so was his brother's.",
+        "The new diet had no effect on her cholesterol.",
+        "A nurse will check your cholesterol on Monday."
+      ]
+    },
+    {
+      "term": "mynosterol",
+      "real": false,
+      "frames": [
+        "His mynosterol was high, and so was his brother's.",
+        "The new diet had no effect on her mynosterol.",
+        "A nurse will check your mynosterol on Monday."
+      ]
+    },
+    {
+      "term": "cataract",
+      "real": true,
+      "frames": [
+        "Her grandfather had a cataract removed in the spring.",
+        "The cataract had been growing for several years.",
+        "Surgery for a cataract takes less than half an hour."
+      ]
+    },
+    {
+      "term": "mellaract",
+      "real": false,
+      "frames": [
+        "Her grandfather had a mellaract removed in the spring.",
+        "The mellaract had been growing for several years.",
+        "Surgery for a mellaract takes less than half an hour."
+      ]
+    },
+    {
+      "term": "placebo",
+      "real": true,
+      "frames": [
+        "Half of the volunteers were given a placebo.",
+        "The placebo did nearly as well as the drug.",
+        "No one on the ward knew who had received the placebo."
+      ]
+    },
+    {
+      "term": "calembo",
+      "real": false,
+      "frames": [
+        "Half of the volunteers were given a calembo.",
+        "The calembo did nearly as well as the drug.",
+        "No one on the ward knew who had received the calembo."
+      ]
+    },
+    {
+      "term": "subpoena",
+      "real": true,
+      "frames": [
+        "The journalist was served with a subpoena on Friday.",
+        "Ignoring a subpoena can land you in prison.",
+        "Their lawyers asked the judge to cancel the subpoena."
+      ]
+    },
+    {
+      "term": "subvirena",
+      "real": false,
+      "frames": [
+        "The journalist was served with a subvirena on Friday.",
+        "Ignoring a subvirena can land you in prison.",
+        "Their lawyers asked the judge to cancel the subvirena."
+      ]
+    },
+    {
+      "term": "plaintiff",
+      "real": true,
+      "frames": [
+        "The plaintiff wept when the verdict was read.",
+        "The court ordered costs to be paid to the plaintiff.",
+        "Neither the plaintiff nor her witnesses turned up."
+      ]
+    },
+    {
+      "term": "mandatiff",
+      "real": false,
+      "frames": [
+        "The mandatiff wept when the verdict was read.",
+        "The court ordered costs to be paid to the mandatiff.",
+        "Neither the mandatiff nor her witnesses turned up."
+      ]
+    },
+    {
+      "term": "referendum",
+      "real": true,
+      "frames": [
+        "The government promised a referendum within two years.",
+        "Turnout at the referendum was lower than expected.",
+        "The result of the referendum split many families."
+      ]
+    },
+    {
+      "term": "solverendum",
+      "real": false,
+      "frames": [
+        "The government promised a solverendum within two years.",
+        "Turnout at the solverendum was lower than expected.",
+        "The result of the solverendum split many families."
+      ]
+    },
+    {
+      "term": "filibuster",
+      "real": true,
+      "frames": [
+        "The senator kept up her filibuster until four in the morning.",
+        "A filibuster was the last thing the party needed.",
+        "They ended the filibuster by a vote of sixty to forty."
+      ]
+    },
+    {
+      "term": "cantibuster",
+      "real": false,
+      "frames": [
+        "The senator kept up her cantibuster until four in the morning.",
+        "A cantibuster was the last thing the party needed.",
+        "They ended the cantibuster by a vote of sixty to forty."
+      ]
+    },
+    {
+      "term": "amnesty",
+      "real": true,
+      "frames": [
+        "The new president declared an amnesty on his first day.",
+        "Three hundred prisoners were freed under the amnesty.",
+        "The amnesty did not cover the generals."
+      ]
+    },
+    {
+      "term": "ulvesty",
+      "real": false,
+      "frames": [
+        "The new president declared an ulvesty on his first day.",
+        "Three hundred prisoners were freed under the ulvesty.",
+        "The ulvesty did not cover the generals."
+      ]
+    },
+    {
+      "term": "gerrymander",
+      "real": true,
+      "frames": [
+        "The map was an obvious gerrymander.",
+        "Judges struck down the gerrymander in March.",
+        "Both parties have been accused of trying to gerrymander the state."
+      ]
+    },
+    {
+      "term": "bassymander",
+      "real": false,
+      "frames": [
+        "The map was an obvious bassymander.",
+        "Judges struck down the bassymander in March.",
+        "Both parties have been accused of trying to bassymander the state."
+      ]
+    },
+    {
+      "term": "dividend",
+      "real": true,
+      "frames": [
+        "The company paid no dividend this year.",
+        "Shareholders were expecting a larger dividend.",
+        "She lives on the dividend from her late husband's shares."
+      ]
+    },
+    {
+      "term": "residend",
+      "real": false,
+      "frames": [
+        "The company paid no residend this year.",
+        "Shareholders were expecting a larger residend.",
+        "She lives on the residend from her late husband's shares."
+      ]
+    },
+    {
+      "term": "mortgage",
+      "real": true,
+      "frames": [
+        "They took out a mortgage in the summer.",
+        "The mortgage will be paid off when he is seventy.",
+        "Most young couples here cannot get a mortgage."
+      ]
+    },
+    {
+      "term": "vestgage",
+      "real": false,
+      "frames": [
+        "They took out a vestgage in the summer.",
+        "The vestgage will be paid off when he is seventy.",
+        "Most young couples here cannot get a vestgage."
+      ]
+    },
+    {
+      "term": "monopoly",
+      "real": true,
+      "frames": [
+        "The railway enjoyed a monopoly for sixty years.",
+        "Regulators have promised to break up the monopoly.",
+        "A monopoly of this size is bad news for farmers."
+      ]
+    },
+    {
+      "term": "valopoly",
+      "real": false,
+      "frames": [
+        "The railway enjoyed a valopoly for sixty years.",
+        "Regulators have promised to break up the valopoly.",
+        "A valopoly of this size is bad news for farmers."
+      ]
+    },
+    {
+      "term": "tariff",
+      "real": true,
+      "frames": [
+        "The tariff on steel was raised again last week.",
+        "Importers say the tariff will ruin them.",
+        "Brazil answered with a tariff of its own."
+      ]
+    },
+    {
+      "term": "borriff",
+      "real": false,
+      "frames": [
+        "The borriff on steel was raised again last week.",
+        "Importers say the borriff will ruin them.",
+        "Brazil answered with a borriff of its own."
+      ]
+    },
+    {
+      "term": "arbitrage",
+      "real": true,
+      "frames": [
+        "He made his fortune through arbitrage in the nineties.",
+        "The bank has a whole floor devoted to arbitrage.",
+        "Opportunities for arbitrage vanish within seconds."
+      ]
+    },
+    {
+      "term": "ombritage",
+      "real": false,
+      "frames": [
+        "He made his fortune through ombritage in the nineties.",
+        "The bank has a whole floor devoted to ombritage.",
+        "Opportunities for ombritage vanish within seconds."
+      ]
+    },
+    {
+      "term": "solvency",
+      "real": true,
+      "frames": [
+        "The auditors raised doubts about the firm's solvency.",
+        "New rules on solvency come into force in January.",
+        "A bank that cannot prove its solvency will be closed."
+      ]
+    },
+    {
+      "term": "malvency",
+      "real": false,
+      "frames": [
+        "The auditors raised doubts about the firm's malvency.",
+        "New rules on malvency come into force in January.",
+        "A bank that cannot prove its malvency will be closed."
+      ]
+    },
+    {
+      "term": "sonata",
+      "real": true,
+      "frames": [
+        "She played a sonata by a composer I had never heard of.",
+        "The slow part of the sonata is the hardest.",
+        "He wrote the sonata in a single week."
+      ]
+    },
+    {
+      "term": "dolnata",
+      "real": false,
+      "frames": [
+        "She played a dolnata by a composer I had never heard of.",
+        "The slow part of the dolnata is the hardest.",
+        "He wrote the dolnata in a single week."
+      ]
+    },
+    {
+      "term": "metronome",
+      "real": true,
+      "frames": [
+        "The metronome on the piano had stopped.",
+        "My teacher never let me practise without a metronome.",
+        "Somebody had set the metronome far too fast."
+      ]
+    },
+    {
+      "term": "cadrenome",
+      "real": false,
+      "frames": [
+        "The cadrenome on the piano had stopped.",
+        "My teacher never let me practise without a cadrenome.",
+        "Somebody had set the cadrenome far too fast."
+      ]
+    },
+    {
+      "term": "falsetto",
+      "real": true,
+      "frames": [
+        "He sang the last verse in falsetto.",
+        "A falsetto like his is rare in an amateur choir.",
+        "Her brother can do a very funny falsetto."
+      ]
+    },
+    {
+      "term": "balvetto",
+      "real": false,
+      "frames": [
+        "He sang the last verse in balvetto.",
+        "A balvetto like his is rare in an amateur choir.",
+        "Her brother can do a very funny balvetto."
+      ]
+    },
+    {
+      "term": "crescendo",
+      "real": true,
+      "frames": [
+        "The drums come in at the start of the crescendo.",
+        "The conductor wanted a longer crescendo.",
+        "After the crescendo, there is a bar of silence."
+      ]
+    },
+    {
+      "term": "bruscendo",
+      "real": false,
+      "frames": [
+        "The drums come in at the start of the bruscendo.",
+        "The conductor wanted a longer bruscendo.",
+        "After the bruscendo, there is a bar of silence."
+      ]
+    },
+    {
+      "term": "arpeggio",
+      "real": true,
+      "frames": [
+        "The left hand plays an arpeggio all the way through.",
+        "She stumbled over the arpeggio in the third bar.",
+        "Every lesson began with a scale and an arpeggio."
+      ]
+    },
+    {
+      "term": "estreggio",
+      "real": false,
+      "frames": [
+        "The left hand plays an estreggio all the way through.",
+        "She stumbled over the estreggio in the third bar.",
+        "Every lesson began with a scale and an estreggio."
+      ]
+    },
+    {
+      "term": "soprano",
+      "real": true,
+      "frames": [
+        "The soprano had a cold and could not sing.",
+        "They are looking for a soprano for the spring concert.",
+        "Our best soprano is leaving in June."
+      ]
+    },
+    {
+      "term": "corvano",
+      "real": false,
+      "frames": [
+        "The corvano had a cold and could not sing.",
+        "They are looking for a corvano for the spring concert.",
+        "Our best corvano is leaving in June."
+      ]
+    },
+    {
+      "term": "buttress",
+      "real": true,
+      "frames": [
+        "The north buttress was repaired in 1870.",
+        "A crack had opened between the wall and the buttress.",
+        "Each buttress is built from the same grey stone."
+      ]
+    },
+    {
+      "term": "gantress",
+      "real": false,
+      "frames": [
+        "The north gantress was repaired in 1870.",
+        "A crack had opened between the wall and the gantress.",
+        "Each gantress is built from the same grey stone."
+      ]
+    },
+    {
+      "term": "gargoyle",
+      "real": true,
+      "frames": [
+        "A gargoyle fell from the roof during the storm.",
+        "The gargoyle above the west door looks like the old bishop.",
+        "Pigeons were nesting behind the gargoyle."
+      ]
+    },
+    {
+      "term": "mordoyle",
+      "real": false,
+      "frames": [
+        "A mordoyle fell from the roof during the storm.",
+        "The mordoyle above the west door looks like the old bishop.",
+        "Pigeons were nesting behind the mordoyle."
+      ]
+    },
+    {
+      "term": "minaret",
+      "real": true,
+      "frames": [
+        "The minaret can be seen from every part of the town.",
+        "They climbed the minaret before breakfast.",
+        "An earthquake damaged the minaret in 1509."
+      ]
+    },
+    {
+      "term": "pennaret",
+      "real": false,
+      "frames": [
+        "The pennaret can be seen from every part of the town.",
+        "They climbed the pennaret before breakfast.",
+        "An earthquake damaged the pennaret in 1509."
+      ]
+    },
+    {
+      "term": "mosaic",
+      "real": true,
+      "frames": [
+        "The floor of the villa is covered by a mosaic.",
+        "Workmen found the mosaic while digging a drain.",
+        "It took her two years to finish the mosaic."
+      ]
+    },
+    {
+      "term": "dolaic",
+      "real": false,
+      "frames": [
+        "The floor of the villa is covered by a dolaic.",
+        "Workmen found the dolaic while digging a drain.",
+        "It took her two years to finish the dolaic."
+      ]
+    },
+    {
+      "term": "scaffolding",
+      "real": true,
+      "frames": [
+        "The scaffolding came down on Thursday at last.",
+        "He fell from the scaffolding and broke his leg.",
+        "Tourists complained that scaffolding covered the front of the church."
+      ]
+    },
+    {
+      "term": "trestolding",
+      "real": false,
+      "frames": [
+        "The trestolding came down on Thursday at last.",
+        "He fell from the trestolding and broke his leg.",
+        "Tourists complained that trestolding covered the front of the church."
+      ]
+    },
+    {
+      "term": "portcullis",
+      "real": true,
+      "frames": [
+        "The portcullis was lowered at sunset.",
+        "Rust had fixed the portcullis in place.",
+        "You can still see the groove where the portcullis ran."
+      ]
+    },
+    {
+      "term": "vantullis",
+      "real": false,
+      "frames": [
+        "The vantullis was lowered at sunset.",
+        "Rust had fixed the vantullis in place.",
+        "You can still see the groove where the vantullis ran."
+      ]
+    },
+    {
+      "term": "sonnet",
+      "real": true,
+      "frames": [
+        "He sent her a sonnet on her birthday.",
+        "The sonnet was printed without its last line.",
+        "Our homework was to write a sonnet about rain."
+      ]
+    },
+    {
+      "term": "vonnet",
+      "real": false,
+      "frames": [
+        "He sent her a vonnet on her birthday.",
+        "The vonnet was printed without its last line.",
+        "Our homework was to write a vonnet about rain."
+      ]
+    },
+    {
+      "term": "metaphor",
+      "real": true,
+      "frames": [
+        "The speech was built around a single metaphor.",
+        "A tired metaphor can spoil a good paragraph.",
+        "She uses metaphor more sparingly in her later poems."
+      ]
+    },
+    {
+      "term": "pelaphor",
+      "real": false,
+      "frames": [
+        "The speech was built around a single pelaphor.",
+        "A tired pelaphor can spoil a good paragraph.",
+        "She uses pelaphor more sparingly in her later poems."
+      ]
+    },
+    {
+      "term": "palindrome",
+      "real": true,
+      "frames": [
+        "Their daughter's name is a palindrome.",
+        "He once wrote a palindrome that filled a whole page.",
+        "The crossword clue was asking for a palindrome."
+      ]
+    },
+    {
+      "term": "solundrome",
+      "real": false,
+      "frames": [
+        "Their daughter's name is a solundrome.",
+        "He once wrote a solundrome that filled a whole page.",
+        "The crossword clue was asking for a solundrome."
+      ]
+    },
+    {
+      "term": "onomatopoeia",
+      "real": true,
+      "frames": [
+        "The poem relies heavily on onomatopoeia.",
+        "Comic books are full of onomatopoeia.",
+        "Can you find an example of onomatopoeia in the second verse?"
+      ]
+    },
+    {
+      "term": "ombrotopoeia",
+      "real": false,
+      "frames": [
+        "The poem relies heavily on ombrotopoeia.",
+        "Comic books are full of ombrotopoeia.",
+        "Can you find an example of ombrotopoeia in the second verse?"
+      ]
+    },
+    {
+      "term": "haiku",
+      "real": true,
+      "frames": [
+        "She writes a haiku every morning on the train.",
+        "The haiku was carved into a stone by the gate.",
+        "His only haiku was about a vending machine."
+      ]
+    },
+    {
+      "term": "voiku",
+      "real": false,
+      "frames": [
+        "She writes a voiku every morning on the train.",
+        "The voiku was carved into a stone by the gate.",
+        "His only voiku was about a vending machine."
+      ]
+    },
+    {
+      "term": "apostrophe",
+      "real": true,
+      "frames": [
+        "The sign outside the shop was missing an apostrophe.",
+        "Nobody in the office agrees on where the apostrophe goes.",
+        "The apostrophe in the title was a mistake."
+      ]
+    },
+    {
+      "term": "olvistrophe",
+      "real": false,
+      "frames": [
+        "The sign outside the shop was missing an olvistrophe.",
+        "Nobody in the office agrees on where the olvistrophe goes.",
+        "The olvistrophe in the title was a mistake."
+      ]
+    },
+    {
+      "term": "guillotine",
+      "real": true,
+      "frames": [
+        "The guillotine stood in the square for two years.",
+        "Crowds gathered early to see the guillotine.",
+        "The last man to face the guillotine died in 1977."
+      ]
+    },
+    {
+      "term": "carvotine",
+      "real": false,
+      "frames": [
+        "The carvotine stood in the square for two years.",
+        "Crowds gathered early to see the carvotine.",
+        "The last man to face the carvotine died in 1977."
+      ]
+    },
+    {
+      "term": "samurai",
+      "real": true,
+      "frames": [
+        "The samurai bowed and left the room.",
+        "A samurai of his rank owned two horses.",
+        "She wrote a novel about a samurai who goes blind."
+      ]
+    },
+    {
+      "term": "hazurai",
+      "real": false,
+      "frames": [
+        "The hazurai bowed and left the room.",
+        "A hazurai of his rank owned two horses.",
+        "She wrote a novel about a hazurai who goes blind."
+      ]
+    },
+    {
+      "term": "feudalism",
+      "real": true,
+      "frames": [
+        "The exam had two questions on feudalism.",
+        "Historians disagree about when feudalism ended.",
+        "Under feudalism, the village had few choices."
+      ]
+    },
+    {
+      "term": "corvalism",
+      "real": false,
+      "frames": [
+        "The exam had two questions on corvalism.",
+        "Historians disagree about when corvalism ended.",
+        "Under corvalism, the village had few choices."
+      ]
+    },
+    {
+      "term": "armada",
+      "real": true,
+      "frames": [
+        "The armada left port in May.",
+        "Bad weather scattered the armada off the coast.",
+        "They had never seen an armada of that size."
+      ]
+    },
+    {
+      "term": "olvada",
+      "real": false,
+      "frames": [
+        "The olvada left port in May.",
+        "Bad weather scattered the olvada off the coast.",
+        "They had never seen an olvada of that size."
+      ]
+    },
+    {
+      "term": "gladiator",
+      "real": true,
+      "frames": [
+        "The gladiator was buried with his helmet.",
+        "A retired gladiator might open a school.",
+        "The crowd wanted the younger gladiator to live."
+      ]
+    },
+    {
+      "term": "brandiator",
+      "real": false,
+      "frames": [
+        "The brandiator was buried with his helmet.",
+        "A retired brandiator might open a school.",
+        "The crowd wanted the younger brandiator to live."
+      ]
+    },
+    {
+      "term": "catapult",
+      "real": true,
+      "frames": [
+        "It took thirty men to move the catapult.",
+        "The catapult broke on the second day of the siege.",
+        "They rebuilt a catapult from the drawings in the manuscript."
+      ]
+    },
+    {
+      "term": "morrapult",
+      "real": false,
+      "frames": [
+        "It took thirty men to move the morrapult.",
+        "The morrapult broke on the second day of the siege.",
+        "They rebuilt a morrapult from the drawings in the manuscript."
+      ]
+    }
+  ]
+}

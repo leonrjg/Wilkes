@@ -13,6 +13,7 @@ pub mod generate;
 pub mod http_history;
 pub mod integrations;
 pub mod logging;
+pub mod lovm;
 pub mod metadata;
 pub mod models;
 pub mod network;

@@ -54,7 +54,7 @@ pub fn generate_to_sentence_boundary(
 /// Return the byte immediately after the first sentence terminator and any
 /// closing quote/bracket. Every returned offset is obtained from
 /// `char_indices`, so callers never slice arbitrary UTF-8 at a byte guess.
-fn first_sentence_boundary(text: &str) -> Option<usize> {
+pub(crate) fn first_sentence_boundary(text: &str) -> Option<usize> {
     let characters = text.char_indices().collect::<Vec<_>>();
     for (position, &(_, character)) in characters.iter().enumerate() {
         if !matches!(character, '.' | '!' | '?') {

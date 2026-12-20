@@ -360,6 +360,22 @@ impl AppContext {
                 }
             });
         }
+        if settings.reader.enabled && settings.reader.model.is_some() {
+            let ctx = Arc::clone(&self);
+            tokio::spawn(async move {
+                if let Err(e) = ctx.load_reader().await {
+                    error!("restore_state: could not attach the reader: {e:#}");
+                }
+            });
+        }
+        if settings.lovm.enabled && settings.lovm.style_embedder.is_some() {
+            let ctx = Arc::clone(&self);
+            tokio::spawn(async move {
+                if let Err(e) = ctx.load_style_embedder().await {
+                    error!("restore_state: could not attach the style embedder: {e}");
+                }
+            });
+        }
         // Likewise independent: image analysis has its own enable flag, and
         // every extraction path — not only indexing — reads the analyzer.
         if settings.image_analysis.enabled {

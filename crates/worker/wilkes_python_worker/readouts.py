@@ -42,6 +42,11 @@ def auc(scores: Sequence[float], labels: Sequence[bool]) -> float:
     return float((ranks[labels].sum() - positive * (positive + 1) / 2) / (positive * negative))
 
 
+def scored(scores: np.ndarray, labels: np.ndarray) -> List[list]:
+    """Score and label of each item. The host grades them, with error bars."""
+    return [[float(score), bool(label)] for score, label in zip(scores, labels)]
+
+
 def fit_direction(vectors: np.ndarray, labels: np.ndarray) -> Fitted:
     """The difference of class means, scaled so that they land at ±1."""
     high, low = vectors[labels].mean(axis=0), vectors[~labels].mean(axis=0)
@@ -116,8 +121,8 @@ def cross_validated(kind: str, vectors: np.ndarray, labels: np.ndarray, groups: 
             continue
         fitted = FITTERS[kind](vectors[~held], labels[~held])
         scores[held] = vectors[held] @ fitted.weights + fitted.bias
-    scored = ~np.isnan(scores)
-    return auc(scores[scored], labels[scored])
+    reached = ~np.isnan(scores)
+    return auc(scores[reached], labels[reached])
 
 
 def fit_best_layer(
@@ -139,8 +144,7 @@ def fit_best_layer(
         "layer": layer,
         "weights": fitted.weights.astype(np.float32).tolist(),
         "bias": fitted.bias,
-        "held_out_auc": auc(vectors[held] @ fitted.weights + fitted.bias, labels[held]),
-        "held_out_items": int(held.sum()),
+        "held_out_scores": scored(vectors[held] @ fitted.weights + fitted.bias, labels[held]),
         "layer_scores": [[l, s] for l, s in sorted(by_score.items())],
     }
 
@@ -163,13 +167,13 @@ def choose_features(
         gap = (train[train_labels].mean(axis=0) - train[~train_labels].mean(axis=0))[firing]
         effect = gap / spread[firing]
         strongest = np.argsort(-np.abs(effect))[: count * 4]
-        scored: List[Tuple[float, int, float]] = []
+        graded: List[Tuple[float, int, float]] = []
         for position in strongest:
             feature = int(firing[position])
             sign = 1.0 if effect[position] > 0 else -1.0
-            scored.append((auc(sign * train[:, feature], train_labels), feature, sign / spread[feature]))
-        scored.sort(reverse=True)
-        chosen = scored[:count]
+            graded.append((auc(sign * train[:, feature], train_labels), feature, sign / spread[feature]))
+        graded.sort(reverse=True)
+        chosen = graded[:count]
         features = [feature for _, feature, _ in chosen]
         weights = np.array([weight for _, _, weight in chosen])
         fit = auc(train[:, features] @ weights, train_labels)
@@ -189,6 +193,5 @@ def choose_features(
     return {
         "layer": layer,
         "features": [[feature, float(weight)] for feature, weight in kept],
-        "held_out_auc": auc(final, labels[held]),
-        "held_out_items": int(held.sum()),
+        "held_out_scores": scored(final, labels[held]),
     }

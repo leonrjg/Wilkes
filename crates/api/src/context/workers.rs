@@ -29,6 +29,7 @@ impl AppContext {
         self.cancel_text_index_upkeep();
         self.shut_down_feeds();
         self.cancel_all_completions();
+        self.cancel_lovm_work();
         self.cancel_embed().await;
         self.await_winddown().await;
         if let Some(task) = self.cluster_label_task.lock().take() {
@@ -63,7 +64,19 @@ impl AppContext {
     /// recognition worker meant remembering it in three places and it was
     /// remembered in two. Cancelling a build then killed the embedder — which
     /// the build was not waiting on — and left the recognizer running.
-    pub(super) fn managers(&self) -> [&WorkerManager; 3] {
+    pub(super) fn managers(&self) -> [&WorkerManager; 4] {
+        [
+            &self.worker_manager,
+            &self.generate_manager,
+            &self.recognize_manager,
+            &self.read_manager,
+        ]
+    }
+    /// The workers cancelling a build kills, which are the ones to find dead
+    /// afterwards. Not the reader: no build uses it, so it is left running, and
+    /// taking it for a kill that did not land would seal it with nothing to
+    /// lift the seal.
+    pub(super) fn managers_a_build_stops(&self) -> [&WorkerManager; 3] {
         [
             &self.worker_manager,
             &self.generate_manager,

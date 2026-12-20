@@ -94,6 +94,7 @@ mod generation;
 mod indexing;
 mod lifecycle;
 mod literature;
+mod lovm;
 mod managed;
 mod metadata;
 mod research;

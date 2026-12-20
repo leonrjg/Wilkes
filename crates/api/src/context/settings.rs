@@ -172,6 +172,7 @@ impl AppContext {
         }
         self.on_generation_settings_maybe_changed(&before, &updated);
         self.on_image_analysis_settings_maybe_changed(&before, &updated);
+        self.on_reader_settings_maybe_changed(&before, &updated);
         Ok(updated)
     }
     /// Reconcile the search runtime after a settings edit.

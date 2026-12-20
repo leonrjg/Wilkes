@@ -94,6 +94,15 @@ impl Drop for SearchLogTracker {
     }
 }
 
+/// What is kept with a document for LOVM.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LovmDocument {
+    pub brief: wilkes_core::lovm::types::Brief,
+    pub dismissals: Vec<wilkes_core::lovm::types::SavedDismissal>,
+    pub drafts: Vec<wilkes_core::lovm::session::SavedDraft>,
+}
+
 impl ResearchStore {
     pub fn open(data_dir: &Path, legacy_bookmarks: &Path) -> anyhow::Result<Self> {
         std::fs::create_dir_all(data_dir)?;
@@ -111,7 +120,7 @@ impl ResearchStore {
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
         anyhow::ensure!(
-            version <= 6,
+            version <= 7,
             "research database schema {version} is newer than this app supports"
         );
         self.conn.execute_batch(
@@ -132,6 +141,10 @@ impl ResearchStore {
                tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE RESTRICT,
                created_at_ms INTEGER NOT NULL,
                PRIMARY KEY(document_id, tag_id)
+             );
+             CREATE TABLE IF NOT EXISTS lovm_documents (
+               document_id TEXT PRIMARY KEY REFERENCES document_refs(id) ON DELETE CASCADE,
+               payload_json TEXT NOT NULL, updated_at_ms INTEGER NOT NULL
              );
              CREATE TABLE IF NOT EXISTS smart_collections (
                id TEXT PRIMARY KEY, name TEXT NOT NULL, expression TEXT NOT NULL,
@@ -239,7 +252,11 @@ impl ResearchStore {
             "INSERT OR IGNORE INTO schema_migrations(version, applied_at_ms) VALUES(6, ?1)",
             [now_ms()],
         )?;
-        self.conn.pragma_update(None, "user_version", 6)?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at_ms) VALUES(7, ?1)",
+            [now_ms()],
+        )?;
+        self.conn.pragma_update(None, "user_version", 7)?;
         self.conn.execute(
             "UPDATE search_log SET status='cancelled', completed_at_ms=?1
              WHERE status='running'",
@@ -735,6 +752,46 @@ impl ResearchStore {
                 )?;
             }
         }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// What the writer gave LOVM about a document, and what they told it there.
+    pub fn lovm_document(&self, path: &Path) -> anyhow::Result<LovmDocument> {
+        let payload: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT l.payload_json FROM lovm_documents l
+                 JOIN document_refs d ON d.id = l.document_id WHERE d.path = ?1",
+                [path.to_string_lossy()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match payload {
+            Some(json) => serde_json::from_str(&json)
+                .with_context(|| format!("read the LOVM record of {}", path.display())),
+            None => Ok(LovmDocument::default()),
+        }
+    }
+
+    pub fn save_lovm_document(
+        &mut self,
+        path: &Path,
+        document: &LovmDocument,
+    ) -> anyhow::Result<()> {
+        let tx = self.conn.transaction()?;
+        let path = path.to_string_lossy();
+        tx.execute(
+            "INSERT OR IGNORE INTO document_refs(id,path,last_seen_at_ms) VALUES(?1,?2,?3)",
+            params![uuid::Uuid::new_v4().to_string(), path, now_ms()],
+        )?;
+        tx.execute(
+            "INSERT INTO lovm_documents(document_id,payload_json,updated_at_ms)
+             SELECT id,?2,?3 FROM document_refs WHERE path=?1
+             ON CONFLICT(document_id) DO UPDATE SET payload_json=excluded.payload_json,
+               updated_at_ms=excluded.updated_at_ms",
+            params![path, serde_json::to_string(document)?, now_ms()],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -1455,6 +1512,33 @@ mod tests {
             .eligible_paths(&collection.id, dir.path(), &entries)
             .unwrap();
         assert!(eligible.contains(&path));
+    }
+
+    #[test]
+    fn what_the_writer_told_lovm_follows_the_document_when_it_is_renamed() {
+        use wilkes_core::lovm::types::{Badge, Brief, SavedDismissal};
+        let dir = tempdir().unwrap();
+        let mut store =
+            ResearchStore::open(dir.path(), &dir.path().join("bookmarks.json")).unwrap();
+        let (old, new) = (Path::new("/library/draft.md"), Path::new("/library/essay.md"));
+        assert_eq!(store.lovm_document(old).unwrap(), LovmDocument::default());
+        let document = LovmDocument {
+            brief: Brief {
+                thesis: "Trams pay for themselves.".into(),
+                ..Brief::default()
+            },
+            dismissals: vec![SavedDismissal {
+                text: "It might.".into(),
+                badge: Badge::Hedged,
+                reason: "on purpose".into(),
+            }],
+            drafts: Vec::new(),
+        };
+        store.save_lovm_document(old, &LovmDocument::default()).unwrap();
+        store.save_lovm_document(old, &document).unwrap();
+        store.rekey_document(old, new).unwrap();
+        assert_eq!(store.lovm_document(new).unwrap(), document);
+        assert_eq!(store.lovm_document(old).unwrap(), LovmDocument::default());
     }
 
     #[test]

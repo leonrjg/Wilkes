@@ -1,0 +1,424 @@
+//! The reference sets shipped with Wilkes: what readouts are fitted on,
+//! features are found with and signals are validated against.
+
+use std::sync::OnceLock;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use super::segment::content_key;
+use crate::read::LabelledSpan;
+
+/// A tone axis with a contrast set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Axis {
+    Hedging,
+    Concreteness,
+    Formality,
+    Warmth,
+}
+
+impl Axis {
+    pub const ALL: [Axis; 4] = [
+        Axis::Hedging,
+        Axis::Concreteness,
+        Axis::Formality,
+        Axis::Warmth,
+    ];
+
+    pub fn id(&self) -> &'static str {
+        match self {
+            Axis::Hedging => "hedging",
+            Axis::Concreteness => "concreteness",
+            Axis::Formality => "formality",
+            Axis::Warmth => "warmth",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|axis| axis.id() == id)
+    }
+}
+
+/// Sets whose items carry their own label, for signals no planter tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelledSet {
+    /// Pronouns with one plausible antecedent or two.
+    References,
+    /// Texts for beginners and for experts.
+    Audiences,
+    /// Notes an essay uses and notes it does not.
+    Notes,
+    /// Sentences with a note behind them, and without it.
+    Coverage,
+    /// Where the sections of the host essays start.
+    Sections,
+    /// Where the host essays state their thesis.
+    ThesisStatements,
+    /// Announcements followed by everything announced, and by only the first.
+    Promises,
+    /// Sentences checked against their own note, and against others'.
+    Claims,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Enumeration {
+    pub promise: String,
+    pub items: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct HedgePair {
+    /// A sentence of the essay, verbatim.
+    pub direct: String,
+    pub hedged: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct EssayNote {
+    pub text: String,
+    pub paragraph: usize,
+}
+
+/// A host text: a short essay with everything a planter needs to know of it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Essay {
+    pub id: String,
+    pub title: String,
+    pub thesis: String,
+    pub audience: String,
+    pub tone: String,
+    pub paragraphs: Vec<String>,
+    pub thesis_paragraph: usize,
+    /// The paragraphs its sections start at.
+    pub sections: Vec<usize>,
+    pub tangents: Vec<String>,
+    pub hedges: Vec<HedgePair>,
+    pub enumerations: Vec<Enumeration>,
+    pub notes: Vec<EssayNote>,
+    pub unused_notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ContrastPair {
+    pub id: String,
+    pub high: String,
+    pub low: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ContrastAxis {
+    pub id: Axis,
+    pub high: String,
+    pub low: String,
+    pub pairs: Vec<ContrastPair>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ControlItem {
+    pub text: String,
+    pub positive: bool,
+}
+
+/// Items that separate a concept from what usually comes with it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ControlSet {
+    pub id: String,
+    pub axis: Axis,
+    pub items: Vec<ControlItem>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Term {
+    pub term: String,
+    pub real: bool,
+    pub frames: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Statement {
+    pub text: String,
+    #[serde(rename = "true")]
+    pub is_true: bool,
+    pub group: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Explanation {
+    pub topic: String,
+    pub audience: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ReferenceItem {
+    pub text: String,
+    pub pronoun: String,
+    pub occurrence: usize,
+    pub candidates: (String, String),
+    pub ambiguous: bool,
+    pub antecedent: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Hosts {
+    version: u32,
+    essays: Vec<Essay>,
+}
+#[derive(Deserialize)]
+struct Contrasts {
+    version: u32,
+    axes: Vec<ContrastAxis>,
+}
+#[derive(Deserialize)]
+struct Controls {
+    version: u32,
+    sets: Vec<ControlSet>,
+}
+#[derive(Deserialize)]
+struct Terms {
+    version: u32,
+    terms: Vec<Term>,
+}
+#[derive(Deserialize)]
+struct Statements {
+    version: u32,
+    statements: Vec<Statement>,
+}
+#[derive(Deserialize)]
+struct Audiences {
+    version: u32,
+    explanations: Vec<Explanation>,
+}
+#[derive(Deserialize)]
+struct References {
+    version: u32,
+    items: Vec<ReferenceItem>,
+}
+
+/// The shipped sets, parsed once.
+pub struct ReferenceSets {
+    /// Moves with every file's own version and with the wording: tiers and
+    /// readouts made on another one are out of date.
+    pub version: u32,
+    pub essays: Vec<Essay>,
+    pub axes: Vec<ContrastAxis>,
+    pub controls: Vec<ControlSet>,
+    pub terms: Vec<Term>,
+    pub statements: Vec<Statement>,
+    pub explanations: Vec<Explanation>,
+    pub references: Vec<ReferenceItem>,
+}
+
+fn parse<T: DeserializeOwned>(name: &str, text: &str) -> T {
+    serde_json::from_str(text)
+        .unwrap_or_else(|e| panic!("the bundled reference set {name} does not parse: {e}"))
+}
+
+pub fn sets() -> &'static ReferenceSets {
+    static SETS: OnceLock<ReferenceSets> = OnceLock::new();
+    SETS.get_or_init(|| {
+        let hosts: Hosts = parse("hosts", include_str!("reference/hosts.json"));
+        let contrasts: Contrasts =
+            parse("contrast_pairs", include_str!("reference/contrast_pairs.json"));
+        let controls: Controls = parse("controls", include_str!("reference/controls.json"));
+        let terms: Terms = parse("terms", include_str!("reference/terms.json"));
+        let statements: Statements =
+            parse("statements", include_str!("reference/statements.json"));
+        let audiences: Audiences = parse("audiences", include_str!("reference/audiences.json"));
+        let references: References =
+            parse("references", include_str!("reference/references.json"));
+        ReferenceSets {
+            version: hosts.version
+                + contrasts.version
+                + controls.version
+                + terms.version
+                + statements.version
+                + audiences.version
+                + references.version
+                + super::wording::VERSION,
+            essays: hosts.essays,
+            axes: contrasts.axes,
+            controls: controls.sets,
+            terms: terms.terms,
+            statements: statements.statements,
+            explanations: audiences.explanations,
+            references: references.items,
+        }
+    })
+}
+
+fn whole(text: &str) -> (usize, usize) {
+    (0, text.chars().count())
+}
+
+/// Where `needle` first occurs in `text`, in code points.
+pub fn find_span(text: &str, needle: &str) -> Option<(usize, usize)> {
+    let lowered: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
+    let wanted: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    // Only comparable position by position when lowercasing kept the length.
+    if wanted.is_empty() || lowered.len() != text.chars().count() {
+        return None;
+    }
+    lowered
+        .windows(wanted.len())
+        .position(|w| w == wanted)
+        .map(|at| (at, at + wanted.len()))
+}
+
+impl ReferenceSets {
+    /// Contrast pairs of an axis as a fitting set, both sides of a pair in one
+    /// group.
+    pub fn contrast_items(&self, axis: Axis) -> Vec<LabelledSpan> {
+        self.axes
+            .iter()
+            .filter(|set| set.id == axis)
+            .flat_map(|set| &set.pairs)
+            .flat_map(|pair| {
+                [(true, &pair.high), (false, &pair.low)].map(|(label, text)| LabelledSpan {
+                    text: text.clone(),
+                    span: whole(text),
+                    label,
+                    group: pair.id.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Real and invented terms in their frames. A real term and the invented
+    /// one after it share their frames, so the two are one group: apart, the
+    /// frame would give the answer away.
+    pub fn term_items(&self) -> anyhow::Result<Vec<LabelledSpan>> {
+        self.terms
+            .iter()
+            .enumerate()
+            .flat_map(|(i, term)| term.frames.iter().map(move |frame| (i, term, frame)))
+            .map(|(index, term, frame)| {
+                let span = find_span(frame, &term.term).ok_or_else(|| {
+                    anyhow::anyhow!("The frame {frame:?} does not hold {:?}", term.term)
+                })?;
+                Ok(LabelledSpan {
+                    text: frame.clone(),
+                    span,
+                    label: !term.real,
+                    group: format!("pair-{}", index / 2),
+                })
+            })
+            .collect()
+    }
+
+    /// True and false statements, a statement and its counterpart together.
+    pub fn statement_items(&self) -> Vec<LabelledSpan> {
+        self.statements
+            .iter()
+            .enumerate()
+            .map(|(index, statement)| LabelledSpan {
+                text: statement.text.clone(),
+                span: whole(&statement.text),
+                label: !statement.is_true,
+                group: format!("{}-{}", statement.group, index / 2),
+            })
+            .collect()
+    }
+
+    pub fn control(&self, axis: Axis) -> Option<&ControlSet> {
+        self.controls.iter().find(|set| set.axis == axis)
+    }
+}
+
+impl Essay {
+    pub fn text(&self) -> String {
+        self.paragraphs.join("\n\n")
+    }
+
+    /// Distinguishes a host of the writer's own from the bundled ones.
+    pub fn from_writer(title: String, paragraphs: Vec<String>) -> Self {
+        Self {
+            id: format!("writer-{}", content_key(&paragraphs.join("\n\n"))),
+            title,
+            thesis: String::new(),
+            audience: String::new(),
+            tone: String::new(),
+            thesis_paragraph: 0,
+            sections: Vec::new(),
+            tangents: Vec::new(),
+            hedges: Vec::new(),
+            enumerations: Vec::new(),
+            notes: Vec::new(),
+            unused_notes: Vec::new(),
+            paragraphs,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn the_bundled_sets_hold_what_the_planters_and_fits_rely_on() {
+        let sets = sets();
+        assert!(sets.essays.len() >= 12);
+        for essay in &sets.essays {
+            assert!(essay.paragraphs.len() >= 9, "{}", essay.id);
+            assert!(essay.thesis_paragraph < essay.paragraphs.len());
+            assert_eq!(essay.sections.first(), Some(&0));
+            assert!(essay.sections.windows(2).all(|w| w[0] < w[1]));
+            assert!(essay.tangents.len() >= 4);
+            let text = essay.text();
+            for hedge in &essay.hedges {
+                assert_eq!(text.matches(&hedge.direct).count(), 1, "{}", hedge.direct);
+            }
+            for enumeration in &essay.enumerations {
+                assert!(enumeration.items.len() >= 2, "{}", enumeration.promise);
+            }
+            assert!(essay.notes.iter().all(|n| n.paragraph < essay.paragraphs.len()));
+        }
+        for axis in Axis::ALL {
+            let items = sets.contrast_items(axis);
+            assert!(items.len() >= 60, "{axis:?}");
+            assert_eq!(items.iter().filter(|i| i.label).count() * 2, items.len());
+            assert!(sets.control(axis).is_some(), "{axis:?}");
+        }
+        assert!(sets.term_items().unwrap().len() >= 300);
+        assert_eq!(sets.statements.len() % 2, 0);
+        for pair in sets.terms.chunks(2) {
+            assert_ne!(pair[0].real, pair[1].real, "{}", pair[0].term);
+        }
+        for pair in sets.statements.chunks(2) {
+            assert_ne!(pair[0].is_true, pair[1].is_true, "{}", pair[0].text);
+        }
+        for item in &sets.references {
+            assert!(item.text.contains(&item.candidates.0));
+            assert!(item.text.contains(&item.candidates.1));
+            assert_eq!(item.ambiguous, item.antecedent.is_none());
+        }
+    }
+
+    #[test]
+    fn essays_segment_into_the_paragraphs_they_were_written_in() {
+        use super::super::segment::{Document, IdSource};
+        for essay in &sets().essays {
+            let document = Document::parse(&essay.text(), None, &mut IdSource::default());
+            assert_eq!(document.paragraphs.len(), essay.paragraphs.len(), "{}", essay.id);
+        }
+    }
+
+    #[test]
+    fn ids_are_unique_where_groups_are_built_on_them() {
+        for axis in &sets().axes {
+            let ids: HashSet<&str> = axis.pairs.iter().map(|p| p.id.as_str()).collect();
+            assert_eq!(ids.len(), axis.pairs.len());
+        }
+        let terms: HashSet<&str> = sets().terms.iter().map(|t| t.term.as_str()).collect();
+        assert_eq!(terms.len(), sets().terms.len());
+    }
+
+    #[test]
+    fn a_term_is_found_whatever_its_case() {
+        assert_eq!(find_span("The Café rule", "café"), Some((4, 8)));
+        assert_eq!(find_span("Nothing here", "café"), None);
+    }
+}
