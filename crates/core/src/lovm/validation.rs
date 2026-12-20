@@ -552,15 +552,17 @@ impl Validator<'_> {
     }
 
     /// Stop trying the signals that, over all the texts of the `tried` hosts,
-    /// have hardly ever ranked the planted unit first. Most of a run goes to a
-    /// few signals, and one that does no better than chance on a reader costs
-    /// as much as one that works.
+    /// have hardly ever ranked the planted unit of one of their flaws first.
+    /// Most of a run goes to a few signals, and one that does no better than
+    /// chance on a reader costs as much as one that works. Each flaw counts on
+    /// its own, as a grade is the worst flaw's: one that finds a flaw well
+    /// cannot carry one it misses.
     fn give_up(
         &self,
         signals: &[&'static Signal],
         tried: &[String],
         texts: &mut PlantedTexts,
-        tallies: &mut HashMap<&'static str, (usize, usize)>,
+        tallies: &mut HashMap<(&'static str, Plant), (usize, usize)>,
     ) -> anyhow::Result<()> {
         // Each host is visited once. Count only the one just completed, even
         // on resume, when later hosts may already have scores on disk.
@@ -578,7 +580,6 @@ impl Validator<'_> {
             if metric_of(signal) != Metric::RankedFirst || settled {
                 continue;
             }
-            let (hits, documents) = tallies.entry(signal.id).or_default();
             for plant in plants {
                 let made = match texts.of(*plant, self.hosts, self.dependencies, self.cancel) {
                     Ok(made) => made,
@@ -586,17 +587,19 @@ impl Validator<'_> {
                     // Said when its texts were first asked for.
                     Err(_) => continue,
                 };
+                let (hits, documents) = tallies.entry((signal.id, *plant)).or_default();
                 for document in made.iter().filter(|made| &made.host == last) {
                     *documents += 1;
                     *hits += usize::from(is_first(&self.ranked(signal, document)?));
                 }
-            }
-            if is_hopeless(*hits, *documents) {
-                tracing::info!(signal = signal.id, hits, documents, "given up on");
-                self.measured
-                    .borrow_mut()
-                    .given_up
-                    .insert(signal.id, tried.to_vec());
+                if is_hopeless(*hits, *documents) {
+                    tracing::info!(signal = signal.id, ?plant, hits, documents, "given up on");
+                    self.measured
+                        .borrow_mut()
+                        .given_up
+                        .insert(signal.id, tried.to_vec());
+                    break;
+                }
             }
         }
         Ok(())

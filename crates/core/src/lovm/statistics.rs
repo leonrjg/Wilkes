@@ -12,19 +12,20 @@ const RESAMPLES: usize = 1000;
 /// a tier. No more than the held-out items of a tone, the smallest set there is.
 pub const MIN_DOCUMENTS: usize = 24;
 
-/// Planted documents after which a signal may be given up on. It then has no
-/// tier, however many it was tried on.
-const TRIED: usize = 24;
+/// Documents of one planted flaw after which a signal may be given up on. It
+/// then has no tier, however many it was tried on.
+const TRIED: usize = 12;
 
-/// Times a signal may have ranked the planted unit first by then and still be
-/// given up on. One that is right two times in five does worse than this once
-/// in a thousand, one that is right one time in five once in nine.
-const HOPELESS: usize = 2;
+/// The share of them, as one in so many, a signal may have ranked the planted
+/// unit first and still be given up on. Looked at after every essay, one that
+/// is right two times in five on a flaw does worse than this once in fifty,
+/// one right three times in ten once in eleven.
+const HOPELESS: usize = 12;
 
-/// Whether a signal that ranked the planted unit first in `hits` of
-/// `documents` is not worth trying on more of them.
+/// Whether a signal that ranked the planted unit of one flaw first in `hits`
+/// of `documents` is not worth trying on more of them.
 pub fn is_hopeless(hits: usize, documents: usize) -> bool {
-    documents >= TRIED && hits <= HOPELESS
+    documents >= TRIED && hits * HOPELESS <= documents
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -213,8 +214,11 @@ mod tests {
     #[test]
     fn a_signal_is_given_up_on_only_after_enough_misses() {
         assert!(!is_hopeless(0, TRIED - 1));
-        assert!(is_hopeless(HOPELESS, TRIED));
-        assert!(!is_hopeless(HOPELESS + 1, TRIED));
+        assert!(is_hopeless(1, TRIED));
+        assert!(!is_hopeless(2, TRIED));
+        // The share, not the count: more documents allow more hits.
+        assert!(is_hopeless(2, 2 * HOPELESS));
+        assert!(!is_hopeless(2, 2 * HOPELESS - 1));
     }
 
     #[test]
