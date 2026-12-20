@@ -6,7 +6,7 @@
 //! result is only ever committed against the text it was measured on, and is
 //! carried to later text for as long as its unit reads the same.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,8 +16,8 @@ use super::events::{changes, failure, raise, ranks, Calibrations, Results};
 use super::reference::Axis;
 use super::segment::{Document, IdSource};
 use super::signals::{
-    registry, signal, Cache, Dependencies, Pass, Scored, Signal, Unit, AUDIENCE, PREDICTABLE,
-    THESIS,
+    registry, signal, summaries_at, Cache, Dependencies, Pass, Scored, Signal, Unit, AUDIENCE,
+    CONTEXT_GAIN, PREDICTABLE, STANCE, THESIS,
 };
 use super::types::{
     Analysis, Badge, Brief, Cadence, Draft, DraftComparison, Expected, Lens, LensAvailability,
@@ -47,6 +47,8 @@ pub enum Finding {
     Scored(&'static str, Vec<Scored>),
     Failed(SignalFailure),
     Expected(Option<Expected>),
+    /// Reader-inferred one-sentence takeaways by paragraph index.
+    Summaries(Vec<(usize, String)>),
 }
 
 pub struct Session {
@@ -58,6 +60,8 @@ pub struct Session {
     cursor: usize,
     dismissals: Dismissals,
     results: Results,
+    /// Reader-inferred takeaway at each paragraph's end, keyed by paragraph id.
+    summaries: HashMap<u64, String>,
     expected: Option<Expected>,
     failures: HashMap<String, SignalFailure>,
     running: BTreeSet<Cadence>,
@@ -84,6 +88,7 @@ impl Session {
             revision: 0,
             dismissals,
             results: Results::new(),
+            summaries: HashMap::new(),
             expected: None,
             failures: HashMap::new(),
             running: BTreeSet::new(),
@@ -122,6 +127,17 @@ impl Session {
                 .filter_map(|scored| carry(&self.document, &document, scored))
                 .collect();
         }
+        // A running summary up to paragraph `i` depends on every paragraph
+        // before it, so keep only the unchanged leading prefix.
+        let unchanged_prefix = self
+            .document
+            .paragraphs
+            .iter()
+            .zip(&document.paragraphs)
+            .take_while(|(before, after)| before.id == after.id && before.key == after.key)
+            .map(|(_, after)| after.id)
+            .collect::<std::collections::HashSet<_>>();
+        self.summaries.retain(|id, _| unchanged_prefix.contains(id));
         self.revision = revision;
         self.cursor = cursor.min(document.len());
         self.document = Arc::new(document);
@@ -194,6 +210,13 @@ impl Session {
                 self.failures.insert(failure.signal.clone(), failure);
             }
             Finding::Expected(expected) => self.expected = expected,
+            Finding::Summaries(items) => {
+                for (index, summary) in items {
+                    if let Some(paragraph) = self.document.paragraphs.get(index) {
+                        self.summaries.insert(paragraph.id, summary);
+                    }
+                }
+            }
         }
         true
     }
@@ -216,7 +239,70 @@ impl Session {
                 progress.audience.insert(index, audience.clone());
             }
         }
+        for (index, paragraph) in self.document.paragraphs.iter().enumerate() {
+            if let Some(summary) = self.summaries.get(&paragraph.id) {
+                progress.summaries.insert(index, summary.clone());
+            }
+        }
         progress
+    }
+
+    /// Real continuous signal profiles over the draft, keyed by profile id.
+    fn profiles(&self) -> BTreeMap<String, Vec<super::types::LinePoint>> {
+        let mut profiles = BTreeMap::new();
+        let by_paragraph = |scores: &[Scored], map: fn(f64) -> f64| -> Vec<super::types::LinePoint> {
+            let mut per_paragraph: HashMap<usize, f64> = HashMap::new();
+            for scored in scores {
+                if let Unit::Paragraph(index) = scored.unit {
+                    per_paragraph.insert(index, map(scored.score));
+                }
+            }
+            self.document
+                .sentences
+                .iter()
+                .map(|sentence| super::types::LinePoint {
+                    sentence: sentence.id,
+                    value: per_paragraph.get(&sentence.paragraph).copied().unwrap_or(0.0),
+                })
+                .collect()
+        };
+        if let Some(scores) = self.results.get(CONTEXT_GAIN).filter(|s| !s.is_empty()) {
+            // `score = alone - here`; negate so positive means well-prepared.
+            profiles.insert(
+                "preparation".to_string(),
+                by_paragraph(scores, |score| (-score * 2.0).tanh()),
+            );
+        }
+        if let Some(scores) = self.results.get(STANCE).filter(|s| !s.is_empty()) {
+            // `score = opposition`; negate so positive means supports the thesis.
+            profiles.insert(
+                "stance".to_string(),
+                by_paragraph(scores, |score| (-score * 2.0).tanh()),
+            );
+        }
+        if let Some(scores) = self.results.get(PREDICTABLE).filter(|s| !s.is_empty()) {
+            let mean = scores.iter().map(|s| s.score).sum::<f64>() / scores.len() as f64;
+            let mut per_sentence: HashMap<usize, f64> = HashMap::new();
+            for scored in scores {
+                if let Unit::Sentence(index) = scored.unit {
+                    // Lower logprob than average = more surprising (positive).
+                    per_sentence.insert(index, (mean - scored.score).tanh());
+                }
+            }
+            profiles.insert(
+                "surprise".to_string(),
+                self.document
+                    .sentences
+                    .iter()
+                    .enumerate()
+                    .map(|(index, sentence)| super::types::LinePoint {
+                        sentence: sentence.id,
+                        value: per_sentence.get(&index).copied().unwrap_or(0.0),
+                    })
+                    .collect(),
+            );
+        }
+        profiles
     }
 
     /// Each sentence's rank by how surprising it read.
@@ -270,6 +356,13 @@ impl Session {
             ),
             states,
             line: line(&self.document, &events, &progress),
+            profiles: self.profiles(),
+            inferred_thesis: self
+                .document
+                .paragraphs
+                .last()
+                .and_then(|p| self.summaries.get(&p.id))
+                .cloned(),
             expected: self.expected.clone(),
             established,
             revised,
@@ -409,7 +502,7 @@ fn tint(document: &Document, scores: &[Scored]) -> Vec<LensSpan> {
             let span = match scored.unit {
                 Unit::Sentence(i) => document.sentences.get(i)?.span,
                 Unit::Paragraph(i) => document.paragraphs.get(i)?.span,
-                Unit::Note(_) | Unit::Document => return None,
+                Unit::Note(_) | Unit::Outline(_) | Unit::Document => return None,
             };
             Some(LensSpan { span, value })
         })
@@ -440,7 +533,7 @@ fn carry(before: &Document, after: &Document, mut scored: Scored) -> Option<Scor
         }
         // About the whole draft, which has just changed.
         Unit::Document => return None,
-        Unit::Note(_) => return Some(scored),
+        Unit::Note(_) | Unit::Outline(_) => return Some(scored),
     };
     scored.unit = unit;
     scored.span = scored.span.map(|span| shift(span, from, to));
@@ -508,6 +601,38 @@ pub fn run(
             Err(error) => {
                 tracing::warn!("LOVM signal {} failed: {error:#}", signal.id);
                 found(Finding::Failed(failure(signal, &error)));
+            }
+        }
+    }
+    // Reader-inferred takeaways: whole-draft takeaway on pause (one fast call),
+    // and paragraph-by-paragraph evolution on idle (reusing the cached end).
+    if matches!(cadence, Cadence::Pause | Cadence::Idle)
+        && !cancel.is_cancelled()
+        && dependencies
+            .reader
+            .as_deref()
+            .is_some_and(|r| r.supports(ReaderOperation::TokenLogprobs))
+        && !snapshot.document.paragraphs.is_empty()
+    {
+        let targets: Vec<usize> = match cadence {
+            Cadence::Pause => vec![snapshot.document.paragraphs.len() - 1],
+            Cadence::Idle => (0..snapshot.document.paragraphs.len()).collect(),
+            Cadence::Keystroke => Vec::new(),
+        };
+        match summaries_at(&pass, &targets) {
+            Ok(items) => {
+                let pairs: Vec<(usize, String)> = targets
+                    .into_iter()
+                    .zip(items)
+                    .filter_map(|(i, text)| text.map(|t| (i, t)))
+                    .collect();
+                if !pairs.is_empty() {
+                    found(Finding::Summaries(pairs));
+                }
+            }
+            Err(error) if is_cancelled(&error) => return,
+            Err(error) => {
+                tracing::warn!("LOVM reader summary failed: {error:#}");
             }
         }
     }
@@ -929,5 +1054,52 @@ mod tests {
         );
         let failed = session.lens(&warmth, &none, &dependencies).unwrap_err();
         assert!(failed.to_string().contains("out of memory"));
+    }
+
+    #[test]
+    fn summaries_and_signal_profiles_surface_in_analysis_and_drop_past_an_edit() {
+        let mut session = session();
+        let none = Calibrations::new();
+        let deps = Dependencies::default();
+        assert!(session.commit(
+            0,
+            Finding::Summaries(vec![
+                (0, "Ferries pause in winter.".into()),
+                (1, "Libraries stay open on Sundays.".into()),
+                (2, "Winter schedules shift city routines.".into()),
+            ])
+        ));
+        assert!(session.commit(
+            0,
+            Finding::Scored(
+                CONTEXT_GAIN,
+                vec![
+                    Scored::new(Unit::Paragraph(1), -0.4), // well prepared
+                    Scored::new(Unit::Paragraph(2), 0.5),  // unprepared jump
+                ],
+            )
+        ));
+        let analysis = session.analysis(&none, &deps);
+        assert_eq!(
+            analysis.inferred_thesis.as_deref(),
+            Some("Winter schedules shift city routines.")
+        );
+        assert_eq!(
+            analysis.states[0].summary.as_deref(),
+            Some("Ferries pause in winter.")
+        );
+        let prep = &analysis.profiles["preparation"];
+        assert_eq!(prep.len(), analysis.sentences.len());
+        assert!(prep[2].value > 0.3 && prep[3].value < -0.3);
+
+        // Editing paragraph 1 keeps paragraph 0's summary and drops paragraphs 1 and 2.
+        assert!(session.edit(&TEXT.replace("Sundays", "Mondays"), 0, 1));
+        let after = session.analysis(&none, &deps);
+        assert_eq!(
+            after.states[0].summary.as_deref(),
+            Some("Ferries pause in winter.")
+        );
+        assert_eq!(after.states[1].summary, None);
+        assert_eq!(after.inferred_thesis, None);
     }
 }

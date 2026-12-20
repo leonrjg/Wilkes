@@ -27,6 +27,7 @@ use crate::read::{
 
 pub use super::types::Source;
 pub use embedding::{claim_coverage, cosine};
+pub use reading::summaries_at;
 
 /// How expected each sentence is, which also says how surprising.
 pub const PREDICTABLE: &str = "predictability.run";
@@ -34,6 +35,10 @@ pub const PREDICTABLE: &str = "predictability.run";
 pub const THESIS: &str = "thesis.likelihood";
 /// Who the text reads as written for, at each paragraph's end.
 pub const AUDIENCE: &str = "audience";
+/// How unprepared a paragraph is by the text before it (cold minus in-place).
+pub const CONTEXT_GAIN: &str = "context_gain";
+/// How strongly each paragraph argues against the brief's thesis.
+pub const STANCE: &str = "stance.connective";
 
 /// A concept a readout or a feature binding is fitted for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -73,6 +78,7 @@ pub enum Need {
     Binding(Concept),
     Thesis,
     Notes,
+    Outline,
     /// Passages of the writer's library to compare with.
     Library,
 }
@@ -81,7 +87,7 @@ impl Need {
     /// Whether it depends on the document rather than on the configuration.
     /// A signal that only lacks one of these is available, just not here.
     pub fn is_from_the_writer(&self) -> bool {
-        matches!(self, Need::Thesis | Need::Notes)
+        matches!(self, Need::Thesis | Need::Notes | Need::Outline)
     }
 
     /// Whether measuring the signals is what provides it.
@@ -101,6 +107,7 @@ impl Need {
             }
             Need::Thesis => "the thesis in the brief".into(),
             Need::Notes => "notes in the brief".into(),
+            Need::Outline => "an outline in the brief".into(),
             Need::Library => "an indexed library".into(),
         }
     }
@@ -157,7 +164,7 @@ impl Dependencies {
                 self.reader.is_some() && self.fitted.bindings.contains_key(concept)
             }
             Need::Library => self.library.is_some(),
-            Need::Thesis | Need::Notes => true,
+            Need::Thesis | Need::Notes | Need::Outline => true,
         }
     }
 }
@@ -169,6 +176,8 @@ pub enum Unit {
     Paragraph(usize),
     /// A note of the brief.
     Note(usize),
+    /// A point of the brief's outline.
+    Outline(usize),
     Document,
 }
 
@@ -558,6 +567,7 @@ impl Signal {
         self.needs.iter().all(|need| match need {
             Need::Thesis => !brief.thesis.trim().is_empty(),
             Need::Notes => brief.notes.iter().any(|note| !note.trim().is_empty()),
+            Need::Outline => brief.outline.iter().any(|point| !point.trim().is_empty()),
             other => dependencies.has(other),
         })
     }

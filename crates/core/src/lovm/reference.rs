@@ -61,6 +61,12 @@ pub enum LabelledSet {
     Promises,
     /// Sentences checked against their own note, and against others'.
     Claims,
+    /// Sentence pairs with a written connective that fits or conflicts.
+    RelationsWrong,
+    /// Sentence pairs with no connective, contrast against the rest.
+    RelationsMissing,
+    /// Passages that argue for or against a thesis.
+    Stance,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -222,6 +228,22 @@ pub struct ReferenceItem {
     pub antecedent: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+pub struct RelationPair {
+    pub first: String,
+    pub second: String,
+    pub relation: super::wording::Relation,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct StanceItem {
+    pub group: String,
+    pub thesis: String,
+    pub text: String,
+    pub supports: bool,
+    pub kind: String,
+}
+
 #[derive(Deserialize)]
 struct Hosts {
     version: u32,
@@ -257,6 +279,16 @@ struct References {
     version: u32,
     items: Vec<ReferenceItem>,
 }
+#[derive(Deserialize)]
+struct Relations {
+    version: u32,
+    pairs: Vec<RelationPair>,
+}
+#[derive(Deserialize)]
+struct Stances {
+    version: u32,
+    items: Vec<StanceItem>,
+}
 
 /// The shipped sets, parsed once.
 pub struct ReferenceSets {
@@ -270,6 +302,8 @@ pub struct ReferenceSets {
     pub statements: Vec<Statement>,
     pub explanations: Vec<Explanation>,
     pub references: Vec<ReferenceItem>,
+    pub relations: Vec<RelationPair>,
+    pub stances: Vec<StanceItem>,
 }
 
 fn parse<T: DeserializeOwned>(name: &str, text: &str) -> T {
@@ -290,6 +324,8 @@ pub fn sets() -> &'static ReferenceSets {
         let statements: Statements = parse("statements", include_str!("reference/statements.json"));
         let audiences: Audiences = parse("audiences", include_str!("reference/audiences.json"));
         let references: References = parse("references", include_str!("reference/references.json"));
+        let relations: Relations = parse("relations", include_str!("reference/relations.json"));
+        let stances: Stances = parse("stance", include_str!("reference/stance.json"));
         ReferenceSets {
             version: hosts.version
                 + contrasts.version
@@ -298,6 +334,8 @@ pub fn sets() -> &'static ReferenceSets {
                 + statements.version
                 + audiences.version
                 + references.version
+                + relations.version
+                + stances.version
                 + super::wording::VERSION,
             essays: hosts.essays,
             axes: contrasts.axes,
@@ -306,6 +344,8 @@ pub fn sets() -> &'static ReferenceSets {
             statements: statements.statements,
             explanations: audiences.explanations,
             references: references.items,
+            relations: relations.pairs,
+            stances: stances.items,
         }
     })
 }
@@ -532,6 +572,20 @@ mod tests {
             assert!(item.text.contains(&item.candidates.1));
             assert_eq!(item.ambiguous, item.antecedent.is_none());
         }
+        assert!(sets.relations.len() >= 48);
+        for relation in super::super::wording::Relation::ALL {
+            assert!(
+                sets.relations.iter().filter(|p| p.relation == relation).count() >= 12,
+                "{relation:?}"
+            );
+        }
+        assert!(sets.stances.len() >= 40);
+        let stance_groups: HashSet<&str> = sets.stances.iter().map(|s| s.group.as_str()).collect();
+        assert!(stance_groups.len() >= 6);
+        assert_eq!(
+            sets.stances.iter().filter(|s| s.supports).count() * 2,
+            sets.stances.len()
+        );
     }
 
     #[test]

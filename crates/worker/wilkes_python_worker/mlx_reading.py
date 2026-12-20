@@ -244,13 +244,17 @@ class MlxReader(Reader):
         import mlx.core as mx
 
         logprobs = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+        probs = mx.exp(logprobs)
+        entropy = -mx.sum(mx.where(probs > 0, probs * logprobs, 0.0), axis=-1)
         chosen = mx.take_along_axis(logprobs, mx.array(targets)[:, None], axis=-1)[:, 0]
         best = mx.argpartition(-logprobs, MAX_ALTERNATIVES, axis=-1)[:, :MAX_ALTERNATIVES]
         values = mx.take_along_axis(logprobs, best, axis=-1)
-        mx.eval(chosen, best, values)
+        mx.eval(chosen, best, values, entropy)
         return [
-            TokenRecord(value, sorted(zip(ids, row), key=lambda pair: -pair[1]))
-            for value, ids, row in zip(chosen.tolist(), best.tolist(), values.tolist())
+            TokenRecord(value, sorted(zip(ids, row), key=lambda pair: -pair[1]), float(ent))
+            for value, ids, row, ent in zip(
+                chosen.tolist(), best.tolist(), values.tolist(), entropy.tolist()
+            )
         ]
 
     def likeliest(self, rows: Any) -> List[Tuple[int, float]]:

@@ -111,6 +111,12 @@ pub enum EventKind {
     ThesisDrift,
     FlowBreak,
     UnusedParagraph,
+    UnpreparedParagraph,
+    MissingBreak,
+    UnexpectedBreak,
+    WrongLink,
+    MissingLink,
+    AgainstThesis,
     Redundancy,
     Filler,
     Hedged,
@@ -118,6 +124,7 @@ pub enum EventKind {
     Doubt,
     UncoveredClaim,
     UnusedNote,
+    MissedOutline,
     DependedOn,
     ThesisJump,
     EndingOffTopic,
@@ -134,6 +141,12 @@ pub enum Badge {
     Dangling,
     OffThesis,
     Tangent,
+    Unprepared,
+    AgainstThesis,
+    BreakHere,
+    EarlyBreak,
+    WrongLink,
+    MissingLink,
     SaidAlready,
     Filler,
     Hedged,
@@ -240,6 +253,9 @@ pub struct ReaderState {
     pub position: usize,
     /// 0 to 1: how well the reader could state the thesis here.
     pub thesis: Option<f64>,
+    /// What the reader thinks the point of the piece is by here, in one line.
+    #[serde(default)]
+    pub summary: Option<String>,
     pub open_promises: Vec<Span>,
     pub unresolved: Vec<Span>,
     pub unknown_terms: Vec<String>,
@@ -276,6 +292,13 @@ pub struct Analysis {
     pub verdicts: Vec<Verdict>,
     pub states: Vec<ReaderState>,
     pub line: Vec<LinePoint>,
+    /// Real continuous signal profiles over the draft, keyed by profile id
+    /// (`"preparation"`, `"stance"`, `"surprise"`). Values lie in -1 to 1.
+    #[serde(default)]
+    pub profiles: BTreeMap<String, Vec<LinePoint>>,
+    /// The reader's inferred one-sentence takeaway of the whole draft.
+    #[serde(default)]
+    pub inferred_thesis: Option<String>,
     pub expected: Option<Expected>,
     /// Event ids, against the analysis sent before this one.
     pub established: Vec<String>,

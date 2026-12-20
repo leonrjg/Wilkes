@@ -98,6 +98,12 @@ export type EventKind =
   | "thesis_drift"
   | "flow_break"
   | "unused_paragraph"
+  | "unprepared_paragraph"
+  | "missing_break"
+  | "unexpected_break"
+  | "wrong_link"
+  | "missing_link"
+  | "against_thesis"
   | "redundancy"
   | "filler"
   | "hedged"
@@ -105,6 +111,7 @@ export type EventKind =
   | "doubt"
   | "uncovered_claim"
   | "unused_note"
+  | "missed_outline"
   | "depended_on"
   | "thesis_jump"
   | "ending_off_topic"
@@ -118,6 +125,12 @@ export type Badge =
   | "dangling"
   | "off_thesis"
   | "tangent"
+  | "unprepared"
+  | "against_thesis"
+  | "break_here"
+  | "early_break"
+  | "wrong_link"
+  | "missing_link"
   | "said_already"
   | "filler"
   | "hedged"
@@ -207,6 +220,8 @@ export interface ReaderState {
   position: number;
   /** 0 to 1: how well the reader could state the thesis here. */
   thesis: number | null;
+  /** What the reader thinks the point of the piece is by here, in one line. */
+  summary?: string | null;
   open_promises: TextSpan[];
   unresolved: TextSpan[];
   unknown_terms: string[];
@@ -236,6 +251,10 @@ export interface Analysis {
   verdicts: Verdict[];
   states: ReaderState[];
   line: LinePoint[];
+  /** Real continuous signal profiles over the draft, keyed by profile id. */
+  profiles?: Record<string, LinePoint[]>;
+  /** The reader's inferred one-sentence takeaway of the whole draft. */
+  inferred_thesis?: string | null;
   expected: Expected | null;
   /** Event ids, against the analysis sent before this one. */
   established: string[];

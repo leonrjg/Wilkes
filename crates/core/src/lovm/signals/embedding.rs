@@ -67,6 +67,18 @@ pub(super) const SIGNALS: &[Signal] = &[
         compute: unused_notes,
     },
     Signal {
+        id: "coverage.outline",
+        claim: "Nothing in the draft covers this outline point",
+        unit: SignalUnit::Document,
+        cadence: Cadence::Pause,
+        needs: &[Need::Embedder, Need::Outline],
+        source: Source::Embedder,
+        event: Some(EventKind::MissedOutline),
+        floor: ALWAYS,
+        trial: Trial::Labelled(LabelledSet::Notes),
+        compute: missed_outline,
+    },
+    Signal {
         id: "coverage.claim",
         claim: "Nothing in the library or the notes is near this sentence",
         unit: SignalUnit::Sentence,
@@ -215,7 +227,11 @@ fn filler(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
         .collect())
 }
 
-fn unused_notes(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+fn unused_items(
+    pass: &Pass<'_>,
+    items: &[String],
+    unit: fn(usize) -> Unit,
+) -> anyhow::Result<Vec<Scored>> {
     let sentences: Vec<&str> = pass
         .document
         .sentences
@@ -225,27 +241,36 @@ fn unused_notes(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     if sentences.is_empty() {
         return Ok(Vec::new());
     }
-    let kept: Vec<(usize, &str)> = pass
-        .brief
-        .notes
+    let kept: Vec<(usize, &str)> = items
         .iter()
         .enumerate()
-        .map(|(i, note)| (i, note.trim()))
-        .filter(|(_, note)| !note.is_empty())
+        .map(|(i, item)| (i, item.trim()))
+        .filter(|(_, item)| !item.is_empty())
         .collect();
+    if kept.is_empty() {
+        return Ok(Vec::new());
+    }
     let vectors = pass.embed_with_main(&sentences)?;
-    let notes = pass.embed_with_main(&kept.iter().map(|(_, n)| *n).collect::<Vec<_>>())?;
+    let embedded = pass.embed_with_main(&kept.iter().map(|(_, n)| *n).collect::<Vec<_>>())?;
     Ok(kept
         .iter()
-        .zip(&notes)
-        .map(|((index, text), note)| {
+        .zip(&embedded)
+        .map(|((index, text), item_vec)| {
             let nearest = vectors
                 .iter()
-                .map(|v| cosine(v, note))
+                .map(|v| cosine(v, item_vec))
                 .fold(f64::MIN, f64::max);
-            Scored::new(Unit::Note(*index), -nearest).detail(*text)
+            Scored::new(unit(*index), -nearest).detail(*text)
         })
         .collect())
+}
+
+fn unused_notes(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    unused_items(pass, &pass.brief.notes, Unit::Note)
+}
+
+fn missed_outline(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    unused_items(pass, &pass.brief.outline, Unit::Outline)
 }
 
 /// How far each vector is from anything the writer has: the library's nearest

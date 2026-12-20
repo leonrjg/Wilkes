@@ -10,7 +10,8 @@ use super::super::types::{Cadence, EventKind, SignalUnit, Span};
 use super::super::windows::{pack, sections};
 use super::super::wording::{self, fill, Choice};
 use super::{
-    cosine, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS, AUDIENCE, PREDICTABLE, THESIS,
+    cosine, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS, AUDIENCE, CONTEXT_GAIN,
+    PREDICTABLE, STANCE, THESIS,
 };
 use crate::generate::tasks::draft_review::rival_thesis;
 use crate::read::{ContinuationItem, ReaderOperation, TokenLogprob};
@@ -49,16 +50,88 @@ pub(super) const SIGNALS: &[Signal] = &[
         compute: spikes,
     },
     Signal {
-        id: "filler.probability",
-        claim: "This sentence was already expected from the one before it",
-        unit: SignalUnit::Sentence,
+        id: "predictability.confident_miss",
+        claim: "The reader strongly expected another word here",
+        unit: SignalUnit::Token,
+        cadence: Cadence::Keystroke,
+        needs: &[READS],
+        source: Source::Probabilities,
+        event: Some(EventKind::SurprisalSpike),
+        floor: ALWAYS,
+        trial: Trial::Planted(&[Plant::SwappedWords]),
+        compute: confident_miss,
+    },
+    Signal {
+        id: CONTEXT_GAIN,
+        claim: "The text before this paragraph does not prepare the reader for it",
+        unit: SignalUnit::Paragraph,
         cadence: Cadence::Pause,
         needs: &[READS],
         source: Source::Probabilities,
-        event: Some(EventKind::Filler),
+        event: Some(EventKind::UnpreparedParagraph),
         floor: ALWAYS,
-        trial: Trial::Planted(&[Plant::Restatement]),
-        compute: predictable,
+        trial: Trial::Planted(&[Plant::Unrelated, Plant::Tangent]),
+        compute: context_gain,
+    },
+    Signal {
+        id: "paragraph_break.missing",
+        claim: "The reader expected a paragraph break before this sentence",
+        unit: SignalUnit::Sentence,
+        cadence: Cadence::Pause,
+        needs: &[CONTINUES],
+        source: Source::Continuations,
+        event: Some(EventKind::MissingBreak),
+        floor: LIKELIER,
+        trial: Trial::Planted(&[Plant::MergedParagraphs]),
+        compute: missing_break,
+    },
+    Signal {
+        id: "paragraph_break.unexpected",
+        claim: "This paragraph break arrives earlier than the reader expected",
+        unit: SignalUnit::Paragraph,
+        cadence: Cadence::Pause,
+        needs: &[CONTINUES],
+        source: Source::Continuations,
+        event: Some(EventKind::UnexpectedBreak),
+        floor: LIKELIER,
+        trial: Trial::Planted(&[Plant::SplitParagraph]),
+        compute: unexpected_break,
+    },
+    Signal {
+        id: "relation.wrong_link",
+        claim: "The connective here pulls against how these sentences relate",
+        unit: SignalUnit::Sentence,
+        cadence: Cadence::Pause,
+        needs: &[CONTINUES],
+        source: Source::Continuations,
+        event: Some(EventKind::WrongLink),
+        floor: 0.0,
+        trial: Trial::Labelled(LabelledSet::RelationsWrong),
+        compute: wrong_link,
+    },
+    Signal {
+        id: "relation.missing_link",
+        claim: "This sentence contrasts with the one before without a transition word",
+        unit: SignalUnit::Sentence,
+        cadence: Cadence::Pause,
+        needs: &[CONTINUES],
+        source: Source::Continuations,
+        event: Some(EventKind::MissingLink),
+        floor: 0.0,
+        trial: Trial::Labelled(LabelledSet::RelationsMissing),
+        compute: missing_link,
+    },
+    Signal {
+        id: STANCE,
+        claim: "This paragraph reads as arguing against the thesis",
+        unit: SignalUnit::Paragraph,
+        cadence: Cadence::Pause,
+        needs: &[CONTINUES, Need::Thesis],
+        source: Source::Continuations,
+        event: Some(EventKind::AgainstThesis),
+        floor: 0.0,
+        trial: Trial::Labelled(LabelledSet::Stance),
+        compute: stance_connective,
     },
     Signal {
         id: "redundancy.probability",
@@ -347,24 +420,301 @@ fn spikes(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
         .collect())
 }
 
-/// How much likelier each paragraph is after what precedes it than on its own.
-fn given_away(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+/// Surprisal weighted against entropy: high when the reader was confident of
+/// another word (a slip or wrong word), low on rare names or numbers where the
+/// distribution is wide.
+fn confident_miss(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let tokens = pass.tokens()?;
+    if !tokens.iter().any(|t| t.entropy.is_some()) {
+        return Ok(Vec::new());
+    }
+    Ok(pass
+        .document
+        .sentences
+        .iter()
+        .enumerate()
+        .filter_map(|(i, sentence)| {
+            let own = tokens_in(&tokens, sentence.span);
+            let miss = |t: &TokenLogprob| {
+                let entropy = t.entropy?;
+                Some(-t.logprob / (entropy.max(0.0) + 0.5))
+            };
+            let (tripped, score) = own
+                .iter()
+                .filter_map(|t| Some((t, miss(t)?)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))?;
+            let span = Span::new(
+                tripped.start.max(sentence.span.start),
+                tripped.end.min(sentence.span.end),
+            );
+            let expected: Vec<&str> = tripped
+                .alternatives
+                .iter()
+                .map(|a| a.text.trim())
+                .filter(|text| !text.is_empty())
+                .collect();
+            let mut scored = Scored::new(Unit::Sentence(i), score).at(span);
+            if !expected.is_empty() {
+                scored = scored.detail(format!("expected: {}", expected.join(", ")));
+            }
+            Some(scored)
+        })
+        .collect())
+}
+
+/// Mean token log-probability of `paragraph` read cold on its own, cached by
+/// paragraph text and shared between `context_gain` and `redundancy.probability`.
+fn paragraph_alone(pass: &Pass<'_>, index: usize) -> anyhow::Result<f64> {
     let reader = pass.reader()?;
     let model = reader.identity().id();
+    let paragraph = &pass.document.paragraphs[index];
+    pass.number(format!("alone:{model}:{}", paragraph.key), || {
+        let read = reader.token_logprobs("", &paragraph.text, 1, 0, None, pass.cancel)?;
+        mean_logprob(&read.tokens)
+            .ok_or_else(|| anyhow::anyhow!("A paragraph was read as no tokens"))
+    })
+}
+
+/// How little the preceding text prepares the reader for each paragraph:
+/// cold log-probability minus in-place log-probability (higher = less prepared).
+fn context_gain(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let tokens = pass.tokens()?;
+    let mut scores = Vec::new();
+    for (i, paragraph) in pass.document.paragraphs.iter().enumerate().skip(1) {
+        let Some(here) = mean_logprob(tokens_in(&tokens, paragraph.span)) else {
+            continue;
+        };
+        let alone = paragraph_alone(pass, i)?;
+        // Plain gain is `here - alone` (positive when prior text helps);
+        // negate so higher score means less prepared.
+        scores.push(Scored::new(Unit::Paragraph(i), alone - here));
+    }
+    Ok(scores)
+}
+
+/// How much likelier each paragraph is after what precedes it than on its own.
+fn given_away(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     let tokens = pass.tokens()?;
     let mut scores = Vec::new();
     for (i, paragraph) in pass.document.paragraphs.iter().enumerate().skip(2) {
         let Some(here) = mean_logprob(tokens_in(&tokens, paragraph.span)) else {
             continue;
         };
-        let alone = pass.number(format!("alone:{model}:{}", paragraph.key), || {
-            let read = reader.token_logprobs("", &paragraph.text, 1, 0, None, pass.cancel)?;
-            mean_logprob(&read.tokens)
-                .ok_or_else(|| anyhow::anyhow!("A paragraph was read as no tokens"))
-        })?;
+        let alone = paragraph_alone(pass, i)?;
         scores.push(Scored::new(Unit::Paragraph(i), here - alone));
     }
     Ok(scores)
+}
+
+// ── Paragraph breaks ─────────────────────────────────────────────────────────
+
+/// Probability that a blank line follows the text ending at `end`, rather than
+/// continuing on the same paragraph.
+fn break_probability(pass: &Pass<'_>, end: usize) -> anyhow::Result<f64> {
+    let text = text_to(pass, end)?;
+    chance(pass, &wording::PARAGRAPH_BREAK, &[("text", &text)])
+}
+
+/// Internal sentence boundaries where the reader expected a new paragraph.
+fn missing_break(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let document = pass.document;
+    let mut scores = Vec::new();
+    for i in 1..document.sentences.len() {
+        let prev = &document.sentences[i - 1];
+        let curr = &document.sentences[i];
+        if prev.paragraph != curr.paragraph {
+            continue;
+        }
+        let prob = break_probability(pass, prev.span.end)?;
+        scores.push(Scored::new(Unit::Sentence(i), prob));
+    }
+    Ok(scores)
+}
+
+/// Paragraph breaks where the reader expected the previous paragraph to go on.
+fn unexpected_break(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let document = pass.document;
+    let mut scores = Vec::new();
+    for i in 1..document.paragraphs.len() {
+        let prev = &document.paragraphs[i - 1];
+        let prob = break_probability(pass, prev.span.end)?;
+        scores.push(Scored::new(Unit::Paragraph(i), 1.0 - prob));
+    }
+    Ok(scores)
+}
+
+// ── Discourse relations ──────────────────────────────────────────────────────
+
+/// Connective log-likelihoods for one consecutive within-paragraph sentence pair.
+struct ScoredPair {
+    sentence: usize,
+    written: Option<(wording::Relation, String)>,
+    scores: [f64; 4],
+}
+
+/// Score each consecutive within-paragraph sentence pair under the four
+/// canonical connectives, centring per connective across the document (or
+/// subtracting connective-only priors when a document has fewer than four pairs).
+fn relation_pairs(pass: &Pass<'_>) -> anyhow::Result<Vec<ScoredPair>> {
+    let document = pass.document;
+    let mut raw: Vec<(usize, Option<(wording::Relation, String)>, String, [f64; 4])> = Vec::new();
+    for i in 1..document.sentences.len() {
+        let prev = &document.sentences[i - 1];
+        let curr = &document.sentences[i];
+        if prev.paragraph != curr.paragraph {
+            continue;
+        }
+        let (written, bare) = match wording::strip_leading_connective(&curr.text) {
+            Some((rel, marker, rest)) => (Some((rel, marker.to_string())), rest.to_string()),
+            None => (None, curr.text.clone()),
+        };
+        let candidate = format!(" {bare}");
+        let mut scores = [0.0f64; 4];
+        for (slot, relation) in wording::Relation::ALL.into_iter().enumerate() {
+            let context = format!("{} {}", prev.text, relation.connective());
+            scores[slot] = likelihood(pass, context, &candidate)?;
+        }
+        raw.push((i, written, candidate, scores));
+    }
+    if raw.len() >= 4 {
+        let mut means = [0.0f64; 4];
+        for (_, _, _, scores) in &raw {
+            for c in 0..4 {
+                means[c] += scores[c] / raw.len() as f64;
+            }
+        }
+        for (_, _, _, scores) in &mut raw {
+            for c in 0..4 {
+                scores[c] -= means[c];
+            }
+        }
+    } else {
+        // Short text or isolated validation pair: subtract each connective's
+        // unconditional affinity for the second clause.
+        for (_, _, candidate, scores) in &mut raw {
+            for (slot, relation) in wording::Relation::ALL.into_iter().enumerate() {
+                let prior = likelihood(pass, relation.connective().to_string(), candidate)?;
+                scores[slot] -= prior;
+            }
+        }
+    }
+    Ok(raw
+        .into_iter()
+        .map(|(sentence, written, _, scores)| ScoredPair {
+            sentence,
+            written,
+            scores,
+        })
+        .collect())
+}
+
+fn wrong_link(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let pairs = relation_pairs(pass)?;
+    let mut scores = Vec::new();
+    for pair in pairs {
+        let Some((written, marker)) = pair.written else {
+            continue;
+        };
+        let written_idx = wording::Relation::ALL
+            .iter()
+            .position(|&r| r == written)
+            .unwrap_or(0);
+        let written_score = pair.scores[written_idx];
+        let Some((best_idx, best_score)) = pair
+            .scores
+            .iter()
+            .enumerate()
+            .filter(|&(idx, _)| idx != written_idx)
+            .max_by(|a, b| a.1.total_cmp(b.1))
+        else {
+            continue;
+        };
+        let best = wording::Relation::ALL[best_idx];
+        let sentence = &pass.document.sentences[pair.sentence];
+        let marker_chars = marker.chars().count();
+        let span = Span::new(
+            sentence.span.start,
+            (sentence.span.start + marker_chars).min(sentence.span.end),
+        );
+        scores.push(
+            Scored::new(Unit::Sentence(pair.sentence), best_score - written_score)
+                .at(span)
+                .detail(format!(
+                    "written \"{marker}\" ({}), reads more like {} (\"{}\")",
+                    written.label(),
+                    best.label(),
+                    best.connective()
+                )),
+        );
+    }
+    Ok(scores)
+}
+
+fn missing_link(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let pairs = relation_pairs(pass)?;
+    let mut scores = Vec::new();
+    for pair in pairs {
+        if pair.written.is_some() {
+            continue;
+        }
+        // Index 0 is `Relation::Contrast` ("However,").
+        let contrast = pair.scores[0];
+        let best_other = pair.scores[1..]
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        scores.push(
+            Scored::new(Unit::Sentence(pair.sentence), contrast - best_other)
+                .detail("reads as a contrast (\"However,\")"),
+        );
+    }
+    Ok(scores)
+}
+
+// ── Connective stance ────────────────────────────────────────────────────────
+
+/// How strongly `passage` argues AGAINST `thesis` (positive = opposes, negative
+/// = supports), combining forward ("Therefore," vs "However,") and backward
+/// ("This is right." vs "This is wrong.") connective likelihoods.
+fn opposition_score(pass: &Pass<'_>, thesis: &str, passage: &str) -> anyhow::Result<f64> {
+    let thesis = thesis.trim();
+    let passage = passage.trim();
+    let thesis_cand = format!(" {thesis}");
+    let passage_cand = format!(" {passage}");
+    let therefore = likelihood(
+        pass,
+        fill(wording::STANCE_THEREFORE, &[("text", passage)]),
+        &thesis_cand,
+    )?;
+    let however = likelihood(
+        pass,
+        fill(wording::STANCE_HOWEVER, &[("text", passage)]),
+        &thesis_cand,
+    )?;
+    let right = likelihood(
+        pass,
+        fill(wording::STANCE_RIGHT, &[("thesis", thesis)]),
+        &passage_cand,
+    )?;
+    let wrong = likelihood(
+        pass,
+        fill(wording::STANCE_WRONG, &[("thesis", thesis)]),
+        &passage_cand,
+    )?;
+    Ok(-((therefore - however) + (right - wrong)))
+}
+
+fn stance_connective(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let thesis = pass.brief.thesis.trim();
+    pass.document
+        .paragraphs
+        .iter()
+        .enumerate()
+        .map(|(i, paragraph)| {
+            let score = opposition_score(pass, thesis, &paragraph.text)?;
+            Ok(Scored::new(Unit::Paragraph(i), score))
+        })
+        .collect()
 }
 
 // ── Continuations ────────────────────────────────────────────────────────────
@@ -692,18 +1042,23 @@ fn dropped_by_sentence(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
 }
 
 /// Tokens of a summary. One that goes on is cut there.
-const SUMMARY_TOKENS: usize = 40;
+const SUMMARY_TOKENS: usize = 32;
 
-/// The piece up to the end of each paragraph in one line of the reader's own.
-/// `None` where it would rather end the text.
-fn summaries(pass: &Pass<'_>) -> anyhow::Result<Vec<Option<String>>> {
+/// The piece up to the end of each requested paragraph index, in one line of
+/// the reader's own. `None` where it would rather end the text.
+pub fn summaries_at(
+    pass: &Pass<'_>,
+    paragraphs: &[usize],
+) -> anyhow::Result<Vec<Option<String>>> {
+    if paragraphs.is_empty() {
+        return Ok(Vec::new());
+    }
     let reader = pass.reader()?;
     let model = reader.identity().id();
-    let contexts = pass
-        .document
-        .paragraphs
+    let contexts = paragraphs
         .iter()
-        .map(|p| {
+        .map(|&index| {
+            let p = &pass.document.paragraphs[index];
             Ok(fill(
                 wording::SUMMARY,
                 &[("text", &text_to(pass, p.span.end)?)],
@@ -726,6 +1081,12 @@ fn summaries(pass: &Pass<'_>) -> anyhow::Result<Vec<Option<String>>> {
             })
             .collect())
     })
+}
+
+/// The piece up to the end of each paragraph in one line of the reader's own.
+fn summaries(pass: &Pass<'_>) -> anyhow::Result<Vec<Option<String>>> {
+    let all: Vec<usize> = (0..pass.document.paragraphs.len()).collect();
+    summaries_at(pass, &all)
 }
 
 /// How much further from the thesis the reader's own summary is after each

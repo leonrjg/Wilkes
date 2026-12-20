@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight } from "react-feather";
 import type { Badge, SignalStatus, TextSpan, Verdict } from "../lib/lovm";
 import type { LovmAssistant } from "../hooks/useLovm";
-import { eventsOfSentence, leadingEvent } from "../lib/lovm/analysis";
+import { documentEvents, eventsOfSentence, leadingEvent } from "../lib/lovm/analysis";
 import { BADGES, badgeLabel, findingOf } from "../lib/lovm/labels";
 import { errorMessage, regradeResult } from "../lib/lovm/session";
 import LovmMark, { Finding } from "./LovmMark";
-import { BadgeGlyph, LOVM_BUTTON, LOVM_LINK } from "./LovmShared";
+import { BadgeGlyph, LOVM_BUTTON, LOVM_HEADING, LOVM_LINK } from "./LovmShared";
 import { PaneError } from "./PaneError";
 
 const CHIP = "inline-flex items-center gap-1 rounded-full border border-transparent px-1 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-active)] aria-pressed:border-[var(--border-strong)] aria-pressed:bg-[var(--bg-active)] aria-pressed:text-[var(--text-main)]";
@@ -119,6 +119,68 @@ function Unmarked({ assistant, signals }: {
   );
 }
 
+/** What the reader thinks the piece is about, beside the writer's own thesis,
+ *  with the paragraph-by-paragraph evolution folded underneath. */
+function ReaderTakeaway({ assistant }: { assistant: LovmAssistant }) {
+  const { analysis, brief } = assistant.snapshot;
+  const [showOutline, setShowOutline] = useState(false);
+  if (!analysis) return null;
+  const takeaway = analysis.inferred_thesis?.trim() || null;
+  const paragraphs = new Map(analysis.paragraphs.map((p, index) => [p.id, { span: p.span, index }]));
+  const outline = analysis.states
+    .filter((state): state is typeof state & { summary: string } => Boolean(state.summary?.trim()))
+    .map((state) => ({
+      paragraph: state.paragraph,
+      index: paragraphs.get(state.paragraph)?.index ?? 0,
+      span: paragraphs.get(state.paragraph)?.span ?? null,
+      summary: state.summary.trim(),
+    }));
+  if (!takeaway && outline.length === 0) return null;
+  const stated = brief?.thesis.trim() || null;
+
+  return (
+    <section
+      aria-label="Reader's takeaway"
+      className="space-y-1.5 rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] p-2"
+    >
+      <h3 className={LOVM_HEADING}>Reader&apos;s takeaway</h3>
+      {takeaway && <p className="leading-snug text-[var(--text-main)]">{takeaway}</p>}
+      {stated && (
+        <p className="text-[10px] text-[var(--text-muted)]">
+          <span className="text-[var(--text-dim)]">Your thesis: </span>
+          {stated}
+        </p>
+      )}
+      {outline.length > 1 && (
+        <div>
+          <Fold
+            label={`Paragraph by paragraph (${outline.length})`}
+            open={showOutline}
+            onToggle={() => setShowOutline((open) => !open)}
+          />
+          {showOutline && (
+            <ol className="mt-1 space-y-1 border-l border-[var(--border-main)] pl-2 text-[10px]">
+              {outline.map((entry) => (
+                <li key={entry.paragraph}>
+                  <button
+                    type="button"
+                    disabled={!entry.span}
+                    onClick={() => entry.span && assistant.goTo(entry.span)}
+                    className="w-full text-left text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  >
+                    <span className="mr-1 text-[var(--text-dim)]">¶{entry.index + 1}</span>
+                    {entry.summary}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** The marks in the order of the text, the one at the caret opened where it
  *  stands. Where the writer is in the list is where the caret is, so moving in
  *  the text moves it too. */
@@ -161,6 +223,7 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
   const counts = new Map<Badge, number>();
   for (const { badge } of verdicts) counts.set(badge, (counts.get(badge) ?? 0) + 1);
   const dismissed = analysis.verdicts.filter((verdict) => verdict.dismissed);
+  const docEvents = documentEvents(analysis, settings.show_tentative);
   const hidden = settings.show_tentative
     ? 0
     : analysis.verdicts.filter((verdict) => verdict.tentative && !verdict.dismissed).length;
@@ -175,8 +238,19 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
 
   return (
     <div className="space-y-2">
+      <ReaderTakeaway assistant={assistant} />
       <Regraded assistant={assistant} />
-      {verdicts.length === 0 && <NoMarks assistant={assistant} hidden={hidden} />}
+      {verdicts.length === 0 && docEvents.length === 0 && <NoMarks assistant={assistant} hidden={hidden} />}
+      {docEvents.length > 0 && (
+        <section aria-label="Brief and notes" className="space-y-1.5 rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] p-2">
+          <h3 className={LOVM_HEADING}>Brief &amp; notes</h3>
+          <ul className="space-y-2">
+            {docEvents.map((event) => (
+              <Finding key={event.id} assistant={assistant} event={event} signals={signals} />
+            ))}
+          </ul>
+        </section>
+      )}
 
       {counts.size > 1 && (
         <div role="group" aria-label="Kinds of mark" className="flex flex-wrap gap-0.5">

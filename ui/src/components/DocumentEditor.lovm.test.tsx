@@ -507,4 +507,45 @@ describe("the draft reader in the document editor", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("no tokens");
     error.mockRestore();
   });
+
+  it("shows the reader's inferred takeaway and document-level note/outline findings", async () => {
+    await mount();
+    const end = Array.from(TEXT).length;
+    await analyse(analysisOf(TEXT, SENTENCES, {}, {
+      inferred_thesis: "Winter schedules stop the ferry and keep libraries open.",
+      states: [
+        {
+          paragraph: 0,
+          position: end,
+          thesis: null,
+          summary: "Winter schedules stop the ferry.",
+          open_promises: [],
+          unresolved: [],
+          unknown_terms: [],
+          audience: null,
+        },
+      ],
+      events: [
+        {
+          id: "unused_note:d:abc",
+          kind: "unused_note",
+          span: { start: end, end },
+          sentence: null,
+          paragraph: null,
+          tentative: false,
+          provisional: true,
+          strength: 0.8,
+          support: [{ signal: "coverage.note", source: "embedder", agrees: true, tier: "established", score: -0.2, rank: 0.9, baseline: null }],
+          related: null,
+          detail: "Port authority timetable from 2024.",
+        },
+      ],
+    }));
+    openPanel("Marks");
+    const takeaway = screen.getByRole("region", { name: "Reader's takeaway" });
+    expect(takeaway).toHaveTextContent("Winter schedules stop the ferry and keep libraries open.");
+    const notes = screen.getByRole("region", { name: "Brief and notes" });
+    expect(notes).toHaveTextContent("A note is not used");
+    expect(notes).toHaveTextContent("Port authority timetable from 2024.");
+  });
 });

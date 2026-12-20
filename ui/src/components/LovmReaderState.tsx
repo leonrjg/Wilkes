@@ -9,6 +9,9 @@ import { PaneError } from "./PaneError";
 /** What a paragraph changed in what the reader holds, in words. */
 export function stateChanges(before: ReaderState | null, after: ReaderState): string[] {
   const changes: string[] = [];
+  if (after.summary?.trim() && after.summary.trim() !== before?.summary?.trim()) {
+    changes.push(`Takeaway: ${after.summary.trim()}`);
+  }
   if (after.thesis !== null && before?.thesis != null) {
     const [from, to] = [before.thesis, after.thesis].map((share) => Math.round(share * 100));
     if (from !== to) changes.push(`Could state your thesis: ${from}% to ${to}%`);
@@ -44,6 +47,9 @@ function StateHeld({ assistant, state }: { assistant: LovmAssistant; state: Read
   const meant = brief?.audience.trim();
   return (
     <dl className="space-y-1.5">
+      {state.summary?.trim() && (
+        <Held label="What the reader thinks your point is">{state.summary.trim()}</Held>
+      )}
       {state.thesis !== null && (
         <Held label="Could state your thesis">{Math.round(state.thesis * 100)}%</Held>
       )}

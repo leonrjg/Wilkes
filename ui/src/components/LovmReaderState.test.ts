@@ -30,4 +30,11 @@ describe("stateChanges", () => {
   it("starts the first paragraph from nothing", () => {
     expect(stateChanges(null, state({ thesis: 0.5, audience: "beginners" }))).toEqual(["Reads as written for: beginners"]);
   });
+
+  it("reports when the reader's inferred takeaway shifts", () => {
+    const before = state({ summary: "Ferries stop in winter." });
+    const after = state({ summary: "Winter schedules disrupt island commuters." });
+    expect(stateChanges(before, after)).toEqual(["Takeaway: Winter schedules disrupt island commuters."]);
+    expect(stateChanges(after, after)).toEqual([]);
+  });
 });

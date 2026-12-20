@@ -17,13 +17,19 @@ const SURPRISING: f64 = 0.7;
 
 /// The badges a sentence may earn, worst news first. A sentence gets one: what
 /// stopped the reader matters more than what they enjoyed on the way.
-const PRECEDENCE: [Badge; 15] = [
+const PRECEDENCE: [Badge; 21] = [
     Badge::Dangling,
+    Badge::AgainstThesis,
     Badge::OffThesis,
     Badge::Tangent,
+    Badge::Unprepared,
+    Badge::WrongLink,
     Badge::SaidAlready,
     Badge::Stumble,
     Badge::HangingClaim,
+    Badge::MissingLink,
+    Badge::BreakHere,
+    Badge::EarlyBreak,
     Badge::Filler,
     Badge::TurningPoint,
     Badge::Brilliant,
@@ -52,12 +58,13 @@ fn paragraph_badges<'a>(events: &[&'a ReaderEvent]) -> Vec<Earned<'a>> {
         EventKind::ThesisDrift,
         EventKind::FlowBreak,
         EventKind::UnusedParagraph,
+        EventKind::UnpreparedParagraph,
     ]
     .into_iter()
     .filter_map(|kind| find(events, kind))
     .collect();
     match astray.len() {
-        3 => earned.push(Earned {
+        3.. => earned.push(Earned {
             badge: Badge::OffThesis,
             events: astray,
         }),
@@ -65,9 +72,15 @@ fn paragraph_badges<'a>(events: &[&'a ReaderEvent]) -> Vec<Earned<'a>> {
             badge: Badge::Tangent,
             events: astray,
         }),
+        1 if astray[0].kind == EventKind::UnpreparedParagraph => earned.push(Earned {
+            badge: Badge::Unprepared,
+            events: astray,
+        }),
         _ => {}
     }
     for (kind, badge) in [
+        (EventKind::AgainstThesis, Badge::AgainstThesis),
+        (EventKind::UnexpectedBreak, Badge::EarlyBreak),
         (EventKind::Redundancy, Badge::SaidAlready),
         (EventKind::VoiceShift, Badge::VoiceShift),
         (EventKind::ThesisJump, Badge::TurningPoint),
@@ -97,6 +110,9 @@ fn sentence_badges<'a>(
         (EventKind::SurprisalSpike, Badge::Stumble),
         (EventKind::AmbiguousReference, Badge::Stumble),
         (EventKind::UnfamiliarTerm, Badge::Stumble),
+        (EventKind::WrongLink, Badge::WrongLink),
+        (EventKind::MissingLink, Badge::MissingLink),
+        (EventKind::MissingBreak, Badge::BreakHere),
         (EventKind::PromiseOpened, Badge::SetsUp),
         (EventKind::PromiseDelivered, Badge::PaysOff),
         (EventKind::PromiseDangling, Badge::Dangling),
@@ -227,6 +243,8 @@ pub fn verdicts(
 pub struct Progress {
     /// By paragraph index: how well the reader could state the thesis, 0 to 1.
     pub thesis: HashMap<usize, f64>,
+    /// By paragraph index: the reader's one-line takeaway up to here.
+    pub summaries: HashMap<usize, String>,
     /// The audience the text so far reads as written for.
     pub audience: HashMap<usize, String>,
 }
@@ -276,6 +294,7 @@ pub fn state_at(
         paragraph: document.paragraphs[index].id,
         position,
         thesis: latest(&progress.thesis),
+        summary: progress.summaries.get(&index).cloned(),
         open_promises: open,
         unresolved: spans(EventKind::AmbiguousReference),
         unknown_terms: unknown,
@@ -297,6 +316,12 @@ pub mod line_weights {
         (EventKind::FlowBreak, -0.4),
         (EventKind::ThesisDrift, -0.4),
         (EventKind::UnusedParagraph, -0.3),
+        (EventKind::UnpreparedParagraph, -0.45),
+        (EventKind::AgainstThesis, -0.55),
+        (EventKind::WrongLink, -0.35),
+        (EventKind::MissingLink, -0.25),
+        (EventKind::MissingBreak, -0.25),
+        (EventKind::UnexpectedBreak, -0.25),
         (EventKind::Redundancy, -0.4),
         (EventKind::Filler, -0.3),
         (EventKind::PredictableRun, -0.2),
@@ -468,5 +493,38 @@ mod tests {
         assert_eq!(points[0].value, 0.0);
         assert!(points[1].value < -0.3);
         assert!(points[2].value > points[1].value && points[3].value > points[2].value);
+    }
+
+    #[test]
+    fn addendum_2_events_surface_standalone_and_combine_with_drift() {
+        let document = document();
+        let none = HashMap::new();
+        // Unprepared paragraph alone surfaces as Unprepared; combined with FlowBreak -> Tangent.
+        let unprepared = event(&document, EventKind::UnpreparedParagraph, None, 1);
+        assert_eq!(
+            badges(&document, std::slice::from_ref(&unprepared), &none),
+            [(document.sentences[2].id, Badge::Unprepared)]
+        );
+        let both = [unprepared, event(&document, EventKind::FlowBreak, None, 1)];
+        assert_eq!(
+            badges(&document, &both, &none),
+            [(document.sentences[2].id, Badge::Tangent)]
+        );
+        // Stance, relation, and paragraph-break events surface directly.
+        let events = [
+            event(&document, EventKind::WrongLink, Some(1), 0),
+            event(&document, EventKind::AgainstThesis, None, 1),
+            event(&document, EventKind::MissingBreak, Some(3), 1),
+            event(&document, EventKind::UnexpectedBreak, None, 2),
+        ];
+        assert_eq!(
+            badges(&document, &events, &none),
+            [
+                (document.sentences[1].id, Badge::WrongLink),
+                (document.sentences[2].id, Badge::AgainstThesis),
+                (document.sentences[3].id, Badge::BreakHere),
+                (document.sentences[4].id, Badge::EarlyBreak),
+            ]
+        );
     }
 }

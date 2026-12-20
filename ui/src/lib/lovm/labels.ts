@@ -13,6 +13,12 @@ export const BADGES: Record<Badge, { symbol: string; label: string; meaning: str
   dangling: { symbol: "…", label: "Dangling", meaning: "This promise is still open when the conclusion starts.", tone: "problem" },
   off_thesis: { symbol: "⊘", label: "Off-thesis", meaning: "The reader cannot tell what this has to do with the thesis.", tone: "problem" },
   tangent: { symbol: "↪", label: "Tangent", meaning: "The piece wanders here.", tone: "caution" },
+  unprepared: { symbol: "⚡", label: "Unprepared", meaning: "The text before this does not prepare the reader for it.", tone: "caution" },
+  against_thesis: { symbol: "≠", label: "Against thesis", meaning: "This paragraph reads as arguing against your thesis.", tone: "problem" },
+  break_here: { symbol: "¶", label: "Break here", meaning: "The reader expected a new paragraph here.", tone: "caution" },
+  early_break: { symbol: "↵", label: "Early break", meaning: "This paragraph break arrived before the thought finished.", tone: "caution" },
+  wrong_link: { symbol: "⇄", label: "Wrong link", meaning: "The transition word pulls against how these sentences relate.", tone: "problem" },
+  missing_link: { symbol: "↹", label: "Missing link", meaning: "This shifts direction without a transition word.", tone: "caution" },
   said_already: { symbol: "↺", label: "Said already", meaning: "The reader has read this before, further up.", tone: "caution" },
   filler: { symbol: "≈", label: "Filler", meaning: "This restates the sentence before it.", tone: "caution" },
   hedged: { symbol: "~", label: "Hedged", meaning: "The claim backs away from itself.", tone: "caution" },
@@ -34,6 +40,12 @@ export const EVENTS: Record<EventKind, string> = {
   thesis_drift: "This is far from the thesis",
   flow_break: "The transition here is rough",
   unused_paragraph: "Nothing later rests on this",
+  unprepared_paragraph: "Nothing before prepares the reader for this",
+  missing_break: "A paragraph break is expected here",
+  unexpected_break: "This paragraph break comes earlier than expected",
+  wrong_link: "The transition word pulls against how these sentences relate",
+  missing_link: "This contrasts with the previous sentence without a transition",
+  against_thesis: "This paragraph reads as arguing against your thesis",
   redundancy: "The reader has read this already",
   filler: "This restates the sentence before it",
   hedged: "The claim backs away from itself",
@@ -41,6 +53,7 @@ export const EVENTS: Record<EventKind, string> = {
   doubt: "The reader doubts this claim",
   uncovered_claim: "Nothing in the library covers this claim",
   unused_note: "A note is not used",
+  missed_outline: "An outline point is not covered",
   depended_on: "Later text rests on this, and it was not expected",
   thesis_jump: "Here the reader works out your thesis",
   ending_off_topic: "The ending leaves the opening's subject",
@@ -90,6 +103,7 @@ const ABOUT_WORDS: Partial<Record<EventKind, (words: string) => string>> = {
   unfamiliar_term: (words) => `The reader does not know ${words}`,
   surprisal_spike: (words) => `The reader did not expect ${words}`,
   ambiguous_reference: (words) => `${words} could stand for more than one thing`,
+  wrong_link: (words) => `${words} pulls against how these sentences relate`,
 };
 
 export const isAboutWords = (kind: EventKind): boolean => kind in ABOUT_WORDS;
@@ -125,3 +139,10 @@ export const TONE_AXES: { axis: string; label: string }[] = [
   { axis: "formality", label: "Formality" },
   { axis: "warmth", label: "Warmth" },
 ];
+
+/** The continuous signal profiles the line across the piece can show. */
+export const LINE_PROFILES: Record<string, { label: string; high: string; low: string }> = {
+  preparation: { label: "Preparation", high: "well-prepared", low: "unprepared jump" },
+  stance: { label: "Stance toward thesis", high: "supports thesis", low: "pulls against thesis" },
+  surprise: { label: "Surprise", high: "surprising", low: "predictable" },
+};

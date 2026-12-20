@@ -117,6 +117,9 @@ export interface LovmAssistant {
   step(direction: 1 | -1): boolean;
   showExpected: boolean;
   setShowExpected(show: boolean): void;
+  /** Which profile the line across the piece shows, or null for the reader's thread. */
+  lineProfile: string | null;
+  setLineProfile(profile: string | null): void;
   remarks: MarginRemarks;
   /** Put a rewrite in the sentence's place. Says why when it cannot. */
   acceptRewrite(sentence: number, original: string, rewrite: string): string | null;
@@ -162,6 +165,7 @@ export function useLovm({
   const [panelTakesFocus, setPanelTakesFocus] = useState(false);
   const [hovered, setHovered] = useState<number | null>(null);
   const [showExpected, setShowExpected] = useState(true);
+  const [lineProfile, setLineProfile] = useState<string | null>(null);
   const [showFailures, setShowFailures] = useState(false);
   const [only, setOnly] = useState<Badge | null>(null);
 
@@ -328,6 +332,8 @@ export function useLovm({
           step,
           showExpected,
           setShowExpected,
+          lineProfile,
+          setLineProfile,
           remarks,
           acceptRewrite,
         }

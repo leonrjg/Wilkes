@@ -2,7 +2,7 @@ import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from 
 import type { Text } from "@codemirror/state";
 import type { Verdict } from "../lib/lovm";
 import type { EditorAnalysis } from "../lib/lovm/analysis";
-import { BADGES, badgeLabel } from "../lib/lovm/labels";
+import { BADGES, LINE_PROFILES, badgeLabel } from "../lib/lovm/labels";
 
 interface Props {
   analysis: EditorAnalysis;
@@ -11,6 +11,8 @@ interface Props {
   verdicts: Verdict[];
   /** The sentence the caret is in. */
   current: number | null;
+  /** Optional continuous signal profile id from `analysis.profiles`. */
+  profile?: string | null;
   onHover(sentence: number | null): void;
   onGoTo(sentence: number): void;
   onExplain(sentence: number): void;
@@ -28,6 +30,14 @@ export function attentionLabel(value: number): string {
   return "following and interested";
 }
 
+export function profileValueLabel(profile: string | null, value: number): string {
+  if (!profile || !(profile in LINE_PROFILES)) return attentionLabel(value);
+  const { high, low } = LINE_PROFILES[profile];
+  if (value > 0.15) return high;
+  if (value < -0.15) return low;
+  return "neutral";
+}
+
 /**
  * The reader's line across the piece: it rises while they follow and falls
  * when they are lost, with a point at every sentence that has a mark. It is the
@@ -35,19 +45,21 @@ export function attentionLabel(value: number): string {
  * pointing at or choosing a place on it does so in the text. One control to
  * the keyboard, moved along like a slider.
  */
-export default function LovmLine({ analysis, doc, verdicts, current, onHover, onGoTo, onExplain }: Props) {
+export default function LovmLine({ analysis, doc, verdicts, current, profile = null, onHover, onGoTo, onExplain }: Props) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
   const clip = useId();
+  const activeProfile = profile && analysis.profiles?.[profile]?.length ? profile : null;
+  const source = activeProfile ? analysis.profiles![activeProfile] : analysis.line;
   const points = useMemo(() => {
     const badges = new Map(verdicts.map((verdict) => [verdict.sentence, verdict]));
     const spans = new Map(analysis.sentences.map((sentence) => [sentence.id, sentence.span]));
     const order = new Map(analysis.sentences.map((sentence, index) => [sentence.id, index]));
-    return analysis.line
+    return source
       .filter((point) => order.has(point.sentence))
       .sort((a, b) => order.get(a.sentence)! - order.get(b.sentence)!)
       .map((point) => ({ ...point, span: spans.get(point.sentence)!, verdict: badges.get(point.sentence) ?? null }));
-  }, [analysis, verdicts]);
+  }, [analysis, source, verdicts]);
 
   if (points.length === 0) return null;
 
@@ -66,7 +78,7 @@ export default function LovmLine({ analysis, doc, verdicts, current, onHover, on
     return [
       `Sentence ${index + 1} of ${points.length}`,
       verdict && badgeLabel(verdict.badge, verdict),
-      attentionLabel(value),
+      profileValueLabel(activeProfile, value),
     ].filter(Boolean).join(" · ");
   };
 

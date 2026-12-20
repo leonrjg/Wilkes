@@ -101,6 +101,13 @@ export default function LovmBrief({ session, brief }: { session: LovmSession; br
           </span>
         </label>
         <label className="block space-y-1">
+          <span className="text-[var(--text-main)]">Outline</span>
+          <textarea rows={4} placeholder="One point per line" {...field("outline")} />
+          <span className="block text-[10px] text-[var(--text-dim)]">
+            To find outline points the draft does not cover yet. Needs an embedding model.
+          </span>
+        </label>
+        <label className="block space-y-1">
           <span className="text-[var(--text-main)]">Who it is for</span>
           <input type="text" {...field("audience")} />
           <span className="block text-[10px] text-[var(--text-dim)]">
@@ -110,14 +117,10 @@ export default function LovmBrief({ session, brief }: { session: LovmSession; br
       </section>
       <section className="space-y-2.5">
         <h3 className={LOVM_HEADING}>For yourself</h3>
-        <p className="text-[10px] text-[var(--text-dim)]">Kept with the document. The reader does not use these.</p>
+        <p className="text-[10px] text-[var(--text-dim)]">Kept with the document. The reader does not use this yet.</p>
         <label className="block space-y-1">
           <span className="text-[var(--text-main)]">Tone</span>
           <input type="text" {...field("tone")} />
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[var(--text-main)]">Outline</span>
-          <textarea rows={4} placeholder="One point per line" {...field("outline")} />
         </label>
       </section>
       {error && <PaneError title="Could not save the brief" detail={error} action={{ label: "Try again", onClick: save }} />}

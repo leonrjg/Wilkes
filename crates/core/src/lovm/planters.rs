@@ -34,10 +34,14 @@ pub enum Plant {
     Register,
     /// A conclusion that argues the opposite.
     OppositeEnding,
+    /// Two consecutive body paragraphs merged without a break.
+    MergedParagraphs,
+    /// A body paragraph split in the middle into two.
+    SplitParagraph,
 }
 
 impl Plant {
-    pub const ALL: [Plant; 10] = [
+    pub const ALL: [Plant; 12] = [
         Plant::Unrelated,
         Plant::Tangent,
         Plant::SwappedWords,
@@ -48,6 +52,8 @@ impl Plant {
         Plant::Restatement,
         Plant::Register,
         Plant::OppositeEnding,
+        Plant::MergedParagraphs,
+        Plant::SplitParagraph,
     ];
 
     pub fn needs_generator(&self) -> bool {
@@ -230,6 +236,45 @@ impl Plant {
                 };
                 paragraphs[last] = ending;
                 Unit::Paragraph(last)
+            }
+            Plant::MergedParagraphs => {
+                // Merge paragraph `at` with the one after it; never swallow the
+                // conclusion, so step back if `at` is the last body paragraph.
+                let merge_at = if at + 1 < last { at } else { at.saturating_sub(1) };
+                if merge_at == 0 || merge_at + 1 >= last {
+                    return Ok(None);
+                }
+                let second = paragraphs.remove(merge_at + 1);
+                let first_sentence = parse(std::slice::from_ref(&second))
+                    .sentences
+                    .into_iter()
+                    .next()
+                    .map(|s| s.text);
+                let Some(first_sentence) = first_sentence else {
+                    return Ok(None);
+                };
+                paragraphs[merge_at] = format!("{} {second}", paragraphs[merge_at]);
+                return located(essay, paragraphs, merge_at, &first_sentence);
+            }
+            Plant::SplitParagraph => {
+                let parsed = parse(std::slice::from_ref(&paragraphs[at]));
+                if parsed.sentences.len() < 2 {
+                    return Ok(None);
+                }
+                let mid = parsed.sentences.len() / 2;
+                let left = parsed.sentences[..mid]
+                    .iter()
+                    .map(|s| s.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let right = parsed.sentences[mid..]
+                    .iter()
+                    .map(|s| s.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                paragraphs[at] = left;
+                paragraphs.insert(at + 1, right);
+                Unit::Paragraph(at + 1)
             }
         };
         Ok(Some(Planted {

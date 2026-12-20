@@ -412,7 +412,9 @@ impl Validator<'_> {
             .filter_map(|essay| {
                 let mut brief = brief_of(essay);
                 if with_notes {
-                    brief.notes = essay.notes.iter().map(|n| n.text.clone()).collect();
+                    let notes: Vec<String> = essay.notes.iter().map(|n| n.text.clone()).collect();
+                    brief.outline = notes.clone();
+                    brief.notes = notes;
                 }
                 signal
                     .applies(self.dependencies, &brief)
@@ -835,12 +837,14 @@ impl Validator<'_> {
             LabelledSet::Notes => essays
                 .map(|host| {
                     let mut subject = essay(host);
-                    subject.brief.notes = host
+                    let all: Vec<String> = host
                         .notes
                         .iter()
                         .map(|n| n.text.clone())
                         .chain(host.unused_notes.iter().cloned())
                         .collect();
+                    subject.brief.outline = all.clone();
+                    subject.brief.notes = all;
                     let used = host.notes.len();
                     (subject, Label::Notes { used })
                 })
@@ -850,6 +854,68 @@ impl Validator<'_> {
                 .collect(),
             LabelledSet::ThesisStatements => essays
                 .map(|host| (essay(host), Label::Paragraphs(vec![host.thesis_paragraph])))
+                .collect(),
+            LabelledSet::RelationsWrong => self
+                .sets
+                .relations
+                .iter()
+                .flat_map(|pair| {
+                    let all = super::wording::Relation::ALL;
+                    let idx = all.iter().position(|&r| r == pair.relation).unwrap_or(0);
+                    let wrong = all[(idx + 1) % all.len()];
+                    [
+                        (pair.relation.connective(), false),
+                        (wrong.connective(), true),
+                    ]
+                    .map(|(conn, is_wrong)| {
+                        let text = format!("{} {conn} {}", pair.first, pair.second);
+                        (
+                            plain("relation", &text),
+                            Label::Text {
+                                label: is_wrong,
+                                silent: Some(f64::MIN),
+                            },
+                        )
+                    })
+                })
+                .collect(),
+            LabelledSet::RelationsMissing => self
+                .sets
+                .relations
+                .iter()
+                .map(|pair| {
+                    // Capitalise the second clause as a standalone sentence.
+                    let mut chars = pair.second.chars();
+                    let second = match chars.next() {
+                        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                        None => String::new(),
+                    };
+                    let text = format!("{} {second}", pair.first);
+                    let is_contrast = pair.relation == super::wording::Relation::Contrast;
+                    (
+                        plain("relation", &text),
+                        Label::Text {
+                            label: is_contrast,
+                            silent: Some(f64::MIN),
+                        },
+                    )
+                })
+                .collect(),
+            LabelledSet::Stance => self
+                .sets
+                .stances
+                .iter()
+                .map(|item| {
+                    let mut subject = plain(&item.group, &item.text);
+                    subject.brief.thesis = item.thesis.clone();
+                    (
+                        subject,
+                        Label::Text {
+                            label: !item.supports,
+                            silent: None,
+                        },
+                    )
+                })
                 .collect(),
         }
     }
@@ -874,7 +940,7 @@ impl Validator<'_> {
                 }
                 Label::Notes { used } => {
                     items.extend(scores.iter().filter_map(|(unit, score)| match unit {
-                        Unit::Note(index) => Some((*score, *index >= used)),
+                        Unit::Note(index) | Unit::Outline(index) => Some((*score, *index >= used)),
                         _ => None,
                     }))
                 }

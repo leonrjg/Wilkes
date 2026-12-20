@@ -275,12 +275,14 @@ class TransformersReader(Reader):
         import torch
 
         logprobs = torch.log_softmax(logits, dim=-1)
+        probs = logprobs.exp()
+        entropy = -torch.where(probs > 0, probs * logprobs, torch.zeros_like(logprobs)).sum(dim=-1)
         chosen = logprobs.gather(1, torch.tensor(targets, device=logprobs.device)[:, None])[:, 0]
         values, indices = logprobs.topk(MAX_ALTERNATIVES, dim=-1)
         return [
-            TokenRecord(float(value), list(zip(row_ids, row_values)))
-            for value, row_ids, row_values in zip(
-                chosen.tolist(), indices.tolist(), values.tolist()
+            TokenRecord(float(value), list(zip(row_ids, row_values)), float(ent))
+            for value, row_ids, row_values, ent in zip(
+                chosen.tolist(), indices.tolist(), values.tolist(), entropy.tolist()
             )
         ]
 

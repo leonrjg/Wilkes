@@ -40,6 +40,14 @@ function relocate(analysis: Analysis, mapSpan: SpanMap, mapPosition: (position: 
       (event.sentence === null || sentenceIds.has(event.sentence))
       && (event.paragraph === null || paragraphIds.has(event.paragraph)))
     .map((event) => ({ ...event, related: event.related && mapSpan(event.related) }));
+  const profiles = analysis.profiles
+    ? Object.fromEntries(
+      Object.entries(analysis.profiles).map(([key, points]) => [
+        key,
+        points.filter((point) => sentenceIds.has(point.sentence)),
+      ]),
+    )
+    : undefined;
   return {
     ...analysis,
     positions: "editor",
@@ -51,6 +59,7 @@ function relocate(analysis: Analysis, mapSpan: SpanMap, mapPosition: (position: 
       .filter((state) => paragraphIds.has(state.paragraph))
       .map((state) => relocateState(state, mapSpan, mapPosition)),
     line: analysis.line.filter((point) => sentenceIds.has(point.sentence)),
+    profiles,
     expected: analysis.expected && { ...analysis.expected, position: mapPosition(analysis.expected.position) },
   };
 }
@@ -154,6 +163,17 @@ export function editedSentences(sentences: SentenceUnit[], changes: ChangeDesc):
 }
 
 // ── Reading an analysis ──────────────────────────────────────────────────────
+
+/** Document-level events not anchored to one sentence or paragraph (unused notes,
+ *  missed outline points). */
+export function documentEvents(analysis: Analysis, showTentative: boolean): ReaderEvent[] {
+  return analysis.events.filter(
+    (event) =>
+      event.sentence === null
+      && event.paragraph === null
+      && (showTentative || !event.tentative),
+  );
+}
 
 /** The verdicts the writer is shown: not dismissed, and not tentative unless
  *  tentative ones are switched on. In document order. */

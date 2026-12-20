@@ -53,6 +53,7 @@ impl Reader for FlatReader {
                 start: i,
                 end: i + 1,
                 logprob: -1.0,
+                entropy: Some(1.0),
                 alternatives: Vec::new(),
             })
             .collect();

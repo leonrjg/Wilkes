@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, X } from "react-feather";
 import type { Lens, LensAvailability } from "../lib/lovm";
-import { LENS_OBSTACLES, TONE_AXES } from "../lib/lovm/labels";
+import { LENS_OBSTACLES, LINE_PROFILES, TONE_AXES } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
 import type { LovmAssistant } from "../hooks/useLovm";
 import LovmLine from "./LovmLine";
@@ -139,6 +139,7 @@ export default function LovmBar({ assistant }: { assistant: LovmAssistant }) {
                 doc={snapshot.doc}
                 verdicts={verdicts}
                 current={current?.id ?? null}
+                profile={assistant.lineProfile}
                 onHover={assistant.setHovered}
                 onGoTo={assistant.goToSentence}
                 onExplain={(sentence) => {
@@ -269,6 +270,40 @@ function ViewMenu({ assistant, onReadClosely }: { assistant: LovmAssistant; onRe
             )}
             <Toggle label="What the reader expects next" checked={assistant.showExpected} onChange={assistant.setShowExpected} />
           </fieldset>
+          {analysis && (
+            <fieldset className="space-y-1.5">
+              <legend className={`mb-1 ${LOVM_HEADING}`}>Line across the piece</legend>
+              <label className="flex cursor-pointer items-center gap-2 text-[var(--text-main)]">
+                <input
+                  type="radio"
+                  name="lovm-line-profile"
+                  checked={assistant.lineProfile === null}
+                  onChange={() => assistant.setLineProfile(null)}
+                  className="h-3 w-3 shrink-0 accent-[var(--accent-blue)]"
+                />
+                Reader&apos;s thread
+              </label>
+              {Object.entries(LINE_PROFILES).map(([id, { label }]) => {
+                const ready = Boolean(analysis.profiles?.[id]?.length);
+                return (
+                  <label
+                    key={id}
+                    className={`flex items-center gap-2 ${ready ? "cursor-pointer text-[var(--text-main)]" : "text-[var(--text-dim)]"}`}
+                  >
+                    <input
+                      type="radio"
+                      name="lovm-line-profile"
+                      checked={assistant.lineProfile === id}
+                      disabled={!ready}
+                      onChange={() => assistant.setLineProfile(id)}
+                      className="h-3 w-3 shrink-0 accent-[var(--accent-blue)]"
+                    />
+                    {label}
+                  </label>
+                );
+              })}
+            </fieldset>
+          )}
           {analysis && (
             <fieldset className="space-y-1.5">
               <legend className={`mb-1 ${LOVM_HEADING}`}>Tint the text by</legend>

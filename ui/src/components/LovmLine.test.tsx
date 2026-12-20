@@ -57,4 +57,26 @@ describe("LovmLine", () => {
   it("says so when the caret is in none of them", () => {
     expect(mount(null).line).toHaveAttribute("aria-valuetext", "The caret is outside the sentences read");
   });
+
+  it("shows continuous signal profiles when one is selected", () => {
+    const withProfiles = {
+      ...analysis,
+      profiles: {
+        preparation: SENTENCES.map((_, id) => ({ sentence: id, value: id === 1 ? -0.7 : 0.6 })),
+      },
+    } as EditorAnalysis;
+    const handlers = { onHover: vi.fn(), onGoTo: vi.fn(), onExplain: vi.fn() };
+    render(
+      <LovmLine
+        analysis={withProfiles}
+        doc={doc}
+        verdicts={withProfiles.verdicts}
+        current={1}
+        profile="preparation"
+        {...handlers}
+      />,
+    );
+    const line = screen.getByRole("slider", { name: "Reader's line across the document" });
+    expect(line).toHaveAttribute("aria-valuetext", "Sentence 2 of 5 · Stumble · unprepared jump");
+  });
 });

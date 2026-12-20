@@ -98,9 +98,9 @@ pub(super) fn place(document: &Document, unit: Unit, within: Option<Span>) -> Op
             sentence: None,
             paragraph: Some(p.id),
         }),
-        // A note has no place in the draft. Its event stands at the end, where
-        // something could still be written about it.
-        Unit::Note(_) | Unit::Document => Some(Place {
+        // A note or outline point has no place in the draft. Its event stands
+        // at the end, where something could still be written about it.
+        Unit::Note(_) | Unit::Outline(_) | Unit::Document => Some(Place {
             span: Span::new(document.len(), document.len()),
             sentence: None,
             paragraph: None,
@@ -135,6 +135,7 @@ fn is_provisional(kind: EventKind) -> bool {
             | EventKind::UnusedParagraph
             | EventKind::DependedOn
             | EventKind::UnusedNote
+            | EventKind::MissedOutline
             | EventKind::EndingOffTopic
             | EventKind::EndingDisagrees
     )
@@ -144,7 +145,10 @@ fn is_provisional(kind: EventKind) -> bool {
 fn is_per_detail(kind: EventKind) -> bool {
     matches!(
         kind,
-        EventKind::UnfamiliarTerm | EventKind::AmbiguousReference | EventKind::UnusedNote
+        EventKind::UnfamiliarTerm
+            | EventKind::AmbiguousReference
+            | EventKind::UnusedNote
+            | EventKind::MissedOutline
     )
 }
 

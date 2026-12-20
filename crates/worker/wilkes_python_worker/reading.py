@@ -259,6 +259,7 @@ class Checkpoints:
 class TokenRecord:
     logprob: float
     alternatives: List[Tuple[int, float]]
+    entropy: float = 0.0
 
 
 @dataclass
@@ -590,6 +591,7 @@ class Reader:
                 "start": max(start, base) - base,
                 "end": end - base,
                 "logprob": record.logprob,
+                "entropy": record.entropy,
                 "alternatives": [
                     {"text": self.token_text(token), "logprob": logprob}
                     for token, logprob in record.alternatives[:alternatives]
