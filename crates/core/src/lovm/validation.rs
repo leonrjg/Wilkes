@@ -1,8 +1,10 @@
 //! Putting every signal to the test on one configuration, and the tier each
 //! one earns there.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,15 +14,16 @@ use super::events::{Calibration, Calibrations};
 use super::fitting::Evidence;
 use super::planters::{brief_of, Plant, Planted, Soil, PER_HOST};
 use super::reference::{Essay, LabelledSet, ReferenceSets, StatementKind};
-use super::segment::{Document, IdSource};
+use super::segment::{content_key, Document, IdSource};
 use super::signals::{
-    claim_coverage, registry, Cache, Concept, Dependencies, Need, Pass, Scored, Signal, Trial, Unit,
+    claim_coverage, registry, Cache, Concept, Dependencies, Need, Pass, Signal, Trial, Unit,
 };
 use super::statistics::{
     mean_and_spread, pooled, quantile, share, tier, within_documents, Estimate,
 };
 use super::types::{Brief, Metric, SignalReport, SignalStatus, SignalUnit, Tier};
 use crate::generate::tasks::draft_review::{check_claim, Support};
+use crate::read::is_cancelled;
 use crate::read::store::{read_json, write_json};
 
 /// Share of sound units a signal may wrongly fire on.
@@ -100,6 +103,112 @@ pub fn load(dir: &Path, configuration: &Configuration) -> anyhow::Result<Option<
 
 pub fn save(dir: &Path, validation: &Validation) -> anyhow::Result<()> {
     write_json(&validation_path(dir, &validation.configuration), validation)
+}
+
+/// How often the scores of a running validation are put on disk: what a crash
+/// can lose of it. A cancelled or failed run saves what it has.
+const SAVE_EVERY: Duration = Duration::from_secs(10);
+
+#[derive(Default, Serialize, Deserialize)]
+struct Scores {
+    reference_version: u32,
+    /// By signal, text and brief: see [`Subject::key`].
+    scores: BTreeMap<String, Vec<(Unit, f64)>>,
+}
+
+/// The scores of a validation that has not ended. Kept on disk, so that one
+/// that was stopped goes on from there instead of starting over.
+#[derive(Default)]
+pub struct Measured {
+    held: Scores,
+    /// Signals that failed in this run, and why. Not kept: the next run tries
+    /// them again.
+    failed: HashMap<&'static str, String>,
+    /// `None` keeps nothing on disk.
+    path: Option<PathBuf>,
+    /// When what is on disk was last brought up to date, while it is not.
+    stale_since: Option<Instant>,
+}
+
+impl Measured {
+    /// What an earlier run on this configuration left, if it was stopped.
+    pub fn resume(dir: &Path, configuration: &Configuration, version: u32) -> anyhow::Result<Self> {
+        let path = dir
+            .join("validation")
+            .join(format!("{}.partial.json", configuration.id()));
+        let stored: Option<Scores> = read_json(&path)?;
+        Ok(Self {
+            held: stored
+                .filter(|s| s.reference_version == version)
+                .unwrap_or_else(|| Scores {
+                    reference_version: version,
+                    ..Scores::default()
+                }),
+            path: Some(path),
+            ..Self::default()
+        })
+    }
+
+    fn keep(&mut self, key: String, scores: Vec<(Unit, f64)>) {
+        self.held.scores.insert(key, scores);
+        self.stale_since.get_or_insert_with(Instant::now);
+    }
+
+    fn save(&mut self) -> anyhow::Result<()> {
+        if let Some(path) = self.path.as_ref().filter(|_| self.stale_since.is_some()) {
+            write_json(path, &self.held)?;
+        }
+        self.stale_since = None;
+        Ok(())
+    }
+
+    /// The run ended and its grades are stored: the next one starts over.
+    pub fn discard(self) -> anyhow::Result<()> {
+        match self.path.map(std::fs::remove_file) {
+            Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// One text a signal is run on.
+#[derive(Clone)]
+struct Subject {
+    /// Names the reading it extends: texts made of one essay share most of it.
+    host: String,
+    document: Document,
+    brief: Brief,
+}
+
+impl Subject {
+    fn of(planted: &Planted) -> Self {
+        Self {
+            host: planted.host.clone(),
+            document: planted.document.clone(),
+            brief: planted.brief.clone(),
+        }
+    }
+
+    /// Everything a score depends on beside the configuration.
+    fn key(&self, signal: &Signal) -> anyhow::Result<String> {
+        Ok(format!(
+            "{}:{}:{}",
+            signal.id,
+            content_key(&self.document.text),
+            content_key(&serde_json::to_string(&self.brief)?)
+        ))
+    }
+}
+
+/// How the scores of a labelled text become items to grade by.
+enum Label {
+    /// The highest of them stands for the text. `silent` does for a text that
+    /// was given none, which is otherwise left out.
+    Text { label: bool, silent: Option<f64> },
+    /// Each note's own, past the first `used` being the ones that are not.
+    Notes { used: usize },
+    /// Each paragraph's own, these being the ones that are it.
+    Paragraphs(Vec<usize>),
 }
 
 /// The writer's usual, by signal id: mean and spread over their own documents.
@@ -244,49 +353,181 @@ pub struct Validator<'a> {
     pub evidences: Evidences<'a>,
     pub cache: &'a Cache,
     pub cancel: &'a CancellationToken,
+    pub measured: RefCell<Measured>,
 }
 
 impl Validator<'_> {
+    /// What `signal` gives each unit of `subject`, computed once in a run and
+    /// in those it goes on from.
     fn scores(
         &self,
-        signal: &Signal,
-        document: &Document,
-        brief: &Brief,
-        host: &str,
-    ) -> anyhow::Result<Vec<Scored>> {
-        (signal.compute)(&Pass {
-            document,
-            brief,
+        signal: &'static Signal,
+        subject: &Subject,
+    ) -> anyhow::Result<Vec<(Unit, f64)>> {
+        let key = subject.key(signal)?;
+        if let Some(known) = self.measured.borrow().held.scores.get(&key) {
+            return Ok(known.clone());
+        }
+        if let Some(why) = self.measured.borrow().failed.get(signal.id) {
+            anyhow::bail!("{why}");
+        }
+        let scores: Vec<(Unit, f64)> = (signal.compute)(&Pass {
+            document: &subject.document,
+            brief: &subject.brief,
             dependencies: self.dependencies,
             cache: self.cache,
             cancel: self.cancel,
-            reading: Some(host),
-        })
+            reading: Some(&subject.host),
+        })?
+        .iter()
+        .map(|s| (s.unit, s.score))
+        .collect();
+        anyhow::ensure!(
+            scores.iter().all(|(_, score)| score.is_finite()),
+            "a score on {} is not a number",
+            subject.host
+        );
+        self.measured.borrow_mut().keep(key, scores.clone());
+        Ok(scores)
+    }
+
+    /// The hosts as written, under the briefs `signal` can be run with.
+    fn written(&self, signal: &Signal, with_notes: bool) -> Vec<Subject> {
+        self.hosts
+            .iter()
+            .filter_map(|essay| {
+                let mut brief = brief_of(essay);
+                if with_notes {
+                    brief.notes = essay.notes.iter().map(|n| n.text.clone()).collect();
+                }
+                signal
+                    .applies(self.dependencies, &brief)
+                    .then(|| Subject {
+                        host: essay.id.clone(),
+                        document: parse(&essay.text()),
+                        brief,
+                    })
+            })
+            .collect()
+    }
+
+    /// Every text grading `signal` will ask its scores of.
+    fn subjects(
+        &self,
+        signal: &Signal,
+        texts: &mut PlantedTexts,
+    ) -> anyhow::Result<Vec<Subject>> {
+        let mut planted = |plants: &[Plant]| -> anyhow::Result<Vec<Subject>> {
+            let mut found = Vec::new();
+            for plant in plants {
+                let made = texts.of(*plant, self.hosts, self.dependencies, self.cancel)?;
+                found.extend(made.iter().map(Subject::of));
+            }
+            Ok(found)
+        };
+        let mut found = match signal.trial {
+            Trial::HeldOut(_) | Trial::HeldOutStatements(_) => Vec::new(),
+            Trial::Labelled(set) => self
+                .labelled_texts(set)
+                .into_iter()
+                .map(|(subject, _)| subject)
+                .collect(),
+            Trial::Planted(plants) | Trial::Shuns(plants) => planted(plants)?,
+            Trial::Contrast(plant) => {
+                let mut both = self.written(signal, false);
+                both.extend(planted(&[plant])?);
+                both
+            }
+        };
+        // What its threshold is set on.
+        found.extend(self.written(signal, true));
+        Ok(found)
+    }
+
+    /// Run `signals` over everything they are graded on, one text at a time and
+    /// the texts of one host together: that is what lets the reader go on from
+    /// what it has read. Taken signal by signal, every text is read afresh for
+    /// each. A signal that fails is left for [`Self::grade`] to say why.
+    pub fn measure(
+        &self,
+        signals: &[&'static Signal],
+        texts: &mut PlantedTexts,
+        progress: &mut dyn FnMut(&str, usize, usize),
+    ) -> anyhow::Result<()> {
+        let outcome = self.measure_all(signals, texts, progress);
+        self.measured.borrow_mut().save()?;
+        outcome
+    }
+
+    fn measure_all(
+        &self,
+        signals: &[&'static Signal],
+        texts: &mut PlantedTexts,
+        progress: &mut dyn FnMut(&str, usize, usize),
+    ) -> anyhow::Result<()> {
+        // Each text with what is asked of it: a signal, under a brief.
+        let mut hosts: Vec<String> = Vec::new();
+        let mut asked: Vec<Vec<(&'static Signal, Subject)>> = Vec::new();
+        let mut places: HashMap<(String, String), usize> = HashMap::new();
+        for &signal in signals {
+            let subjects = match self.subjects(signal, texts) {
+                Ok(subjects) => subjects,
+                Err(error) if is_cancelled(&error) => return Err(error),
+                Err(error) => {
+                    tracing::warn!(signal = signal.id, "no texts to measure it on: {error:#}");
+                    continue;
+                }
+            };
+            for subject in subjects {
+                if !hosts.contains(&subject.host) {
+                    hosts.push(subject.host.clone());
+                }
+                let place = (subject.host.clone(), subject.document.text.clone());
+                let at = *places.entry(place).or_insert_with(|| {
+                    asked.push(Vec::new());
+                    asked.len() - 1
+                });
+                asked[at].push((signal, subject));
+            }
+        }
+        asked.sort_by_key(|asked| hosts.iter().position(|host| *host == asked[0].1.host));
+        for (done, text) in asked.iter().enumerate() {
+            progress(&text[0].1.host, done, asked.len());
+            for (signal, subject) in text {
+                if self.cancel.is_cancelled() {
+                    return Err(crate::read::ReadCancelled.into());
+                }
+                match self.scores(signal, subject) {
+                    Ok(_) => {}
+                    Err(error) if is_cancelled(&error) => return Err(error),
+                    Err(error) => {
+                        let mut measured = self.measured.borrow_mut();
+                        if !measured.failed.contains_key(signal.id) {
+                            tracing::warn!(signal = signal.id, "not measured: {error:#}");
+                            measured.failed.insert(signal.id, format!("{error:#}"));
+                        }
+                    }
+                }
+            }
+            let mut measured = self.measured.borrow_mut();
+            if measured.stale_since.is_some_and(|since| since.elapsed() >= SAVE_EVERY) {
+                measured.save()?;
+            }
+        }
+        Ok(())
     }
 
     /// The score that sound text stays under, from the hosts as written.
-    fn threshold(&self, signal: &Signal) -> anyhow::Result<Option<f64>> {
+    fn threshold(&self, signal: &'static Signal) -> anyhow::Result<Option<f64>> {
         let mut values = Vec::new();
-        for essay in self.hosts {
-            let brief = Brief {
-                notes: essay.notes.iter().map(|n| n.text.clone()).collect(),
-                ..brief_of(essay)
-            };
-            if !signal.applies(self.dependencies, &brief) {
-                continue;
-            }
-            let document = parse(&essay.text());
-            values.extend(
-                self.scores(signal, &document, &brief, &essay.id)?
-                    .iter()
-                    .map(|s| s.score),
-            );
+        for subject in self.written(signal, true) {
+            values.extend(self.scores(signal, &subject)?.iter().map(|(_, score)| *score));
         }
         Ok(quantile(&values, SOUND))
     }
 
     /// Grade one signal. `Err` means it could not be graded here.
-    pub fn grade(&self, signal: &Signal, planted: &mut PlantedTexts) -> anyhow::Result<Grade> {
+    pub fn grade(&self, signal: &'static Signal, planted: &mut PlantedTexts) -> anyhow::Result<Grade> {
         let metric = metric_of(signal);
         let (estimate, documents, chance) = match signal.trial {
             Trial::HeldOut(concept) => self.held_out(signal, concept, None)?,
@@ -337,7 +578,7 @@ impl Validator<'_> {
 
     fn planted(
         &self,
-        signal: &Signal,
+        signal: &'static Signal,
         plants: &[Plant],
         sign: f64,
         metric: Metric,
@@ -349,13 +590,12 @@ impl Validator<'_> {
         for plant in plants {
             let mut ranked: Vec<Vec<(f64, bool)>> = Vec::new();
             for document in texts.of(*plant, self.hosts, self.dependencies, self.cancel)? {
-                let scores =
-                    self.scores(signal, &document.document, &document.brief, &document.host)?;
+                let scores = self.scores(signal, &Subject::of(document))?;
                 // A planted unit the signal has no score for is one it missed.
-                let found = scores.iter().any(|s| s.unit == document.unit);
+                let found = scores.iter().any(|(unit, _)| *unit == document.unit);
                 let mut units: Vec<(f64, bool)> = scores
                     .iter()
-                    .map(|s| (sign * s.score, s.unit == document.unit))
+                    .map(|(unit, score)| (sign * score, *unit == document.unit))
                     .collect();
                 if !found {
                     units.push((f64::MIN, true));
@@ -382,52 +622,20 @@ impl Validator<'_> {
     /// Each host as written, and with the flaw.
     fn contrast(
         &self,
-        signal: &Signal,
+        signal: &'static Signal,
         plant: Plant,
         texts: &mut PlantedTexts,
     ) -> anyhow::Result<Vec<(f64, bool)>> {
         let mut items = Vec::new();
-        for essay in self.hosts {
-            let brief = brief_of(essay);
-            if !signal.applies(self.dependencies, &brief) {
-                continue;
-            }
-            let scores = self.scores(signal, &parse(&essay.text()), &brief, &essay.id)?;
-            items.extend(scores.iter().map(|s| (s.score, false)));
+        for subject in self.written(signal, false) {
+            let scores = self.scores(signal, &subject)?;
+            items.extend(scores.iter().map(|(_, score)| (*score, false)));
         }
         for flawed in texts.of(plant, self.hosts, self.dependencies, self.cancel)? {
-            let scores = self.scores(signal, &flawed.document, &flawed.brief, &flawed.host)?;
-            items.extend(scores.iter().map(|s| (s.score, true)));
+            let scores = self.scores(signal, &Subject::of(flawed))?;
+            items.extend(scores.iter().map(|(_, score)| (*score, true)));
         }
         Ok(items)
-    }
-
-    /// A short piece that announces something and delivers all of it, or only
-    /// the first.
-    fn promises(&self, signal: &Signal, items: &mut Vec<(f64, bool)>) -> anyhow::Result<()> {
-        for essay in &self.sets.essays {
-            for enumeration in &essay.enumerations {
-                for all in [true, false] {
-                    let given = if all { enumeration.items.len() } else { 1 };
-                    let text = [
-                        essay.paragraphs[0].clone(),
-                        format!(
-                            "{} {}",
-                            enumeration.promise,
-                            enumeration.items[..given].join(" ")
-                        ),
-                        essay.paragraphs[essay.paragraphs.len() - 2].clone(),
-                        essay.paragraphs[essay.paragraphs.len() - 1].clone(),
-                    ]
-                    .join("\n\n");
-                    let scores =
-                        self.scores(signal, &parse(&text), &Brief::default(), "promise")?;
-                    let best = scores.iter().map(|s| s.score).fold(0.0, f64::max);
-                    items.push((best, all));
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Each noted paragraph put to the generator with its own note, and with
@@ -465,62 +673,127 @@ impl Validator<'_> {
         Ok(())
     }
 
-    fn labelled(&self, signal: &Signal, set: LabelledSet) -> anyhow::Result<Vec<(f64, bool)>> {
-        let highest = |scores: &[Scored]| scores.iter().map(|s| s.score).reduce(f64::max);
+    /// The texts of a labelled set a signal is run on, none for those whose
+    /// trial is not a run of the signal.
+    fn labelled_texts(&self, set: LabelledSet) -> Vec<(Subject, Label)> {
+        // With a brief of nothing: these are no essay's.
+        let plain = |host: &str, text: &str| Subject {
+            host: host.to_string(),
+            document: parse(text),
+            brief: Brief::default(),
+        };
+        let essay = |essay: &Essay| Subject {
+            host: essay.id.clone(),
+            document: parse(&essay.text()),
+            brief: brief_of(essay),
+        };
+        let essays = self.sets.essays.iter();
+        match set {
+            LabelledSet::Coverage | LabelledSet::Claims => Vec::new(),
+            LabelledSet::References => self
+                .sets
+                .references
+                .iter()
+                .map(|item| {
+                    let label = Label::Text {
+                        label: item.ambiguous,
+                        // A pronoun the signal found no rivals for is one it
+                        // calls clear.
+                        silent: Some(f64::MIN),
+                    };
+                    (plain("item", &item.text), label)
+                })
+                .collect(),
+            LabelledSet::Audiences => self
+                .sets
+                .explanations
+                .iter()
+                .map(|item| {
+                    let label = Label::Text {
+                        label: item.audience == "expert",
+                        silent: None,
+                    };
+                    (plain("item", &item.text), label)
+                })
+                .collect(),
+            // A short piece that announces something and delivers all of it, or
+            // only the first.
+            LabelledSet::Promises => essays
+                .flat_map(|essay| essay.enumerations.iter().map(move |e| (essay, e)))
+                .flat_map(|(essay, announced)| {
+                    let count = essay.paragraphs.len();
+                    [true, false].map(|all| {
+                        let given = if all { announced.items.len() } else { 1 };
+                        let text = [
+                            essay.paragraphs[0].clone(),
+                            format!(
+                                "{} {}",
+                                announced.promise,
+                                announced.items[..given].join(" ")
+                            ),
+                            essay.paragraphs[count - 2].clone(),
+                            essay.paragraphs[count - 1].clone(),
+                        ]
+                        .join("\n\n");
+                        let label = Label::Text {
+                            label: all,
+                            silent: Some(0.0),
+                        };
+                        (plain("promise", &text), label)
+                    })
+                })
+                .collect(),
+            LabelledSet::Notes => essays
+                .map(|host| {
+                    let mut subject = essay(host);
+                    subject.brief.notes = host
+                        .notes
+                        .iter()
+                        .map(|n| n.text.clone())
+                        .chain(host.unused_notes.iter().cloned())
+                        .collect();
+                    let used = host.notes.len();
+                    (subject, Label::Notes { used })
+                })
+                .collect(),
+            LabelledSet::Sections => essays
+                .map(|host| (essay(host), Label::Paragraphs(host.sections.clone())))
+                .collect(),
+            LabelledSet::ThesisStatements => essays
+                .map(|host| (essay(host), Label::Paragraphs(vec![host.thesis_paragraph])))
+                .collect(),
+        }
+    }
+
+    fn labelled(
+        &self,
+        signal: &'static Signal,
+        set: LabelledSet,
+    ) -> anyhow::Result<Vec<(f64, bool)>> {
         let mut items = Vec::new();
         match set {
-            LabelledSet::References => {
-                for item in &self.sets.references {
-                    let document = parse(&item.text);
-                    let scores = self.scores(signal, &document, &Brief::default(), "item")?;
-                    // A pronoun the signal found no rivals for is one it calls
-                    // clear.
-                    items.push((highest(&scores).unwrap_or(f64::MIN), item.ambiguous));
-                }
-            }
-            LabelledSet::Audiences => {
-                for item in &self.sets.explanations {
-                    let document = parse(&item.text);
-                    let scores = self.scores(signal, &document, &Brief::default(), "item")?;
-                    if let Some(score) = highest(&scores) {
-                        items.push((score, item.audience == "expert"));
-                    }
-                }
-            }
-            LabelledSet::Notes => {
-                for essay in &self.sets.essays {
-                    let used = essay.notes.len();
-                    let brief = Brief {
-                        notes: essay
-                            .notes
-                            .iter()
-                            .map(|n| n.text.clone())
-                            .chain(essay.unused_notes.iter().cloned())
-                            .collect(),
-                        ..brief_of(essay)
-                    };
-                    for scored in self.scores(signal, &parse(&essay.text()), &brief, &essay.id)? {
-                        if let Unit::Note(index) = scored.unit {
-                            items.push((scored.score, index >= used));
-                        }
-                    }
-                }
-            }
             LabelledSet::Coverage => self.coverage(&mut items)?,
-            LabelledSet::Promises => self.promises(signal, &mut items)?,
             LabelledSet::Claims => self.claims(&mut items)?,
-            LabelledSet::Sections | LabelledSet::ThesisStatements => {
-                for essay in &self.sets.essays {
-                    let document = parse(&essay.text());
-                    for scored in self.scores(signal, &document, &brief_of(essay), &essay.id)? {
-                        if let Unit::Paragraph(index) = scored.unit {
-                            let label = match set {
-                                LabelledSet::Sections => essay.sections.contains(&index),
-                                _ => essay.thesis_paragraph == index,
-                            };
-                            items.push((scored.score, label));
-                        }
-                    }
+            _ => {}
+        }
+        for (subject, label) in self.labelled_texts(set) {
+            let scores = self.scores(signal, &subject)?;
+            match label {
+                Label::Text { label, silent } => {
+                    let highest = scores.iter().map(|(_, score)| *score).reduce(f64::max);
+                    items.extend(highest.or(silent).map(|score| (score, label)));
+                }
+                Label::Notes { used } => {
+                    items.extend(scores.iter().filter_map(|(unit, score)| match unit {
+                        Unit::Note(index) => Some((*score, *index >= used)),
+                        _ => None,
+                    }))
+                }
+                Label::Paragraphs(wanted) => {
+                    items.extend(scores.iter().filter_map(|(unit, score)| match unit {
+                        Unit::Paragraph(index) => Some((*score, wanted.contains(index))),
+                        _ => None,
+                    }))
                 }
             }
         }
@@ -579,19 +852,27 @@ impl Validator<'_> {
             key,
             ..Baseline::default()
         };
-        let brief = Brief::default();
-        for signal in registry().filter(|s| s.applies(self.dependencies, &brief)) {
-            let mut values = Vec::new();
-            for essay in writer {
-                let document = parse(&essay.text());
-                values.extend(
-                    self.scores(signal, &document, &brief, &essay.id)?
-                        .iter()
-                        .map(|s| s.score),
-                );
-            }
+        let mut values: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+        for essay in writer {
+            let subject = Subject {
+                host: essay.id.clone(),
+                document: parse(&essay.text()),
+                brief: Brief::default(),
+            };
+            let outcome = registry()
+                .filter(|s| s.applies(self.dependencies, &subject.brief))
+                .try_for_each(|signal| {
+                    let scores = self.scores(signal, &subject)?;
+                    let own = values.entry(signal.id).or_default();
+                    own.extend(scores.iter().map(|(_, score)| *score));
+                    anyhow::Ok(())
+                });
+            self.measured.borrow_mut().save()?;
+            outcome?;
+        }
+        for (signal, values) in values {
             if let Some(usual) = mean_and_spread(&values) {
-                baseline.signals.insert(signal.id.to_string(), usual);
+                baseline.signals.insert(signal.to_string(), usual);
             }
         }
         Ok(baseline)
@@ -716,6 +997,7 @@ mod tests {
             },
             cache: &cache,
             cancel,
+            measured: Default::default(),
         }
         .grade(signal(id).unwrap(), &mut PlantedTexts::default())
     }
@@ -785,6 +1067,104 @@ mod tests {
         cancel.cancel();
         let error = grade("flow", &with_words(), &cancel).unwrap_err();
         assert!(crate::read::is_cancelled(&error));
+    }
+
+    /// Withdraws the run once it has been asked for `left` batches.
+    struct Stopping {
+        left: std::sync::atomic::AtomicUsize,
+        cancel: CancellationToken,
+    }
+
+    impl Embedder for Stopping {
+        fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+            use std::sync::atomic::Ordering::SeqCst;
+            if self.left.fetch_sub(1, SeqCst) == 1 {
+                self.cancel.cancel();
+            }
+            WordEmbedder.embed(texts)
+        }
+        fn model_id(&self) -> &str {
+            WordEmbedder.model_id()
+        }
+        fn dimension(&self) -> usize {
+            WordEmbedder.dimension()
+        }
+        fn engine(&self) -> EmbeddingEngine {
+            WordEmbedder.engine()
+        }
+        fn embedding_space_identity(&self) -> EmbeddingSpaceIdentity {
+            WordEmbedder.embedding_space_identity()
+        }
+    }
+
+    #[test]
+    fn a_stopped_validation_goes_on_where_it_was_and_grades_the_same() {
+        let sets = super::super::reference::sets();
+        let dir = tempfile::tempdir().unwrap();
+        let none = HashMap::new();
+        let signals: Vec<&'static Signal> = ["flow", "structure", "coverage.note", "ending.topic"]
+            .map(|id| signal(id).unwrap())
+            .to_vec();
+        // How far each run got, whether it ended, and its grades if so.
+        let run = |dependencies: &Dependencies, cancel: &CancellationToken| {
+            let cache = Cache::default();
+            let configuration = Configuration::of(dependencies, None);
+            let validator = Validator {
+                sets,
+                hosts: &sets.essays,
+                dependencies,
+                evidences: Evidences {
+                    readouts: &none,
+                    bindings: &none,
+                },
+                cache: &cache,
+                cancel,
+                measured: RefCell::new(
+                    Measured::resume(dir.path(), &configuration, sets.version).unwrap(),
+                ),
+            };
+            let before = validator.measured.borrow().held.scores.len();
+            let mut texts = PlantedTexts::default();
+            let mut hosts = Vec::new();
+            let outcome = validator.measure(&signals, &mut texts, &mut |host, _, _| {
+                hosts.push(host.to_string())
+            });
+            let after = validator.measured.borrow().held.scores.len();
+            let grades: Option<Vec<Grade>> = outcome.is_ok().then(|| {
+                signals
+                    .iter()
+                    .map(|s| validator.grade(s, &mut texts).unwrap())
+                    .collect()
+            });
+            // Grading asked for nothing that had not been measured.
+            assert_eq!(validator.measured.borrow().held.scores.len(), after);
+            if grades.is_some() {
+                validator.measured.into_inner().discard().unwrap();
+            }
+            (before, after, hosts, grades)
+        };
+
+        let cancel = CancellationToken::new();
+        let stopping = Dependencies {
+            embedder: Some(Arc::new(Stopping {
+                left: 40.into(),
+                cancel: cancel.clone(),
+            })),
+            ..Dependencies::default()
+        };
+        let (before, stopped, _, grades) = run(&stopping, &cancel);
+        assert!(before == 0 && stopped > 0 && grades.is_none());
+        let (resumed, all, hosts, grades) = run(&with_words(), &CancellationToken::new());
+        assert!(resumed == stopped && all > stopped);
+        // One host after another, none come back to.
+        let mut seen = hosts.clone();
+        seen.dedup();
+        assert_eq!(seen.len(), sets.essays.len());
+
+        // Ended, it left nothing to go on from, and a run in one go agrees.
+        let (fresh, _, _, whole) = run(&with_words(), &CancellationToken::new());
+        assert_eq!(fresh, 0);
+        assert_eq!(grades, whole);
     }
 
     #[test]

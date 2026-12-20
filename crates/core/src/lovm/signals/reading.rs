@@ -388,8 +388,38 @@ fn text_to(pass: &Pass<'_>, end: usize) -> anyhow::Result<String> {
     ))
 }
 
+/// Kinds of text put to the reader about a draft. Each extends a reading of its
+/// own: texts of one kind share how they start, and those of two do not.
+#[derive(Clone, Copy)]
+enum Asked {
+    /// A frame behind the draft so far.
+    Frames,
+    /// A stretch of the draft from a promise on, behind solved examples.
+    Promises,
+    /// The sentences around a pronoun.
+    References,
+}
+
+impl Asked {
+    /// The name of its reading. The draft's own is left as it is, since frames
+    /// end where the draft goes on.
+    fn reading(self, pass: &Pass<'_>) -> Option<String> {
+        let kind = match self {
+            Asked::Frames => "frames",
+            Asked::Promises => "promises",
+            Asked::References => "references",
+        };
+        pass.reading.map(|name| format!("{name}#{kind}"))
+    }
+}
+
 /// The chance of `choice.first` against `choice.second`.
-fn chance(pass: &Pass<'_>, choice: &Choice, values: &[(&str, &str)]) -> anyhow::Result<f64> {
+fn chance(
+    pass: &Pass<'_>,
+    asked: Asked,
+    choice: &Choice,
+    values: &[(&str, &str)],
+) -> anyhow::Result<f64> {
     let context = format!("{}{}", choice.examples, fill(choice.frame, values));
     let reader = pass.reader()?;
     let key = format!(
@@ -404,21 +434,20 @@ fn chance(pass: &Pass<'_>, choice: &Choice, values: &[(&str, &str)]) -> anyhow::
                 context,
                 candidates: vec![choice.first.to_string(), choice.second.to_string()],
             }],
-            None,
+            asked.reading(pass).as_deref(),
             pass.cancel,
         )?;
         Ok(1.0 / (1.0 + (scored[0][1].logprob - scored[0][0].logprob).exp()))
     })
 }
 
-/// The reading that frames extend: they end where the draft goes on, so they
-/// have one of their own and leave the draft's as it is.
-fn frames_reading(pass: &Pass<'_>) -> Option<String> {
-    pass.reading.map(|name| format!("{name}#frames"))
-}
-
 /// Mean log-probability per token of `candidate` after `context`.
-fn likelihood(pass: &Pass<'_>, context: String, candidate: &str) -> anyhow::Result<f64> {
+fn likelihood(
+    pass: &Pass<'_>,
+    asked: Asked,
+    context: String,
+    candidate: &str,
+) -> anyhow::Result<f64> {
     let reader = pass.reader()?;
     let key = format!(
         "likelihood:{}:{}:{}",
@@ -426,14 +455,13 @@ fn likelihood(pass: &Pass<'_>, context: String, candidate: &str) -> anyhow::Resu
         content_key(&context),
         content_key(candidate)
     );
-    let reading = frames_reading(pass);
     pass.number(key, || {
         let scored = reader.continuations(
             vec![ContinuationItem {
                 context,
                 candidates: vec![candidate.to_string()],
             }],
-            reading.as_deref(),
+            asked.reading(pass).as_deref(),
             pass.cancel,
         )?;
         Ok(scored[0][0].logprob / scored[0][0].tokens.max(1) as f64)
@@ -486,6 +514,7 @@ fn openness(pass: &Pass<'_>, promise: usize, until: usize) -> anyhow::Result<f64
     let end = sentences[until].span.end.min(from + budget);
     chance(
         pass,
+        Asked::Promises,
         &wording::PROMISE,
         &[
             ("text", pass.document.slice(Span::new(from, end))),
@@ -565,7 +594,7 @@ fn audience(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
         .enumerate()
         .map(|(i, paragraph)| {
             let text = text_to(pass, paragraph.span.end)?;
-            let score = chance(pass, &wording::AUDIENCE, &[("text", &text)])?;
+            let score = chance(pass, Asked::Frames, &wording::AUDIENCE, &[("text", &text)])?;
             Ok(
                 Scored::new(Unit::Paragraph(i), score).detail(if score >= 0.5 {
                     first
@@ -582,6 +611,7 @@ fn thesis_level(pass: &Pass<'_>, end: usize, thesis: &str) -> anyhow::Result<f64
     let context = fill(wording::THESIS, &[("text", &text_to(pass, end)?)]);
     likelihood(
         pass,
+        Asked::Frames,
         context.trim_start().to_string(),
         &format!(" {}", thesis.trim()),
     )
@@ -708,7 +738,7 @@ fn summary(pass: &Pass<'_>, end: usize) -> anyhow::Result<Option<String>> {
             "",
             0,
             SUMMARY_TOKENS,
-            frames_reading(pass).as_deref(),
+            Asked::Frames.reading(pass).as_deref(),
             pass.cancel,
         )?;
         Ok(read
@@ -897,6 +927,7 @@ fn ambiguous(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
             .map(|rival| {
                 likelihood(
                     pass,
+                    Asked::References,
                     context.clone(),
                     &format!(" {}", document.slice(*rival)),
                 )
@@ -1006,9 +1037,9 @@ fn removed(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     let several = parts.len() > 1;
     let mut scores = Vec::new();
     for section in parts {
-        let whole = likelihood(pass, before(&section), conclusion)?;
+        let whole = likelihood(pass, Asked::Frames, before(&section), conclusion)?;
         if several {
-            let worth = whole - likelihood(pass, before(&[]), conclusion)?;
+            let worth = whole - likelihood(pass, Asked::Frames, before(&[]), conclusion)?;
             if worth <= 0.0 {
                 let each = worth / section.len() as f64;
                 scores.extend(
@@ -1021,7 +1052,7 @@ fn removed(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
         }
         for paragraph in &section {
             let rest: Vec<usize> = section.iter().copied().filter(|p| p != paragraph).collect();
-            let without = likelihood(pass, before(&rest), conclusion)?;
+            let without = likelihood(pass, Asked::Frames, before(&rest), conclusion)?;
             scores.push(Scored::new(Unit::Paragraph(*paragraph), whole - without));
         }
     }

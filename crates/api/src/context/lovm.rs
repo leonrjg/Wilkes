@@ -21,7 +21,7 @@ use wilkes_core::lovm::types::{
     ValidationPhase, ValidationProgress,
 };
 use wilkes_core::lovm::validation::{
-    self, baseline_key, Configuration, Evidences, PlantedTexts, Validation, Validator,
+    self, baseline_key, Configuration, Evidences, Measured, PlantedTexts, Validation, Validator,
 };
 use wilkes_core::lovm::fitting;
 use wilkes_core::read::dictionaries::{dictionary, Dictionary, DICTIONARIES};
@@ -1008,6 +1008,7 @@ impl ValidationRun {
             },
             cache: &cache,
             cancel: &self.cancel,
+            measured: Measured::resume(&self.dir, &configuration, sets.version)?.into(),
         };
         if !writer.is_empty() {
             progress(ValidationPhase::Baseline, None, 0, writer.len(), None);
@@ -1027,6 +1028,9 @@ impl ValidationRun {
         let available: Vec<_> = registry()
             .filter(|s| s.missing(&self.dependencies).is_empty())
             .collect();
+        validator.measure(&available, &mut planted, &mut |host, done, total| {
+            progress(ValidationPhase::Signals, Some(host), done, total, None)
+        })?;
         for (done, signal) in available.iter().enumerate() {
             progress(
                 ValidationPhase::Signals,
@@ -1056,6 +1060,7 @@ impl ValidationRun {
             }
         }
         validation.complete = true;
-        validation::save(&self.dir, &validation)
+        validation::save(&self.dir, &validation)?;
+        validator.measured.into_inner().discard()
     }
 }

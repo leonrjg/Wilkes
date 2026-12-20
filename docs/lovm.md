@@ -41,6 +41,8 @@ Operations, each optional per engine and model:
 | Input attribution | Gradient-based contribution of each input token to a continuation's probability |
 | Prefix reuse | Extends an already-read prefix without re-reading it |
 
+- **What is read and what is predicted are apart.** Only tokens that predict one asked for go through the output head, which over a large vocabulary is a good part of the work. A saved reading says which of its tokens were recorded.
+- **Saved readings** are named by the caller. A draft has one for itself and one for each kind of question put to the reader about it (a frame behind the draft so far, a promise with what follows it, a pronoun with the sentences around it), since texts of one kind start alike.
 - **`ReaderCapability`**: what a model on an engine provides, known without loading it, in the manner of `EmbedderCapability`: which operations, how many layers, which layers expose attention, context length, size.
 - **Reader identity**: engine, model, artifact revision, precision or quantisation, tokenizer. Everything fitted or measured against a reader (readouts, feature bindings, tiers) is stored under this identity, as embedding indexes are under `EmbeddingSpaceIdentity`.
 - **Worker kind**: the Reader is its own worker kind with its own residency permit, beside embed, generate and recognize.
@@ -102,6 +104,7 @@ For a configuration (embedder, style embedder, reader, dictionary), each availab
 
 - The band is read from the lower bound of the score's confidence interval, over at least 30 planted documents per signal.
 - A signal that has a control set takes the lower of its planted-flaw score and its control score.
+- A run takes one text at a time and puts every signal to it, the texts made of one essay together, so that the reader goes on from what it has read. Scores are kept on disk as they come; a run that was stopped goes on from them, and they are dropped once the tiers are stored.
 
 Tiers are stored per configuration identity and recomputed when the configuration or the reference-set version changes. Settings lists every signal with its availability, score and tier, so the effect of changing models is visible.
 

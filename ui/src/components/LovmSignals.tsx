@@ -158,7 +158,7 @@ export default function LovmSignals({ api, revision }: {
         </div>
       )}
       {progress?.phase === "cancelled" && (
-        <p role="status" className="text-[10px] text-[var(--text-muted)]">Cancelled. What was measured before still stands.</p>
+        <p role="status" className="text-[10px] text-[var(--text-muted)]">Cancelled. Measuring again goes on from where this stopped.</p>
       )}
       {error && <PaneError {...error} onDismiss={() => setError(null)} />}
 

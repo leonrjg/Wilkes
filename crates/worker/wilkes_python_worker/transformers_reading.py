@@ -190,16 +190,17 @@ class TransformersReader(Reader):
 
     # ── The model ────────────────────────────────────────────────────────────
 
-    def step(self, ids: List[int], cache: Any) -> Tuple[Any, Any]:
+    def step(self, ids: List[int], cache: Any, logits: bool) -> Tuple[Any, Any]:
         import torch
 
+        network = self.model if logits else self.model.base_model
         with torch.no_grad():
-            out = self.model(
+            out = network(
                 input_ids=torch.tensor([ids], device=self.device),
                 past_key_values=cache,
                 use_cache=True,
             )
-        return out.logits[0].float(), out.past_key_values
+        return out.logits[0].float() if logits else None, out.past_key_values
 
     def whole(self, ids: List[int]) -> Any:
         import torch
@@ -220,6 +221,16 @@ class TransformersReader(Reader):
 
         return torch.cat([first[None], rest])
 
+    def last_row(self, rows: Any) -> Any:
+        return rows[-1].clone()
+
+    def chosen(self, logits: Any, targets: List[int]) -> List[float]:
+        import torch
+
+        logprobs = torch.log_softmax(logits, dim=-1)
+        wanted = torch.tensor(targets, device=logprobs.device)[:, None]
+        return logprobs.gather(1, wanted)[:, 0].tolist()
+
     def records(self, logits: Any, targets: List[int]) -> List[TokenRecord]:
         import torch
 
@@ -239,10 +250,10 @@ class TransformersReader(Reader):
         value, token = torch.log_softmax(logits.float(), dim=-1).max(dim=-1)
         return int(token), float(value)
 
-    def score(self, batch: List[Tuple[Any, List[int], int]]) -> List[List[TokenRecord]]:
+    def score(self, batch: List[Tuple[Any, List[int], int]]) -> List[List[float]]:
         rows = self._forward([ids for _, ids, _ in batch]).logits
         return [
-            self.records(line[first - 1 : len(ids) - 1].float(), ids[first:])
+            self.chosen(line[first - 1 : len(ids) - 1].float(), ids[first:])
             for line, (_, ids, first) in zip(rows, batch)
         ]
 

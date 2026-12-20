@@ -133,6 +133,75 @@ class SharedReaderTests:
             read = sum(len(call.args[0]) for call in step.call_args_list)
             self.assertLessEqual(read, self.reading.CHUNK_TOKENS + 1)
 
+    def test_only_what_predicts_a_wanted_token_goes_through_the_output_head(self):
+        for _, reader in self.each():
+            with mock.patch.object(reader, "step", wraps=reader.step) as step:
+                reader.continuations([{"context": TEXT, "candidates": [" ice", " stop"]}], "k")
+            predicting = [len(call.args[0]) for call in step.call_args_list if call.args[2]]
+            self.assertEqual(predicting, [1, 1])
+
+    def test_a_reading_made_for_a_question_is_recorded_when_its_text_is_asked_for(self):
+        for _, reader in self.each():
+            reader.continuations([{"context": TEXT, "candidates": [" ice"]}], "k")
+            for text in (TEXT, TEXT + " ice"):
+                got = [t["logprob"] for t in reader.token_logprobs("", text, 2, 0, "k")["tokens"]]
+                for a, b in zip(got, self.whole(reader, text), strict=True):
+                    self.assertAlmostEqual(a, b, places=self.places)
+
+    def test_the_same_question_about_more_of_a_text_reads_only_what_is_new(self):
+        for _, reader in self.each():
+            words = TEXT.split()
+            ask = lambda count: reader.continuations(
+                [{"context": " ".join(words[:count]) + "\n\nthe ice", "candidates": [" stop"]}], "k")
+            ask(300)
+            with mock.patch.object(reader, "step", wraps=reader.step) as step:
+                got = ask(310)
+            # Ten words, the question, and the last word before either.
+            self.assertLessEqual(sum(len(call.args[0]) for call in step.call_args_list), 14)
+            reader.readings.clear()
+            self.assertAlmostEqual(
+                got[0][0]["logprob"], ask(310)[0][0]["logprob"], places=self.places)
+
+    def test_a_cancelled_reading_is_not_taken_for_the_text_before_it(self):
+        words = TEXT.split()
+        other = " ".join(reversed(words))
+        for _, reader in self.each():
+            reader.token_logprobs("", TEXT, 1, 0, "k")
+            passes = []
+
+            def cancelled(ids, cache, logits):
+                passes.append(len(ids))
+                if len(passes) == 3:
+                    raise self.reading.Cancelled()
+                return step(ids, cache, logits)
+
+            step = reader.step
+            with mock.patch.object(reader, "step", side_effect=cancelled):
+                with self.assertRaises(self.reading.Cancelled):
+                    reader.token_logprobs("", other, 1, 0, "k")
+            for text in (TEXT, other):
+                got = [t["logprob"] for t in reader.token_logprobs("", text, 1, 0, "k")["tokens"]]
+                for a, b in zip(got, self.whole(reader, text), strict=True):
+                    self.assertAlmostEqual(a, b, places=self.places)
+            # What was read before the cancel is not read again.
+            with self.assertRaises(self.reading.Cancelled):
+                passes.clear()
+                with mock.patch.object(reader, "step", side_effect=cancelled):
+                    reader.token_logprobs("", TEXT, 1, 0, "k")
+            with mock.patch.object(reader, "step", wraps=step) as again:
+                reader.token_logprobs("", TEXT, 1, 0, "k")
+            self.assertLess(sum(len(call.args[0]) for call in again.call_args_list),
+                            len(reader.encode(TEXT)[0]) - self.reading.CHUNK_TOKENS)
+
+    def test_a_reading_keeps_few_checkpoints_however_often_it_is_extended(self):
+        words = TEXT.split()
+        for _, reader in self.each():
+            for count in range(70, 400, 3):
+                reader.token_logprobs("", " ".join(words[:count]), 1, 0, "k")
+            kept = len(reader.readings["k"].checkpoints)
+            self.assertLessEqual(
+                kept, 400 // self.reading.CHUNK_TOKENS + 1 + self.reading.RECENT_CHECKPOINTS)
+
     def test_context_is_not_reported_and_offsets_are_into_the_text(self):
         for _, reader in self.each():
             result = reader.token_logprobs("the harbour ", "ice stop", 1, 0, None)

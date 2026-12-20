@@ -12,6 +12,7 @@ mod states;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use super::reference::{Axis, StatementKind};
@@ -162,7 +163,7 @@ impl Dependencies {
 }
 
 /// What a score is about, by position in the document it was computed on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Unit {
     Sentence(usize),
     Paragraph(usize),

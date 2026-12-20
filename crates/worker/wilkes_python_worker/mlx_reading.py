@@ -23,6 +23,12 @@ from .reading import (
 )
 
 
+#: Freed buffers MLX keeps for reuse. By default it keeps nearly all the memory
+#: the machine has, which passes of many lengths fill. This holds what one pass
+#: over a chunk needs.
+CACHED_BYTES = 1 << 30
+
+
 class Tap:
     """A layer that also keeps what it returned.
 
@@ -97,11 +103,16 @@ class MlxReader(Reader):
 
     # ── The model ────────────────────────────────────────────────────────────
 
-    def step(self, ids: List[int], cache: Any) -> Tuple[Any, Any]:
+    def step(self, ids: List[int], cache: Any, logits: bool) -> Tuple[Any, Any]:
         import mlx.core as mx
 
         cache = self._new_cache() if cache is None else cache
-        rows = self.model(mx.array([ids]), cache=cache)[0].astype(mx.float32)
+        rows = self.model(mx.array([ids]), cache=cache)
+        if not logits:
+            # Never evaluated, they cost nothing.
+            mx.eval([c.state for c in cache])
+            return None, cache
+        rows = rows[0].astype(mx.float32)
         mx.eval(rows, [c.state for c in cache])
         return rows, cache
 
@@ -111,7 +122,7 @@ class MlxReader(Reader):
         cache, rows = None, []
         for start in range(0, len(ids), CHUNK_TOKENS):
             cancel_token.check()
-            part, cache = self.step(ids[start : start + CHUNK_TOKENS], cache)
+            part, cache = self.step(ids[start : start + CHUNK_TOKENS], cache, True)
             rows.append(part)
         return mx.concatenate(rows)
 
@@ -143,6 +154,19 @@ class MlxReader(Reader):
         import mlx.core as mx
 
         return mx.concatenate([first[None], rest])
+
+    def last_row(self, rows: Any) -> Any:
+        import mlx.core as mx
+
+        row = mx.contiguous(rows[-1])
+        mx.eval(row)
+        return row
+
+    def chosen(self, logits: Any, targets: List[int]) -> List[float]:
+        import mlx.core as mx
+
+        picked = mx.take_along_axis(logits, mx.array(targets)[:, None], axis=-1)[:, 0]
+        return (picked - mx.logsumexp(logits, axis=-1)).tolist()
 
     def records(self, logits: Any, targets: List[int]) -> List[TokenRecord]:
         import mlx.core as mx
@@ -199,10 +223,12 @@ class MlxReader(Reader):
 
 
 def load(model_id: str, device: str, ignore_repo_code: bool) -> MlxReader:
+    import mlx.core as mx
     from mlx_lm import load as load_model
 
     if device not in ("auto", "metal"):
         raise Unsupported(f"MLX runs on Apple's GPU, not on '{device}'")
+    mx.set_cache_limit(CACHED_BYTES)
     with watched_download(model_id):
         model, tokenizer, config = load_model(
             model_id,
