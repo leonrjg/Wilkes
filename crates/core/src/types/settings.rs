@@ -95,8 +95,9 @@ pub struct LanSharingSettings {
 ///
 /// With this on, everything this installation needs of the task — for
 /// embedding: an index build, a search query, a managed corpus; for
-/// generation: every answer, label and completion — is computed by the Wilkes
-/// instance at `address`, over its HTTP API, with the model this instance
+/// generation: every answer, label and completion; for reading: everything
+/// asked of the model that reads drafts — is computed by the Wilkes instance
+/// at `address`, over its HTTP API, with the model this instance
 /// selected. The library, the index and extraction stay here; only text and
 /// vectors cross.
 ///
@@ -123,6 +124,7 @@ pub struct RemoteHostSettings {
 pub enum RemoteTask {
     Embedding,
     Generation,
+    Reading,
 }
 
 impl RemoteTask {
@@ -131,6 +133,7 @@ impl RemoteTask {
         match self {
             Self::Embedding => "remote_embedding",
             Self::Generation => "remote_generation",
+            Self::Reading => "remote_reading",
         }
     }
 
@@ -141,6 +144,7 @@ impl RemoteTask {
         match self {
             Self::Embedding => "remote-embedding-token",
             Self::Generation => "remote-generation-token",
+            Self::Reading => "remote-reading-token",
         }
     }
 }
@@ -150,6 +154,7 @@ impl Settings {
         match task {
             RemoteTask::Embedding => &self.remote_embedding,
             RemoteTask::Generation => &self.remote_generation,
+            RemoteTask::Reading => &self.remote_reading,
         }
     }
 }
@@ -279,6 +284,9 @@ pub struct Settings {
     /// Running text generation on another Wilkes instance instead of this one.
     #[serde(default)]
     pub remote_generation: RemoteHostSettings,
+    /// Running the reader on another Wilkes instance instead of this one.
+    #[serde(default)]
+    pub remote_reading: RemoteHostSettings,
     /// Local text generation. Off by default; every affordance that depends on
     /// it is invisible until it is both enabled and ready.
     #[serde(default)]
@@ -458,6 +466,7 @@ impl Default for Settings {
             lan_sharing: LanSharingSettings::default(),
             remote_embedding: RemoteHostSettings::default(),
             remote_generation: RemoteHostSettings::default(),
+            remote_reading: RemoteHostSettings::default(),
             generation: GenerationSettings::default(),
             retrieval: RetrievalSettings::default(),
             image_analysis: ImageAnalysisSettings::default(),

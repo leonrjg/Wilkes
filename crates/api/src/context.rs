@@ -28,9 +28,7 @@ use wilkes_core::embed::index::{
 use wilkes_core::embed::installer::EmbedderInstaller;
 use wilkes_core::embed::{dispatch, ChunkRef, Embedder, ExtractionRecipe};
 use wilkes_core::generate::engines::dispatch::{self as generate_dispatch, GenerationLocation};
-use wilkes_core::generate::engines::remote::{
-    GenerateEvent, GeneratorAddress, HostFailure, PrepareEvent,
-};
+use wilkes_core::generate::engines::remote::{GenerateEvent, GeneratorAddress, PrepareEvent};
 use wilkes_core::generate::tasks::cluster_label::{
     cluster_label, cluster_label_stream, validate_cluster_label,
 };
@@ -50,8 +48,10 @@ use wilkes_core::integrations::{IntegrationRegistry, LiteratureSource};
 use wilkes_core::metadata::cache::{FileIdentity, MetadataCache, MetadataSource};
 use wilkes_core::metadata::doi::normalize_doi;
 use wilkes_core::models::progress::{EmbedProgress, ReindexProgress};
-use wilkes_core::read::{dispatch as read_dispatch, Reader, ReaderCapability};
-use wilkes_core::remote::{RemoteHost, RemoteSeal};
+use wilkes_core::read::engines::dispatch::{self as read_dispatch, ReadingLocation};
+use wilkes_core::read::engines::remote::{HostRead, PrepareReaderEvent, ReadEvent, ReaderAddress};
+use wilkes_core::read::{Reader, ReaderCapability, ReaderCatalogue};
+use wilkes_core::remote::{HostFailure, RemoteHost, RemoteSeal};
 use wilkes_core::types::{
     Bookmark, BookmarkCluster, BookmarkClustersQuery, BookmarkClustersResult, ChunkTopic,
     ChunkTopicMember, ChunkTopicsQuery, ChunkTopicsResult, CitationCoverage, CitationGraph,
@@ -291,8 +291,10 @@ impl AppContext {
             managed_runtime_lock: tokio::sync::Mutex::new(()),
             remote_embedding_seal: RemoteSeal::new(),
             remote_generation_seal: RemoteSeal::new(),
-            model_embedder: tokio::sync::Mutex::new(None),
+            remote_reading_seal: RemoteSeal::new(),
+            model_embedders: tokio::sync::Mutex::new(Vec::new()),
             model_generator: tokio::sync::Mutex::new(None),
+            model_reader: tokio::sync::Mutex::new(None),
             managed_import_lock: tokio::sync::Mutex::new(()),
             managed_pending_imports: AtomicU64::new(0),
             bookmarks_lock: tokio::sync::Mutex::new(()),

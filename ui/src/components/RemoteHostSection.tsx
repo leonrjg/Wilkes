@@ -23,6 +23,13 @@ const COPY: Record<RemoteTask, {
     host: "Generation host",
     note: "While it cannot be reached, generation stops; nothing moves back to this computer on its own.",
   },
+  reading: {
+    title: "Where the reader runs",
+    blurb: "Use another Wilkes's computer to read your drafts. They stay here; their text goes there to be read.",
+    toggle: "Read on another Wilkes",
+    host: "Reading host",
+    note: "While it cannot be reached, nothing new is marked in a draft; nothing moves back to this computer on its own.",
+  },
 };
 
 interface Props {

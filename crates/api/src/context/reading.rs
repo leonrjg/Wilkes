@@ -1,7 +1,15 @@
-//! The reading role: attaching and detaching the reader, and the second
-//! embedder slot voice is measured with.
+//! The reading role: attaching and detaching the reader, reading for another
+//! Wilkes, and the second embedder slot voice is measured with.
 
 use super::*;
+
+/// The model named by a host-side read, as attached.
+pub(super) struct ModelReader {
+    address: ReaderAddress,
+    /// This machine's device when it was attached.
+    device: String,
+    reader: Arc<dyn Reader>,
+}
 
 impl AppContext {
     pub async fn reader_settings(&self) -> ReaderSettings {
@@ -15,10 +23,233 @@ impl AppContext {
         settings.enabled && settings.model.is_some() && self.reader.lock().is_some()
     }
 
-    pub async fn list_reader_models(&self) -> anyhow::Result<Vec<ReaderCapability>> {
-        let engine = self.reader_settings().await.engine;
-        let paths = self.read_manager.paths().clone();
-        tokio::task::spawn_blocking(move || read_dispatch::list_models(engine, &paths)).await?
+    /// Where this installation reads, as its settings say.
+    fn reading_location(&self, settings: &Settings) -> anyhow::Result<ReadingLocation> {
+        if !settings.remote_reading.enabled {
+            return Ok(self.local_reading_location(settings));
+        }
+        let host = self
+            .remote_host(RemoteTask::Reading, &settings.remote_reading)
+            .map_err(anyhow::Error::msg)?;
+        Ok(ReadingLocation::Remote {
+            host: Arc::new(host),
+            seal: Arc::clone(&self.remote_reading_seal),
+        })
+    }
+
+    /// This machine, whatever the settings say about a remote host: what
+    /// serves a request another instance sent here.
+    fn local_reading_location(&self, settings: &Settings) -> ReadingLocation {
+        ReadingLocation::Local {
+            manager: Box::new(self.read_manager.clone()),
+            device: Self::reading_device(&settings.reader),
+        }
+    }
+
+    fn reading_device(settings: &ReaderSettings) -> String {
+        settings.device.clone().unwrap_or_else(|| "auto".to_string())
+    }
+
+    /// What there is to read with, from wherever this installation reads.
+    pub async fn reader_catalogue(&self) -> anyhow::Result<ReaderCatalogue> {
+        read_dispatch::catalogue(&self.reading_location(&self.settings().await)?).await
+    }
+
+    /// What this machine can read with, whatever this instance's own reading
+    /// location: the answer a host gives another instance.
+    pub async fn local_reader_catalogue(&self) -> anyhow::Result<ReaderCatalogue> {
+        read_dispatch::catalogue(&self.local_reading_location(&self.settings().await)).await
+    }
+
+    /// Attach the reader `address` names on this machine, for another instance
+    /// that reads here, downloading and measuring it first if it has to. Each
+    /// step is reported on `events`, which ends with `Ready` or `Error`.
+    ///
+    /// It does not become this workspace's reader, and this workspace's
+    /// settings are not touched.
+    pub async fn prepare_model_reader(
+        &self,
+        address: ReaderAddress,
+        events: mpsc::Sender<PrepareReaderEvent>,
+    ) {
+        let (progress_tx, mut progress_rx) = mpsc::channel::<EmbedProgress>(64);
+        let forward_events = events.clone();
+        let forward = tokio::spawn(async move {
+            while let Some(progress) = progress_rx.recv().await {
+                if forward_events
+                    .send(PrepareReaderEvent::Progress(progress))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        // Outside the slot's lock: a download here must not hold up a read
+        // with a model that is already present.
+        let attached = self.attach_model_reader(&address, progress_tx).await;
+        if let Err(error) = forward.await {
+            warn!("prepare_model_reader: progress forwarding failed: {error}");
+        }
+        let last = match attached {
+            Ok(attached) => {
+                let report = attached.reader.report().clone();
+                *self.model_reader.lock().await = Some(attached);
+                PrepareReaderEvent::Ready(report)
+            }
+            Err(error) => {
+                error!("prepare_model_reader: {error:#}");
+                PrepareReaderEvent::Error(HostFailure::of(&error))
+            }
+        };
+        if events.send(last).await.is_err() {
+            info!("prepare_model_reader: the caller left before the reader was ready");
+        }
+    }
+
+    /// Perform `read` on this machine for another instance. The events end
+    /// with `Answer` or `Error`; dropping the receiver withdraws the read.
+    ///
+    /// Nothing is downloaded on the way but what the read itself is for, a
+    /// feature dictionary: a model this machine does not have is refused with
+    /// `MODEL_NOT_INSTALLED`, and one that is no longer the reader the caller
+    /// was given with `READER_CHANGED`. Always this machine's own worker, for
+    /// the reason [`Self::embed_texts_with_model`] gives.
+    pub async fn read_with_model(
+        &self,
+        read: HostRead,
+    ) -> Result<mpsc::Receiver<ReadEvent>, ConsumerError> {
+        let reader = self.model_reader(&read.reader).await?;
+        if reader.identity().id() != read.identity {
+            return Err(ConsumerError::new(
+                ConsumerErrorCode::ReaderChanged,
+                format!(
+                    "{} on this host is not the reader it was when it was attached; reload it",
+                    read.reader.model
+                ),
+            ));
+        }
+        let (events_tx, events_rx) = mpsc::channel(64);
+        tokio::spawn(async move {
+            let (progress_tx, mut progress_rx) = mpsc::channel::<EmbedProgress>(64);
+            let cancel = CancellationToken::new();
+            let withdrawn = cancel.clone();
+            let mut reading = tokio::task::spawn_blocking(move || {
+                reader.perform_reporting(read.operation, Some(&progress_tx), &withdrawn)
+            });
+            let outcome = loop {
+                tokio::select! {
+                    biased;
+                    () = events_tx.closed() => {
+                        // The worker is told, and is free for the next read.
+                        cancel.cancel();
+                        return;
+                    }
+                    outcome = &mut reading => break outcome,
+                    Some(step) = progress_rx.recv() => {
+                        // A notification the next one supersedes.
+                        if let Err(error) = events_tx.try_send(ReadEvent::Progress(step)) {
+                            tracing::trace!("dropping reader progress: {error}");
+                        }
+                    }
+                }
+            };
+            let last = match outcome {
+                Ok(Ok(result)) => ReadEvent::Answer(result),
+                Ok(Err(error)) => {
+                    error!("read_with_model: {error:#}");
+                    ReadEvent::Error(HostFailure::of(&error))
+                }
+                Err(error) => {
+                    error!("read_with_model: the read panicked: {error}");
+                    ReadEvent::Error(HostFailure {
+                        message: format!("The read panicked: {error}"),
+                        worker_gone: false,
+                    })
+                }
+            };
+            if events_tx.send(last).await.is_err() {
+                info!("read_with_model: the caller left before the answer");
+            }
+        });
+        Ok(events_rx)
+    }
+
+    /// The reader for `address` on this machine, attached if it is not the one
+    /// already held.
+    async fn model_reader(
+        &self,
+        address: &ReaderAddress,
+    ) -> Result<Arc<dyn Reader>, ConsumerError> {
+        let device = Self::reading_device(&self.reader_settings().await);
+        let mut held = self.model_reader.lock().await;
+        if let Some(attached) = held
+            .as_ref()
+            .filter(|attached| attached.address == *address && attached.device == device)
+        {
+            return Ok(Arc::clone(&attached.reader));
+        }
+        let offered = self
+            .offered_reader(address)
+            .await
+            .map_err(|error| format!("{error:#}"))?;
+        if !offered.is_cached {
+            return Err(ConsumerError::new(
+                ConsumerErrorCode::ModelNotInstalled,
+                format!(
+                    "{} model {} is not installed on this host",
+                    address.engine.as_str(),
+                    address.model
+                ),
+            ));
+        }
+        // Present, so there is no download to report.
+        let (progress, _) = mpsc::channel(1);
+        let attached = self
+            .attach_model_reader(address, progress)
+            .await
+            .map_err(|error| format!("Could not load {}: {error:#}", address.model))?;
+        let reader = Arc::clone(&attached.reader);
+        *held = Some(attached);
+        Ok(reader)
+    }
+
+    async fn attach_model_reader(
+        &self,
+        address: &ReaderAddress,
+        progress: mpsc::Sender<EmbedProgress>,
+    ) -> anyhow::Result<ModelReader> {
+        self.offered_reader(address).await?;
+        let settings = self.settings().await;
+        let reader = read_dispatch::attach_reader(
+            &self.local_reading_location(&settings),
+            address.clone(),
+            progress,
+        )
+        .await?;
+        Ok(ModelReader {
+            address: address.clone(),
+            device: Self::reading_device(&settings.reader),
+            reader,
+        })
+    }
+
+    /// `address` in this machine's own catalogue. A caller chose it from a
+    /// catalogue this machine sent, so one that is not in it is an engine that
+    /// does not run here or a model another version of Wilkes reads with.
+    async fn offered_reader(&self, address: &ReaderAddress) -> anyhow::Result<ReaderCapability> {
+        self.local_reader_catalogue()
+            .await?
+            .models
+            .into_iter()
+            .find(|model| model.engine == address.engine && model.model_id == address.model)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "This host does not read with {} model {}",
+                    address.engine.as_str(),
+                    address.model
+                )
+            })
     }
 
     pub async fn fetch_reader_model_size(&self, model_id: &str) -> anyhow::Result<u64> {
@@ -39,7 +270,8 @@ impl AppContext {
             info!("reader load superseded before it started");
             return Ok(false);
         }
-        let settings = self.reader_settings().await;
+        let all_settings = self.settings().await;
+        let settings = &all_settings.reader;
         let Some(model) = settings.model.clone().filter(|_| settings.enabled) else {
             *self.reader.lock() = None;
             return Ok(false);
@@ -49,13 +281,17 @@ impl AppContext {
             Arc::clone(&self.events),
             progress_rx,
         ));
-        let attached = read_dispatch::attach_reader(
-            settings.engine,
-            &model,
-            self.read_manager.clone(),
-            settings.device.clone().unwrap_or_else(|| "auto".to_string()),
-            progress_tx,
-        )
+        let attached = async {
+            read_dispatch::attach_reader(
+                &self.reading_location(&all_settings)?,
+                ReaderAddress {
+                    engine: settings.engine,
+                    model: model.clone(),
+                },
+                progress_tx,
+            )
+            .await
+        }
         .await;
         if let Err(error) = forward.await {
             warn!("reader progress forwarding failed: {error}");
@@ -101,12 +337,44 @@ impl AppContext {
         }
     }
 
-    /// Detach the reader, stop what is using it and reap its process.
+    /// Detach the reader, stop what is using it and reap its process, or let
+    /// go of the host it runs on.
     pub fn unload_reader(&self) {
         self.reader_epoch.fetch_add(1, Ordering::SeqCst);
         self.cancel_lovm_work();
         *self.reader.lock() = None;
         self.read_manager.request_shutdown();
+        self.remote_reading_seal.interrupt();
+    }
+
+    /// Detach the reader after the place it runs has changed, and load it
+    /// again from there.
+    pub fn reading_location_changed(self: &Arc<Self>) {
+        self.unload_reader();
+        self.spawn_reader_load();
+    }
+
+    fn spawn_reader_load(self: &Arc<Self>) {
+        let ctx = Arc::clone(self);
+        tokio::spawn(async move {
+            match ctx.load_reader().await {
+                Ok(true) => info!("reader attached"),
+                Ok(false) => info!("no reader attached: none configured, or superseded"),
+                Err(error) => error!("Could not attach the reader: {error:#}"),
+            }
+        });
+    }
+
+    /// Detach the style embedder and attach the one the settings name, from
+    /// wherever this installation embeds.
+    pub(super) fn reload_style_embedder(self: &Arc<Self>) {
+        *self.style_embedder.lock() = None;
+        let ctx = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Err(error) = ctx.load_style_embedder().await {
+                ctx.emit_reader_error(format!("Style embedder: {error}"));
+            }
+        });
     }
 
     pub(super) fn on_reader_settings_maybe_changed(
@@ -114,31 +382,13 @@ impl AppContext {
         before: &Settings,
         after: &Settings,
     ) {
-        if before.reader != after.reader {
+        if before.reader != after.reader || before.remote_reading != after.remote_reading {
             // Detached with the settings, so that nothing is read with a model
             // the settings no longer name.
-            self.unload_reader();
-            if after.reader.enabled {
-                let ctx = Arc::clone(self);
-                tokio::spawn(async move {
-                    match ctx.load_reader().await {
-                        Ok(true) => info!("reader attached"),
-                        Ok(false) => info!("no reader attached: none configured, or superseded"),
-                        Err(error) => error!("Could not attach the reader: {error:#}"),
-                    }
-                });
-            }
+            self.reading_location_changed();
         }
         if before.lovm.style_embedder != after.lovm.style_embedder {
-            *self.style_embedder.lock() = None;
-            if after.lovm.style_embedder.is_some() {
-                let ctx = Arc::clone(self);
-                tokio::spawn(async move {
-                    if let Err(error) = ctx.load_style_embedder().await {
-                        ctx.emit_reader_error(format!("Style embedder: {error}"));
-                    }
-                });
-            }
+            self.reload_style_embedder();
         }
         if before.lovm != after.lovm {
             self.lovm_configuration_changed();
@@ -148,9 +398,10 @@ impl AppContext {
     /// Attach the style embedder: a second model in the embedding worker, with
     /// its own identity, that no index ever sees.
     ///
-    /// It has to run in the process the main embedder runs in. The embedding
-    /// worker holds both at once, but an engine served by another executable
-    /// would restart it on every alternation between the two.
+    /// It runs where the main embedder runs, here or on another Wilkes, and
+    /// has to run in the same process there. The embedding worker holds both
+    /// at once, but an engine served by another executable would restart it on
+    /// every alternation between the two.
     pub async fn load_style_embedder(self: &Arc<Self>) -> Result<(), String> {
         let settings = self.settings().await;
         let Some(selected) = settings.lovm.style_embedder.clone() else {
@@ -159,7 +410,7 @@ impl AppContext {
         };
         let main = settings.semantic.selected.engine;
         let process = |engine| wilkes_core::worker::ipc::WorkerRole::Embed(engine).process_kind();
-        if !settings.remote_embedding.enabled && process(main) != process(selected.engine) {
+        if process(main) != process(selected.engine) {
             return Err(format!(
                 "{} runs in another worker than the main embedder ({}), and the two would take \
                  turns restarting it. Choose a style model on the same kind of engine.",
@@ -167,7 +418,7 @@ impl AppContext {
                 main.as_str()
             ));
         }
-        let location = EmbeddingLocation::local_from_settings(&settings, selected.engine);
+        let location = EmbeddingLocation::from_settings(&settings, selected.engine);
         let installer =
             self.embedder_installer(&location, selected.engine, selected.model.clone())?;
         let (progress_tx, progress_rx) = mpsc::channel::<EmbedProgress>(64);
@@ -185,6 +436,15 @@ impl AppContext {
             .await
             .map_err(|error| format!("Building the style embedder panicked: {error}"))?
             .map_err(|error| format!("{error:#}"))?;
+        // A load from a place the settings have since left must not attach over
+        // the one that replaced it.
+        let now = self.settings().await;
+        if now.lovm.style_embedder.as_ref() != Some(&selected)
+            || now.remote_embedding != settings.remote_embedding
+        {
+            info!("style embedder finished loading but was superseded; discarding it");
+            return Ok(());
+        }
         *self.style_embedder.lock() = Some(embedder);
         self.emit_reader_done(selected.model.model_id());
         self.lovm_configuration_changed();

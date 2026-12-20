@@ -49,7 +49,8 @@ pub fn consumer_err(error: ConsumerError) -> (StatusCode, Json<ErrorBody>) {
             | ConsumerErrorCode::ExtractionRecipeMismatch
             | ConsumerErrorCode::IdempotencyKeyConflict
             | ConsumerErrorCode::IndexIdentityUnverified
-            | ConsumerErrorCode::ModelNotInstalled,
+            | ConsumerErrorCode::ModelNotInstalled
+            | ConsumerErrorCode::ReaderChanged,
         ) => StatusCode::CONFLICT,
         _ => StatusCode::BAD_REQUEST,
     };

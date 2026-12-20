@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::read::ReaderEngine;
 use crate::types::SelectedEmbedder;
 
 /// `[start, end)` in Unicode code points into the text of one revision.
@@ -393,10 +392,6 @@ pub struct LovmStatus {
     pub embedder: bool,
     pub style_embedder: bool,
     pub generator: bool,
-    /// The engines this machine can read with.
-    pub reader_engines: Vec<ReaderEngine>,
-    /// The machine's memory, to show a model's size beside.
-    pub memory_bytes: u64,
 }
 
 /// How a signal is scored in validation.

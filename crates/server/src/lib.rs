@@ -435,9 +435,17 @@ pub fn api_router(state: Arc<AppState>, token: ApiToken) -> Router {
         )
         .route("/api/document/save", post(save_document_handler))
         .route("/api/reader/ready", get(is_reader_ready_handler))
-        .route("/api/reader/models", get(list_reader_models_handler))
+        .route("/api/reader/catalogue", get(reader_catalogue_handler))
         .route("/api/reader/models/size", get(reader_model_size_handler))
         .route("/api/reader/load", post(load_reader_model_handler))
+        // What another Wilkes asks of this one when it reads here.
+        .route("/api/reader/capabilities", get(reader_capabilities_handler))
+        .route("/api/reader/prepare", post(prepare_reader_handler))
+        // A read carries a whole draft and every readout applied to it.
+        .route(
+            "/api/reader/read",
+            post(read_handler).layer(DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
         .route("/api/lovm/{command}", post(lovm_handler))
         .route(
             "/api/http-requests",

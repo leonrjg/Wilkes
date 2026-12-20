@@ -398,6 +398,7 @@ export default function SettingsModal({
   const [remoteRevisions, setRemoteRevisions] = useState<Record<RemoteTask, number>>({
     embedding: 0,
     generation: 0,
+    reading: 0,
   });
   // The modal stays mounted while hidden, so the semantic panel would keep
   // whatever model list it read first; opening Settings asks again.
@@ -719,8 +720,7 @@ export default function SettingsModal({
   };
 
   const remoteHostConfigured = (task: RemoteTask, configured: RemoteHostSettings) => {
-    const patch: Partial<Settings> =
-      task === "embedding" ? { remote_embedding: configured } : { remote_generation: configured };
+    const patch: Partial<Settings> = { [`remote_${task}`]: configured };
     setSettings((current) => current ? { ...current, ...patch } : current);
     onSettingsUpdate?.(patch);
     setRemoteRevisions((current) => ({ ...current, [task]: current[task] + 1 }));
@@ -1473,8 +1473,18 @@ export default function SettingsModal({
             </div>
 
             <div data-settings-panel="lovm" className={activeTab === "lovm" ? "block min-h-full" : "hidden"}>
+              {isTauri && (
+                <RemoteHostSection
+                  api={api}
+                  task="reading"
+                  settings={settings?.remote_reading}
+                  revision={capabilitiesRevision}
+                  onConfigured={(configured) => remoteHostConfigured("reading", configured)}
+                />
+              )}
               {settings && (
                 <LovmSettingsPanel
+                  key={remoteRevisions.reading}
                   api={api}
                   settings={settings}
                   onUpdateSettings={handleUpdateSettings}

@@ -49,6 +49,7 @@ Operations, each optional per engine and model:
 - **Reader identity**: engine, model, artifact revision, precision or quantisation, tokenizer. Everything fitted or measured against a reader (readouts, feature bindings, tiers) is stored under this identity, as embedding indexes are under `EmbeddingSpaceIdentity`.
 - **Worker kind**: the Reader is its own worker kind with its own residency permit, beside embed, generate and recognize.
 - **First engine**: the Python worker. Transformers returns every operation above from one forward pass for an arbitrary Hugging Face model, and a model that needs a different Transformers release gets its own environment through the existing per-model environments. Candle and Ollama can later report the subset they expose (token log-probabilities and continuation scoring from the decoder's logits).
+- **Where it runs**: this machine's worker, or another Wilkes over its HTTP API. What can be read with, the memory a model is put beside and the dictionaries that are installed are those of the machine that reads. The text of each read crosses and its answer comes back; readouts, bindings, fits and tiers are kept here under the reader identity, and a host whose reader no longer has that identity refuses the read.
 
 ### 3.2 Feature dictionaries (sparse autoencoders)
 
@@ -170,7 +171,7 @@ In the settings: the two steps that make it work, choosing a reader and measurin
 
 ### 3.11 Style embedder
 
-A second embedder slot: a separately selected embedding model with its own identity and setting, used by LOVM for voice and kept out of the semantic index. The embed worker keeps it loaded beside the main embedder, as the recognize worker keeps its several models.
+A second embedder slot: a separately selected embedding model with its own identity and setting, used by LOVM for voice and kept out of the semantic index. The embed worker keeps it loaded beside the main embedder, as the recognize worker keeps its several models. It runs where the main embedder runs, so on another Wilkes when embeddings do.
 
 ## 4. Signal catalogue
 

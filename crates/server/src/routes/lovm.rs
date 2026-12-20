@@ -1,4 +1,6 @@
 use wilkes_core::lovm::types::{Badge, Brief, Lens};
+use wilkes_core::read::engines::remote::{HostRead, ReaderAddress};
+use wilkes_core::read::ReaderCatalogue;
 
 use crate::*;
 
@@ -6,15 +8,67 @@ pub(crate) async fn is_reader_ready_handler(State(state): State<Arc<AppState>>) 
     Json(state.context().is_reader_ready().await)
 }
 
-pub(crate) async fn list_reader_models_handler(
+pub(crate) async fn reader_catalogue_handler(
     State(state): State<Arc<AppState>>,
-) -> Result<Json<Vec<wilkes_core::read::ReaderCapability>>, (StatusCode, Json<ErrorBody>)> {
+) -> Result<Json<ReaderCatalogue>, (StatusCode, Json<ErrorBody>)> {
     state
         .context()
-        .list_reader_models()
+        .reader_catalogue()
         .await
         .map(Json)
         .map_err(|e| server_err(format!("{e:#}")))
+}
+
+/// What this Wilkes can read with, for another one that would read here.
+/// Unlike `/api/reader/catalogue`, which is what this instance's own settings
+/// choose from, and so another host's when it reads there.
+pub(crate) async fn reader_capabilities_handler(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<ReaderCatalogue>, (StatusCode, Json<ErrorBody>)> {
+    state
+        .context()
+        .local_reader_catalogue()
+        .await
+        .map(Json)
+        .map_err(|e| server_err(format!("{e:#}")))
+}
+
+/// Make a reader ready on this machine for another Wilkes, downloading and
+/// measuring its model if it has to: `progress` events, ended by `ready`,
+/// which says what the model turned out to be, or `error`. This instance's own
+/// reader is untouched.
+pub(crate) async fn prepare_reader_handler(
+    State(state): State<Arc<AppState>>,
+    Json(address): Json<ReaderAddress>,
+) -> impl IntoResponse {
+    let (events_tx, events_rx) = tokio::sync::mpsc::channel(64);
+    let context = state.context();
+    let preparing =
+        tokio::spawn(async move { context.prepare_model_reader(address, events_tx).await });
+    stream_to_caller(
+        ReceiverStream::new(events_rx),
+        Some(preparing),
+        host_sse_event,
+    )
+}
+
+/// Read for another Wilkes with the model it names: `progress` events where
+/// there is a download, ended by `answer` or `error`. Closing the connection
+/// withdraws the read.
+pub(crate) async fn read_handler(
+    State(state): State<Arc<AppState>>,
+    Json(read): Json<HostRead>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorBody>)> {
+    let events = state
+        .context()
+        .read_with_model(read)
+        .await
+        .map_err(consumer_err)?;
+    Ok(stream_to_caller(
+        ReceiverStream::new(events),
+        None,
+        host_sse_event,
+    ))
 }
 
 #[derive(Deserialize)]

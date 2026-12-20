@@ -441,16 +441,23 @@ pub struct AppContext {
     /// index build seals embedding and must leave an answer being written
     /// alone.
     pub(super) remote_generation_seal: Arc<RemoteSeal>,
-    /// The embedder that answers another instance's request for a model by
-    /// name, kept so that consecutive requests reuse it. It is a handle on
-    /// this context's own embed worker, so a model this workspace also uses is
-    /// the one already resident there. Locked across a load, so concurrent
-    /// requests for a new model load it once.
-    pub(super) model_embedder: tokio::sync::Mutex<Option<ModelEmbedder>>,
+    /// The same for reading on a remote host. No build touches it, as none
+    /// touches `read_manager`.
+    pub(super) remote_reading_seal: Arc<RemoteSeal>,
+    /// The embedders that answer another instance's requests for a model by
+    /// name, kept so that later requests reuse them: one for each model asked
+    /// for, because an instance embeds with two in turn, its index's and the
+    /// one it measures voice with. Each is a handle on this context's own
+    /// embed worker, which decides what stays resident, so a model this
+    /// workspace also uses is the one already there. Locked across a load, so
+    /// concurrent requests for a new model load it once.
+    pub(super) model_embedders: tokio::sync::Mutex<Vec<ModelEmbedder>>,
     /// The generator that answers another instance's requests, kept as
-    /// `model_embedder` is: a handle on this context's own generation worker
+    /// `model_embedders` are: a handle on this context's own generation worker
     /// or Ollama, never the generator this workspace has attached.
     pub(super) model_generator: tokio::sync::Mutex<Option<ModelGenerator>>,
+    /// The reader that answers another instance's reads, in the same way.
+    pub(super) model_reader: tokio::sync::Mutex<Option<super::reading::ModelReader>>,
 }
 
 impl AppContext {

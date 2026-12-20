@@ -803,12 +803,12 @@ describe("HttpSearchApi", () => {
   it("asks for the reader as it does for the generator", async () => {
     (fetch as any).mockResolvedValue({ ok: true, status: 200, json: async () => true });
     await expect(api.isReaderReady()).resolves.toBe(true);
-    await api.listReaderModels();
+    await api.getReaderCatalogue();
     await api.getReaderModelSize("org/reader");
     await api.loadReaderModel();
     expect((fetch as any).mock.calls).toEqual([
       ["/api/reader/ready"],
-      ["/api/reader/models"],
+      ["/api/reader/catalogue"],
       ["/api/reader/models/size?model_id=org%2Freader"],
       ["/api/reader/load", { method: "POST" }],
     ]);

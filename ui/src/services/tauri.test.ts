@@ -680,12 +680,12 @@ describe("TauriSearchApi", () => {
   it("asks for the reader as it does for the generator", async () => {
     (invoke as any).mockResolvedValue(true);
     await expect(api.isReaderReady()).resolves.toBe(true);
-    await api.listReaderModels();
+    await api.getReaderCatalogue();
     await api.getReaderModelSize("org/reader");
     await api.loadReaderModel();
     expect((invoke as any).mock.calls).toEqual([
       ["is_reader_ready"],
-      ["list_reader_models"],
+      ["get_reader_catalogue"],
       ["get_reader_model_size", { modelId: "org/reader" }],
       ["load_reader_model"],
     ]);

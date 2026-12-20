@@ -149,8 +149,6 @@ impl AppContext {
             embedder: self.embedder.lock().is_some(),
             style_embedder: self.style_embedder.lock().is_some(),
             generator,
-            reader_engines: wilkes_core::read::ReaderEngine::supported(),
-            memory_bytes: wilkes_core::memory::total_bytes().map_err(|e| format!("{e:#}"))?,
         })
     }
 
@@ -739,6 +737,8 @@ impl AppContext {
     }
 
     pub async fn lovm_dictionaries(&self) -> anyhow::Result<Vec<DictionaryStatus>> {
+        // Their files are where the reader runs; how well they fit is kept here.
+        let there = self.reader_catalogue().await?.dictionaries;
         let paths = self.read_manager.paths().clone();
         let reader = self.reader.lock().clone();
         tokio::task::spawn_blocking(move || {
@@ -760,7 +760,7 @@ impl AppContext {
                         layers_covered: (0..d.layers_covered).collect(),
                         layers: d.layers.to_vec(),
                         size_bytes: d.size_bytes(),
-                        installed: d.is_installed(&paths),
+                        installed: there.iter().any(|id| id == d.id),
                         fit,
                     })
                 })
@@ -839,6 +839,17 @@ impl AppContext {
         if dependencies.reader.is_none() && dependencies.embedder.is_none() {
             return Err("There is no model to validate signals on".to_string());
         }
+        let dictionary = Self::selected_dictionary(&settings, dependencies.reader.as_ref());
+        let dictionary_installed = match dictionary {
+            Some(chosen) => self
+                .reader_catalogue()
+                .await
+                .map_err(|error| format!("{error:#}"))?
+                .dictionaries
+                .iter()
+                .any(|id| id == chosen.id),
+            None => false,
+        };
         let cancel = CancellationToken::new();
         {
             let mut running = self.lovm.validation.lock();
@@ -853,7 +864,8 @@ impl AppContext {
                 paths: ctx.read_manager.paths().clone(),
                 dir: ctx.lovm_dir(),
                 events: Arc::clone(&ctx.events),
-                dictionary: Self::selected_dictionary(&settings, dependencies.reader.as_ref()),
+                dictionary,
+                dictionary_installed,
                 baseline: settings.lovm.baseline.clone(),
                 dependencies,
                 cancel: cancel.clone(),
@@ -911,6 +923,8 @@ struct ValidationRun {
     dir: PathBuf,
     events: Arc<dyn EventEmitter>,
     dictionary: Option<&'static Dictionary>,
+    /// Whether its files are where the reader runs.
+    dictionary_installed: bool,
     baseline: Vec<PathBuf>,
     dependencies: Dependencies,
     cancel: CancellationToken,
@@ -960,7 +974,7 @@ impl ValidationRun {
                     fitting::fit_readout(reader.as_ref(), &self.paths, sets, concept, &self.cancel)?;
                 }
             }
-            let dictionary = self.dictionary.filter(|d| d.is_installed(&self.paths));
+            let dictionary = self.dictionary.filter(|_| self.dictionary_installed);
             if let Some(dictionary) = dictionary {
                 for (done, concept) in Concept::ALL.into_iter().enumerate() {
                     progress(

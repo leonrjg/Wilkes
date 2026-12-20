@@ -134,14 +134,7 @@ impl Reader for WorkerReader {
         progress: Option<&ProgressTx>,
         cancel: &CancellationToken,
     ) -> anyhow::Result<ReadResult> {
-        if let Some(needed) = operation.requires() {
-            anyhow::ensure!(
-                self.supports(needed),
-                "'{}' does not provide {}",
-                self.target.model_id,
-                needed.describe()
-            );
-        }
+        self.ensure_provides(&operation)?;
         self.tokio_handle
             .block_on(submit(&self.manager, &self.target, operation, progress, cancel))
     }

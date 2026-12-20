@@ -225,10 +225,10 @@ impl AppContext {
     ) -> Result<Arc<dyn Embedder>, ConsumerError> {
         let settings = self.settings().await;
         let location = EmbeddingLocation::local_from_settings(&settings, address.engine);
-        let mut held = self.model_embedder.lock().await;
+        let mut held = self.model_embedders.lock().await;
         if let Some(loaded) = held
-            .as_ref()
-            .filter(|loaded| loaded.address == *address && loaded.location == location)
+            .iter()
+            .find(|loaded| loaded.address == *address && loaded.location == location)
         {
             return Ok(Arc::clone(&loaded.embedder));
         }
@@ -272,7 +272,8 @@ impl AppContext {
                     ),
                 )
             })?;
-        *held = Some(ModelEmbedder {
+        held.retain(|loaded| loaded.address != *address);
+        held.push(ModelEmbedder {
             address: address.clone(),
             location,
             embedder: Arc::clone(&embedder),
@@ -379,6 +380,11 @@ impl AppContext {
                 .await
                 .err()
                 .map(|error| format!("{error:#}")),
+            RemoteTask::Reading => self
+                .reader_catalogue()
+                .await
+                .err()
+                .map(|error| format!("{error:#}")),
         }
     }
     /// Drop what runs `task` after the place it runs has changed, and load it
@@ -387,6 +393,7 @@ impl AppContext {
         match task {
             RemoteTask::Embedding => self.embedding_location_changed(),
             RemoteTask::Generation => self.generation_location_changed(),
+            RemoteTask::Reading => self.reading_location_changed(),
         }
     }
     /// What this installation can embed with, from wherever it embeds: the
@@ -422,6 +429,7 @@ impl AppContext {
     /// under way finishes where it started.
     pub fn embedding_location_changed(self: &Arc<Self>) {
         self.detach_semantic_embedder();
+        self.reload_style_embedder();
         let ctx = Arc::clone(self);
         tokio::spawn(async move {
             ctx.activate_required_search_runtime_from_disk().await;

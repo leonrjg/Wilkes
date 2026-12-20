@@ -103,6 +103,20 @@ pub struct ReaderCapability {
     pub resident_bytes: Option<u64>,
 }
 
+/// What a machine can read with: the one that reads, which is not always this
+/// one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReaderCatalogue {
+    /// The engines that run there.
+    pub engines: Vec<ReaderEngine>,
+    /// The memory it has, to show a model's size beside.
+    pub memory_bytes: u64,
+    /// The models of every one of those engines.
+    pub models: Vec<ReaderCapability>,
+    /// The feature dictionaries whose files are there, by catalogue id.
+    pub dictionaries: Vec<String>,
+}
+
 /// What an installed reader turned out to be, measured by loading it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReaderReport {
@@ -593,6 +607,19 @@ pub trait Reader: Send + Sync {
 
     fn supports(&self, operation: ReaderOperation) -> bool {
         self.report().operations.contains(&operation)
+    }
+
+    /// Refuse what the model lacks, before anything is sent to it.
+    fn ensure_provides(&self, operation: &ReadOperation) -> anyhow::Result<()> {
+        if let Some(needed) = operation.requires() {
+            anyhow::ensure!(
+                self.supports(needed),
+                "'{}' does not provide {}",
+                self.model_id(),
+                needed.describe()
+            );
+        }
+        Ok(())
     }
 
     fn token_logprobs(

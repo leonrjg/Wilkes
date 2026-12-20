@@ -693,7 +693,7 @@ pub fn run() {
             reset_session_steering,
             save_document,
             is_reader_ready,
-            list_reader_models,
+            get_reader_catalogue,
             get_reader_model_size,
             load_reader_model,
             lovm_status,

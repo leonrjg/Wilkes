@@ -4,22 +4,28 @@
 //! addressed and authenticated, what its failures are, how its event streams
 //! are read, and how a cancellation reaches a request already sent. What is
 //! asked of the host belongs to the task:
-//! [`crate::embed::engines::remote`] embeds there and
-//! [`crate::generate::engines::remote`] generates there.
+//! [`crate::embed::engines::remote`] embeds there,
+//! [`crate::generate::engines::remote`] generates there and
+//! [`crate::read::engines::remote`] reads there.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use crate::worker::fault::WorkerFault;
+use crate::worker::fault::{is_worker_gone, WorkerFault};
 
 /// Reaching the host, not the answer: a host that is off is known in this
 /// long, which keeps a cancelled or doomed task inside its deadline.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long a stream may carry nothing at all. The host sends a keep-alive
+/// every few seconds however long a model takes to load or to answer,
+/// so this bounds a host that vanished and not one that is busy.
+pub(crate) const SILENCE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Cancellation for one task's requests to a remote host, owned by the context
 /// that seals its workers.
@@ -74,6 +80,33 @@ impl RemoteSeal {
 
 pub(crate) fn cancelled() -> anyhow::Error {
     WorkerFault::gone("the request to the other Wilkes was cancelled")
+}
+
+/// A failure on the host, and whether it was the host's worker ending. That
+/// distinction has to cross: a caller with a list to work through goes on
+/// after one failed item, but stops when the next one would start a worker.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostFailure {
+    pub message: String,
+    pub worker_gone: bool,
+}
+
+impl HostFailure {
+    pub fn of(error: &anyhow::Error) -> Self {
+        Self {
+            message: format!("{error:#}"),
+            worker_gone: is_worker_gone(error),
+        }
+    }
+
+    pub(crate) fn into_error(self, host: &RemoteHost) -> anyhow::Error {
+        let message = format!("Wilkes host {}: {}", host.base_url(), self.message);
+        if self.worker_gone {
+            WorkerFault::gone(message)
+        } else {
+            anyhow::anyhow!(message)
+        }
+    }
 }
 
 /// A Wilkes instance's HTTP API.

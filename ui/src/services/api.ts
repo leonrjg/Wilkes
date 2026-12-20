@@ -102,7 +102,7 @@ import type {
   LensSpan,
   LovmStatus,
   OpenedSession,
-  ReaderCapability,
+  ReaderCatalogue,
   ReaderState,
   SignalReport,
   ValidationProgress,
@@ -677,7 +677,7 @@ export interface SearchApi {
   /** The single gate for what a reading model makes possible, as
    *  `isGenerationReady` is for what a writing one does. */
   isReaderReady(): Promise<boolean>;
-  listReaderModels(): Promise<ReaderCapability[]>;
+  getReaderCatalogue(): Promise<ReaderCatalogue>;
   getReaderModelSize(modelId: string): Promise<number>;
   /** Download if needed, then attach. Progress arrives on `onReaderProgress`,
    *  terminated by `onReaderDone`/`onReaderError`. */

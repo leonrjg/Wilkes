@@ -1,30 +1,84 @@
 //! Engine dispatch for reading: the one attachment and catalogue boundary, so
-//! callers never learn which engine serves a model.
+//! callers never learn which engine serves a model. A reader runs on this
+//! machine or on another Wilkes, which [`ReadingLocation`] says.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::models::progress::ProgressTx;
-use crate::read::{Reader, ReaderCapability, ReaderEngine};
+use crate::read::dictionaries::DICTIONARIES;
+use crate::read::{Reader, ReaderCapability, ReaderCatalogue, ReaderEngine};
+use crate::remote::{RemoteHost, RemoteSeal};
 use crate::worker::manager::{WorkerManager, WorkerPaths};
 
-/// Every model this build can read with, described without loading one.
-pub fn list_models(
-    engine: ReaderEngine,
-    paths: &WorkerPaths,
-) -> anyhow::Result<Vec<ReaderCapability>> {
-    super::python::list_models(engine, paths)
+use super::remote::{ReaderAddress, RemoteReader};
+
+/// Where a reader runs, and what that place needs to run it.
+#[derive(Clone)]
+pub enum ReadingLocation {
+    /// This machine, in `manager`'s worker on `device`.
+    Local {
+        manager: Box<WorkerManager>,
+        device: String,
+    },
+    /// Another Wilkes instance. The device is its own.
+    Remote {
+        host: Arc<RemoteHost>,
+        seal: Arc<RemoteSeal>,
+    },
 }
 
-/// Install the model if it is not here, measure it, and attach it.
+/// Everything that can be read with at `location`, described without loading
+/// any of it.
+pub async fn catalogue(location: &ReadingLocation) -> anyhow::Result<ReaderCatalogue> {
+    match location {
+        ReadingLocation::Remote { host, .. } => host.reader_catalogue().await,
+        ReadingLocation::Local { manager, .. } => {
+            let paths = manager.paths().clone();
+            tokio::task::spawn_blocking(move || local_catalogue(&paths)).await?
+        }
+    }
+}
+
+fn local_catalogue(paths: &WorkerPaths) -> anyhow::Result<ReaderCatalogue> {
+    let engines = ReaderEngine::supported();
+    let models: Vec<Vec<ReaderCapability>> = engines
+        .iter()
+        .map(|engine| super::python::list_models(*engine, paths))
+        .collect::<anyhow::Result<_>>()?;
+    Ok(ReaderCatalogue {
+        engines,
+        memory_bytes: crate::memory::total_bytes()?,
+        models: models.into_iter().flatten().collect(),
+        dictionaries: DICTIONARIES
+            .iter()
+            .filter(|dictionary| dictionary.is_installed(paths))
+            .map(|dictionary| dictionary.id.to_string())
+            .collect(),
+    })
+}
+
+/// Install the model if it is not at `location`, measure it, and attach it.
 pub async fn attach_reader(
-    engine: ReaderEngine,
-    model_id: &str,
-    manager: WorkerManager,
-    device: String,
+    location: &ReadingLocation,
+    address: ReaderAddress,
     progress: ProgressTx,
 ) -> anyhow::Result<Arc<dyn Reader>> {
-    super::python::attach(engine, model_id, manager, device, progress).await
+    match location {
+        ReadingLocation::Remote { host, seal } => Ok(Arc::new(
+            RemoteReader::attach(Arc::clone(host), Arc::clone(seal), address, progress).await?,
+        )),
+        ReadingLocation::Local { manager, device } => {
+            super::python::attach(
+                address.engine,
+                &address.model,
+                *manager.clone(),
+                device.clone(),
+                progress,
+            )
+            .await
+        }
+    }
 }
 
 pub fn fetch_model_size(engine: ReaderEngine, model_id: &str) -> anyhow::Result<u64> {

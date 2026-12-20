@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DictionaryStatus, ReaderCapability, SignalReport, ValidationProgress } from "../lib/lovm";
+import type { DictionaryStatus, ReaderCapability, ReaderCatalogue, SignalReport, ValidationProgress } from "../lib/lovm";
 import type { EmbedDone, EmbedProgress, GenerationDone, GenerationError, Settings } from "../lib/types";
 import { useReaderStore } from "../stores/useReaderStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
@@ -17,6 +17,8 @@ const DICTIONARY: DictionaryStatus = {
   id: "dict", display_name: "Dictionary", reader: "org/other", repository: "org/sae", license: "Apache-2.0",
   width: 32_768, sparsity: 50, layers_covered: [1, 2, 3], layers: [12], size_bytes: 524_288_000, installed: false, fit: null,
 };
+const catalogueOf = (models: ReaderCapability[], patch: Partial<ReaderCatalogue> = {}): ReaderCatalogue =>
+  ({ engines: ["transformers"], memory_bytes: 24 * GB, models, dictionaries: [], ...patch });
 const REPORT: SignalReport = {
   configuration: "Qwen reader, e5 embedder",
   reference_version: 3,
@@ -54,14 +56,14 @@ describe("LovmSettingsPanel", () => {
     onUpdateSettings.mockResolvedValue(undefined);
     refreshReady.mockResolvedValue(false);
     Object.assign(api, {
-      listReaderModels: vi.fn().mockResolvedValue([
+      getReaderCatalogue: vi.fn().mockResolvedValue(catalogueOf([
         reader({}),
         reader({ model_id: "org/large", display_name: "Large", is_cached: false, is_default: false, size_bytes: null }),
-      ]),
+      ])),
       getReaderModelSize: vi.fn().mockResolvedValue(2_147_483_648),
       loadReaderModel: vi.fn().mockResolvedValue(true),
       lovmStatus: vi.fn().mockResolvedValue({
-        reader: true, embedder: true, style_embedder: false, generator: false, reader_engines: ["transformers"], memory_bytes: 24 * GB,
+        reader: true, embedder: true, style_embedder: false, generator: false,
       }),
       lovmDictionaries: vi.fn().mockResolvedValue([DICTIONARY]),
       lovmInstallDictionary: vi.fn().mockResolvedValue(undefined),
@@ -99,7 +101,7 @@ describe("LovmSettingsPanel", () => {
 
   it("asks nothing of the backend while it is hidden", async () => {
     await mount(SETTINGS, false);
-    for (const ask of ["listReaderModels", "lovmStatus", "lovmDictionaries", "lovmSignals", "getEmbedderCapabilities"]) {
+    for (const ask of ["getReaderCatalogue", "lovmStatus", "lovmDictionaries", "lovmSignals", "getEmbedderCapabilities"]) {
       expect(api[ask]).not.toHaveBeenCalled();
     }
   });
@@ -131,7 +133,7 @@ describe("LovmSettingsPanel", () => {
     await act(async () => handlers.done!({ model: "org/large" }));
     expect(screen.queryByText("50%")).not.toBeInTheDocument();
     expect(refreshReady).toHaveBeenCalled();
-    expect(api.listReaderModels).toHaveBeenCalledTimes(2);
+    expect(api.getReaderCatalogue).toHaveBeenCalledTimes(2);
   });
 
   it("reloads the reader already chosen without rewriting the settings", async () => {
@@ -142,10 +144,7 @@ describe("LovmSettingsPanel", () => {
     expect(screen.getByRole("button", { name: "Reload the reader" })).toBeEnabled();
   });
 
-  const onBoth = () => api.lovmStatus.mockResolvedValue({
-    reader: true, embedder: true, style_embedder: false, generator: false,
-    reader_engines: ["transformers", "mlx"], memory_bytes: 24 * GB,
-  });
+  const onBoth = () => api.getReaderCatalogue.mockResolvedValue(catalogueOf([reader({})], { engines: ["transformers", "mlx"] }));
   const withReader = (patch: Partial<Settings["reader"]>) =>
     ({ ...SETTINGS, reader: { ...SETTINGS.reader, ...patch } }) as Settings;
 
@@ -165,23 +164,26 @@ describe("LovmSettingsPanel", () => {
     fireEvent.click(picker.getByRole("radio", { name: "Transformers" }));
     expect(onUpdateSettings).not.toHaveBeenCalled();
 
-    let list!: (models: ReaderCapability[]) => void;
-    api.listReaderModels.mockReturnValue(new Promise((resolve) => { list = resolve; }));
+    let list!: (catalogue: ReaderCatalogue) => void;
+    api.getReaderCatalogue.mockReturnValue(new Promise((resolve) => { list = resolve; }));
     await act(async () => fireEvent.click(picker.getByRole("radio", { name: "MLX" })));
     const next = withReader({ enabled: true, engine: "mlx", model: null });
     expect(onUpdateSettings).toHaveBeenCalledWith({ reader: next.reader });
 
-    const readings = api.listReaderModels.mock.calls.length;
+    const readings = api.getReaderCatalogue.mock.calls.length;
     rerender(<LovmSettingsPanel api={api} settings={next} onUpdateSettings={onUpdateSettings} visible />);
     await act(async () => {});
-    expect(api.listReaderModels).toHaveBeenCalledTimes(readings + 1);
+    expect(api.getReaderCatalogue).toHaveBeenCalledTimes(readings + 1);
     expect(screen.queryByRole("button", { name: /^Reader Default/ })).not.toBeInTheDocument();
     expect(screen.getByText("No reader models found")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Select a model" })).toBeDisabled();
     expect(screen.getByText(/no attention or input attribution, so some signals stay unavailable/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Device")).not.toBeInTheDocument();
 
-    await act(async () => list([reader({ engine: "mlx", model_id: "org/reader-4bit", display_name: "Four bit" })]));
+    await act(async () => list(catalogueOf(
+      [reader({ engine: "mlx", model_id: "org/reader-4bit", display_name: "Four bit" })],
+      { engines: ["transformers", "mlx"] },
+    )));
     onUpdateSettings.mockClear();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Read with this model" })));
     expect(onUpdateSettings).toHaveBeenCalledWith({
@@ -201,12 +203,12 @@ describe("LovmSettingsPanel", () => {
   });
 
   it("puts each reader's memory beside the machine's, and warns past two thirds of it", async () => {
-    api.listReaderModels.mockResolvedValue([
+    api.getReaderCatalogue.mockResolvedValue(catalogueOf([
       reader({ display_name: "Small", resident_bytes: 6 * GB }),
       reader({ model_id: "org/limit", display_name: "Limit", resident_bytes: 16 * GB }),
       reader({ model_id: "org/big", display_name: "Big", resident_bytes: 16.3 * GB }),
       reader({ model_id: "org/unknown", display_name: "Unknown", resident_bytes: null }),
-    ]);
+    ]));
     await mount();
     const row = (name: string) => screen.getByText(name).closest("button")!;
     expect(row("Small")).toHaveTextContent("6 GB of 24 GB memory");
@@ -214,6 +216,26 @@ describe("LovmSettingsPanel", () => {
     expect(row("Limit")).not.toHaveTextContent("May slow");
     expect(row("Big")).toHaveTextContent("16.3 GB of 24 GB memory. May slow this computer down.");
     expect(row("Unknown")).not.toHaveTextContent("memory");
+  });
+
+  it("leaves the device to the other Wilkes when it reads, and speaks of its memory", async () => {
+    api.getReaderCatalogue.mockResolvedValue(catalogueOf([reader({ resident_bytes: 6 * GB })], { memory_bytes: 8 * GB }));
+    await mount({ ...SETTINGS, remote_reading: { enabled: true, address: "http://mini:2020" } });
+    expect(screen.queryByLabelText("Device")).not.toBeInTheDocument();
+    expect(screen.getByText(/6 GB of 8 GB memory\. May slow that computer down/)).toBeInTheDocument();
+  });
+
+  it("offers the one engine the other Wilkes has when the one chosen does not run there", async () => {
+    await mount({
+      ...withReader({ enabled: true, engine: "mlx", model: "org/reader-4bit" }),
+      remote_reading: { enabled: true, address: "http://mini:2020" },
+    });
+    const picker = within(screen.getByRole("radiogroup", { name: "Reader engine" }));
+    expect(picker.queryByRole("radio", { name: "MLX" })).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(picker.getByRole("radio", { name: "Transformers" })));
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      reader: { ...SETTINGS.reader, enabled: true, engine: "transformers", model: null },
+    });
   });
 
   it("says why an install did not finish", async () => {
@@ -292,7 +314,7 @@ describe("LovmSettingsPanel", () => {
 
   it("cannot measure without a reader", async () => {
     api.lovmStatus.mockResolvedValue({
-      reader: false, embedder: true, style_embedder: false, generator: false, reader_engines: ["transformers"], memory_bytes: 24 * GB,
+      reader: false, embedder: true, style_embedder: false, generator: false,
     });
     await mount();
     expect(steps()[0]).toBe("To do");

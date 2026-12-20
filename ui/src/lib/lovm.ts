@@ -45,6 +45,18 @@ export interface ReaderCapability {
   resident_bytes: number | null;
 }
 
+/** What the machine that reads can read with, this one or another. */
+export interface ReaderCatalogue {
+  /** The engines that run there. */
+  engines: ReaderEngine[];
+  /** The memory it has, to show a model's size beside. */
+  memory_bytes: number;
+  /** The models of every one of those engines. */
+  models: ReaderCapability[];
+  /** The feature dictionaries whose files are there, by id. */
+  dictionaries: string[];
+}
+
 export interface ReaderSettings {
   enabled: boolean;
   engine: ReaderEngine;
@@ -329,10 +341,6 @@ export interface LovmStatus {
   embedder: boolean;
   style_embedder: boolean;
   generator: boolean;
-  /** The engines this machine can read with. */
-  reader_engines: ReaderEngine[];
-  /** The machine's memory, to show a model's size beside. */
-  memory_bytes: number;
 }
 
 export interface SignalStatus {

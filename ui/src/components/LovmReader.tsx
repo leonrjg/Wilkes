@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { LovmStatus, ReaderCapability, ReaderEngine } from "../lib/lovm";
+import type { ReaderCapability, ReaderCatalogue, ReaderEngine } from "../lib/lovm";
 import { OPERATIONS, READER_ENGINES } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
 import type { Settings } from "../lib/types";
@@ -103,30 +103,32 @@ const MEMORY_LIMIT = 2 / 3;
 
 /** What a model will occupy beside what the machine has. Nothing while either
  *  is unknown. */
-function ModelMemory({ resident, machine }: { resident: number | null; machine: number | null }) {
+function ModelMemory({ resident, machine, remote }: { resident: number | null; machine: number | null; remote: boolean }) {
   if (resident === null || machine === null) return null;
   const size = (bytes: number) => formatModelBytes(bytes).replace(".0 GB", " GB");
   const heavy = resident > machine * MEMORY_LIMIT;
   return (
     <span className={`ml-3.5 mt-0.5 text-[9px] ${heavy ? "text-[var(--accent-amber)]" : "text-[var(--text-dim)]"}`}>
       {size(resident)} of {size(machine)} memory
-      {heavy && ". May slow this computer down."}
+      {heavy && `. May slow ${remote ? "that" : "this"} computer down.`}
     </span>
   );
 }
 
 /** The reading model: which one, whether it is here, and getting it. The
  *  counterpart of GenerationPanel for the model that reads. */
-export default function LovmReader({ api, settings, models, status: machine, install, onUpdateSettings }: {
+export default function LovmReader({ api, settings, catalogue, install, onUpdateSettings }: {
   api: SearchApi;
   settings: Settings;
-  models: ReaderCapability[];
-  /** Null until the backend has said what this machine is. */
-  status: LovmStatus | null;
+  /** Null until the machine that reads has said what it can read with. */
+  catalogue: ReaderCatalogue | null;
   install: ReaderInstall;
   onUpdateSettings: (patch: Partial<Settings>) => Promise<void>;
 }) {
   const { reader } = settings;
+  // The device is the machine's that reads, so there is none to choose here
+  // when that is another Wilkes.
+  const remote = settings.remote_reading?.enabled ?? false;
   const ready = useReaderStore((state) => state.ready);
   const [filter, setFilter] = useState("");
   const [draftModelId, setDraftModelId] = useState<string | null>(reader.model);
@@ -142,7 +144,7 @@ export default function LovmReader({ api, settings, models, status: machine, ins
 
   // The list is read again for a new engine; until it is here, the models of
   // the old one are not on offer.
-  const offered = models.filter((model) => model.engine === reader.engine);
+  const offered = (catalogue?.models ?? []).filter((model) => model.engine === reader.engine);
   const selectedId = draftModelId ?? offered.find((model) => model.is_default)?.model_id ?? null;
   const listed = offered.map((model) => ({ ...model, size_bytes: model.size_bytes ?? sizes[model.model_id] ?? null }));
   const selected = listed.find((model) => model.model_id === selectedId) ?? null;
@@ -199,11 +201,13 @@ export default function LovmReader({ api, settings, models, status: machine, ins
 
   return (
     <section className="flex flex-col gap-3">
-      {machine && machine.reader_engines.length > 1 && (
+      {/* Also where there is one, if it is not the one chosen: an engine picked
+          for another machine is left by picking this one's. */}
+      {catalogue && catalogue.engines.some((engine) => engine !== reader.engine) && (
         <EnginePicker
           title="Reader engine"
           label="Reader engine"
-          engines={machine.reader_engines}
+          engines={catalogue.engines}
           selected={reader.engine}
           describe={READER_ENGINES}
           disabled={busy}
@@ -223,7 +227,7 @@ export default function LovmReader({ api, settings, models, status: machine, ins
         onFilterChange={setFilter}
         onSelect={(model) => void choose(model)}
         note={(model) => (
-          <ModelMemory resident={model.resident_bytes} machine={machine?.memory_bytes ?? null} />
+          <ModelMemory resident={model.resident_bytes} machine={catalogue?.memory_bytes ?? null} remote={remote} />
         )}
       />
       {selected && (
@@ -233,7 +237,7 @@ export default function LovmReader({ api, settings, models, status: machine, ins
         </p>
       )}
       <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-main)] bg-[var(--bg-active)]/30 p-3">
-        {reader.engine === "transformers" && (
+        {reader.engine === "transformers" && !remote && (
           <label className="flex flex-col gap-1">
             <span className="text-xs text-[var(--text-muted)]">Device</span>
             <select

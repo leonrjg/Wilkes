@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Check, X } from "react-feather";
-import type { DictionaryStatus, LovmSettings, LovmStatus, ReaderCapability } from "../lib/lovm";
+import type { DictionaryStatus, LovmSettings, LovmStatus, ReaderCatalogue } from "../lib/lovm";
 import { errorMessage } from "../lib/lovm/session";
 import type { Settings } from "../lib/types";
 import type { SearchApi } from "../services/api";
@@ -29,7 +29,7 @@ const HEADING = "mb-2 text-[10px] font-medium uppercase tracking-wider text-[var
 const CARD = "rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] p-3";
 
 /** The models that add to what the reader can do alone. */
-const EXTRAS: { role: Exclude<keyof LovmStatus, "reader" | "reader_engines" | "memory_bytes">; label: string; gives: string; where: string }[] = [
+const EXTRAS: { role: Exclude<keyof LovmStatus, "reader">; label: string; gives: string; where: string }[] = [
   { role: "embedder", label: "Embedding model", gives: "Rough transitions, drift, repetition and filler", where: "Choose one under Semantic, Models." },
   { role: "generator", label: "Language model", gives: "Explanations, remarks and rewrites", where: "Choose one under Generation, LLMs." },
   { role: "style_embedder", label: "Style embedder", gives: "Shifts of voice", where: "Choose one under Voice, below." },
@@ -42,7 +42,7 @@ const BASELINE_MATCHES = 8;
  *  shows while the feature is not ready, because it is what makes it ready. */
 export default function LovmSettingsPanel({ api, settings, onUpdateSettings, visible }: Props) {
   const { lovm, reader } = settings;
-  const [models, setModels] = useState<ReaderCapability[]>([]);
+  const [catalogue, setCatalogue] = useState<ReaderCatalogue | null>(null);
   const [status, setStatus] = useState<LovmStatus | null>(null);
   const [dictionaries, setDictionaries] = useState<DictionaryStatus[]>([]);
   const [revision, setRevision] = useState(0);
@@ -81,7 +81,7 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
     if (!visible) return;
     let current = true;
     const isCurrent = () => current;
-    read("Could not list the reader models", api.listReaderModels(), setModels, isCurrent);
+    read("Could not list the reader models", api.getReaderCatalogue(), setCatalogue, isCurrent);
     read("Could not say which models are ready", api.lovmStatus(), setStatus, isCurrent);
     read("Could not list the feature dictionaries", api.lovmDictionaries(), setDictionaries, isCurrent);
     void refreshReady();
@@ -126,7 +126,7 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
               <Step done={status.reader} title="Choose a reader">
                 <p className="text-[10px] text-[var(--text-dim)]">
                   {status.reader
-                    ? models.find((model) => model.engine === reader.engine && model.model_id === reader.model)?.display_name
+                    ? catalogue?.models.find((model) => model.engine === reader.engine && model.model_id === reader.model)?.display_name
                       ?? reader.model
                     : "Pick a model below. Nothing shows in the editor without one."}
                 </p>
@@ -175,8 +175,7 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
       <LovmReader
         api={api}
         settings={settings}
-        models={models}
-        status={status}
+        catalogue={catalogue}
         install={install}
         onUpdateSettings={onUpdateSettings}
       />

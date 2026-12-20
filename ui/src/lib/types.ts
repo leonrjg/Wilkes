@@ -1605,6 +1605,8 @@ export interface Settings {
   remote_embedding?: RemoteHostSettings;
   /** Running text generation on another Wilkes instance instead of this one. */
   remote_generation?: RemoteHostSettings;
+  /** Running the reader on another Wilkes instance instead of this one. */
+  remote_reading?: RemoteHostSettings;
   /** Transcription and description of the pictures inside documents. */
   image_analysis?: ImageAnalysisSettings;
 }
@@ -1641,7 +1643,7 @@ export interface HttpApiStatus extends HttpApiSettings {
 }
 
 /** What can be run on another Wilkes instance. */
-export type RemoteTask = "embedding" | "generation";
+export type RemoteTask = "embedding" | "generation" | "reading";
 
 /** Where a task runs: this machine, or the Wilkes HTTP API at `address`. */
 export interface RemoteHostSettings {

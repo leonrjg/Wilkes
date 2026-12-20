@@ -9,6 +9,7 @@ const integrationsPanel = vi.hoisted(() => ({
 }));
 
 const generationPanelMounted = vi.hoisted(() => vi.fn());
+const lovmPanelMounted = vi.hoisted(() => vi.fn());
 
 // Mock sub-components
 vi.mock("./SemanticPanel", () => ({ default: () => <div data-testid="semantic-panel">SemanticPanel</div> }));
@@ -25,9 +26,15 @@ vi.mock("./GenerationPanel", async () => {
     },
   };
 });
-vi.mock("./LovmSettingsPanel", () => ({
-  default: ({ visible }: { visible: boolean }) => <div data-testid="lovm-panel">{visible ? "shown" : "hidden"}</div>,
-}));
+vi.mock("./LovmSettingsPanel", async () => {
+  const { useEffect } = await import("react");
+  return {
+    default: ({ visible }: { visible: boolean }) => {
+      useEffect(() => lovmPanelMounted(), []);
+      return <div data-testid="lovm-panel">{visible ? "shown" : "hidden"}</div>;
+    },
+  };
+});
 vi.mock("./ChunkingPanel", () => ({ default: () => <div data-testid="chunking-panel">ChunkingPanel</div> }));
 vi.mock("./DataPanel", () => ({ default: () => <div data-testid="data-panel">DataPanel</div> }));
 vi.mock("./ExtensionsPanel", () => ({ default: () => <div data-testid="extensions-panel">ExtensionsPanel</div> }));
@@ -738,7 +745,7 @@ describe("SettingsModal", () => {
       render(<SettingsModal {...defaultProps} />);
     });
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
-    expect(screen.getAllByText("On this computer")).toHaveLength(2);
+    expect(screen.getAllByText("On this computer")).toHaveLength(3);
     // No address, nothing to turn on.
     expect(screen.getByLabelText("Embed on another Wilkes")).toBeDisabled();
 
@@ -803,6 +810,41 @@ describe("SettingsModal", () => {
     expect(screen.getByTestId("generation-panel")).toHaveTextContent("remote models");
     // Embeddings are placed separately.
     expect(screen.getByLabelText("Embed on another Wilkes")).not.toBeChecked();
+  });
+
+  it("sends reading to another Wilkes and reads what it can read with from there", async () => {
+    mockApi.configureRemoteHost.mockResolvedValue({
+      enabled: true,
+      address: "http://mini.local:2020",
+      has_token: true,
+      error: null,
+    });
+    const onSettingsUpdate = vi.fn();
+    await act(async () => {
+      render(<SettingsModal {...defaultProps} onSettingsUpdate={onSettingsUpdate} />);
+    });
+    fireEvent.change(screen.getByLabelText("Reading host address"), {
+      target: { value: "http://mini.local:2020" },
+    });
+    fireEvent.change(screen.getByLabelText("Reading host token"), { target: { value: "secret" } });
+    lovmPanelMounted.mockClear();
+    generationPanelMounted.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Read on another Wilkes"));
+    });
+
+    expect(mockApi.configureRemoteHost).toHaveBeenCalledWith(
+      "reading",
+      true,
+      "http://mini.local:2020",
+      "secret",
+    );
+    expect(onSettingsUpdate).toHaveBeenCalledWith({
+      remote_reading: { enabled: true, address: "http://mini.local:2020" },
+    });
+    expect(lovmPanelMounted).toHaveBeenCalledTimes(1);
+    expect(generationPanelMounted).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Generate on another Wilkes")).not.toBeChecked();
   });
 
   it("preserves the custom instructions cursor while persisting an edit", async () => {

@@ -23,17 +23,13 @@ use crate::generate::{
     Generator, StopReason,
 };
 use crate::models::progress::{EmbedProgress, ProgressTx};
-use crate::remote::{cancelled, RemoteHost, RemoteSeal};
+use crate::remote::{cancelled, HostFailure, RemoteHost, RemoteSeal, SILENCE_TIMEOUT};
 use crate::types::{GeneratorDescriptor, GeneratorModel};
-use crate::worker::fault::{is_worker_gone, WorkerFault};
+use crate::worker::fault::WorkerFault;
 
 /// The host's model list. Longer than the host gives its own Ollama to answer,
 /// so that what went wrong there is what is reported here.
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(40);
-/// How long a stream may carry nothing at all. The host sends a keep-alive
-/// every few seconds however long a model takes to load or to read its prompt,
-/// so this bounds a host that vanished and not one that is busy.
-const SILENCE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What names a generator on the host: an engine, that engine's model id, and
 /// the context window to run it with.
@@ -72,33 +68,6 @@ pub enum GenerateEvent {
         runtime: Option<GenerationRuntime>,
     },
     Error(HostFailure),
-}
-
-/// A failure on the host, and whether it was the host's worker ending. That
-/// distinction has to cross: a caller with a list to work through goes on
-/// after one failed item, but stops when the next one would start a worker.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct HostFailure {
-    pub message: String,
-    pub worker_gone: bool,
-}
-
-impl HostFailure {
-    pub fn of(error: &anyhow::Error) -> Self {
-        Self {
-            message: format!("{error:#}"),
-            worker_gone: is_worker_gone(error),
-        }
-    }
-
-    fn into_error(self, host: &RemoteHost) -> anyhow::Error {
-        let message = format!("Wilkes host {}: {}", host.base_url(), self.message);
-        if self.worker_gone {
-            WorkerFault::gone(message)
-        } else {
-            anyhow::anyhow!(message)
-        }
-    }
 }
 
 impl RemoteHost {

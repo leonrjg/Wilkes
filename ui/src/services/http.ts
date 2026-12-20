@@ -101,7 +101,7 @@ import type {
   LensSpan,
   LovmStatus,
   OpenedSession,
-  ReaderCapability,
+  ReaderCatalogue,
   ReaderState,
   SignalReport,
   ValidationProgress,
@@ -1022,10 +1022,10 @@ export class HttpSearchApi implements SearchApi {
     return res.json() as Promise<boolean>;
   }
 
-  async listReaderModels(): Promise<ReaderCapability[]> {
-    const res = await fetch("/api/reader/models");
-    if (!res.ok) throw await responseError(res, "listReaderModels");
-    return res.json() as Promise<ReaderCapability[]>;
+  async getReaderCatalogue(): Promise<ReaderCatalogue> {
+    const res = await fetch("/api/reader/catalogue");
+    if (!res.ok) throw await responseError(res, "getReaderCatalogue");
+    return res.json() as Promise<ReaderCatalogue>;
   }
 
   async getReaderModelSize(modelId: string): Promise<number> {

@@ -53,28 +53,30 @@ docker compose up
 # Now you can visit localhost:2000
 ```
 
-### Embedding and generating on another computer
-A desktop Wilkes can have another Wilkes compute its embeddings, its generated
-text, or both — a desktop computer with a GPU doing the work for a laptop, say.
-The library, its index and reading stay on the laptop; only text goes out, and
-vectors or generated text come back.
+### Running models on another computer
+A desktop Wilkes can have another Wilkes compute its embeddings, generate its
+text, read its drafts (LOVM), or any of the three — a desktop computer with a GPU
+doing the work for a laptop, say. The library, its index and text extraction stay
+on the laptop; only text goes out, and vectors, generated text or measurements
+come back.
 
 1. On the computer doing the work, turn on Settings › Servers › HTTP API with a
    bind address the laptop can reach (`0.0.0.0`, or its LAN or Tailscale address).
    *Require bearer token* there is optional; with it on, copy the token. A
    `wilkes-server` works too.
 2. On the laptop, open Settings › Semantic Search › Models and turn on *Embed on
-   another Wilkes*, or Settings › Generation › LLMs and turn on *Generate on another
-   Wilkes*. Enter the other computer's address (`http://192.168.1.20:2020`) and, if
-   it requires one, its token. The two are set separately and can name different
+   another Wilkes*, Settings › Generation › LLMs and turn on *Generate on another
+   Wilkes*, or Settings › LOVM and turn on *Read on another Wilkes*. Enter the other computer's address (`http://192.168.1.20:2020`) and, if
+   it requires one, its token. The three are set separately and can name different
    computers.
 
 Models download on the computer doing the work, with progress shown on the laptop.
 With Ollama as the generation backend, the models are the ones in the other
 computer's Ollama, which it need not expose itself. An index built either way stays
 usable after switching back, as long as the model is the same. While the other
-computer cannot be reached, what runs there (semantic search and indexing, or
-generation) stops until it can be, or until the setting is turned off.
+computer cannot be reached, what runs there (semantic search and indexing,
+generation, or reading drafts) stops until it can be, or until the setting is
+turned off.
 
 ### Demo
 You can visit https://demo.wilkes.app to use the app online with your own sample files.

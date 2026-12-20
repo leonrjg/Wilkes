@@ -36,6 +36,10 @@ pub enum ConsumerErrorCode {
     /// never downloads one on the way: a download is a separate request, so
     /// that its progress can be reported and it can be cancelled.
     ModelNotInstalled,
+    /// A read was meant for a reader this host no longer has: its model was
+    /// updated, or runs at another precision, and what the caller fitted to it
+    /// does not apply.
+    ReaderChanged,
 }
 
 impl ConsumerErrorCode {
@@ -55,6 +59,7 @@ impl ConsumerErrorCode {
             Self::IdempotencyKeyConflict => "IDEMPOTENCY_KEY_CONFLICT",
             Self::IndexIdentityUnverified => "INDEX_IDENTITY_UNVERIFIED",
             Self::ModelNotInstalled => "MODEL_NOT_INSTALLED",
+            Self::ReaderChanged => "READER_CHANGED",
         }
     }
 }

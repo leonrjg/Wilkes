@@ -4,7 +4,7 @@ use wilkes_core::lovm::types::{
     Badge, Brief, DictionaryStatus, Draft, DraftComparison, Lens, LensSpan, LovmStatus,
     OpenedSession, ReaderState, SignalReport,
 };
-use wilkes_core::read::ReaderCapability;
+use wilkes_core::read::ReaderCatalogue;
 
 use crate::*;
 
@@ -14,11 +14,9 @@ pub(crate) async fn is_reader_ready(window: tauri::Window) -> bool {
 }
 
 #[tauri::command]
-pub(crate) async fn list_reader_models(
-    window: tauri::Window,
-) -> Result<Vec<ReaderCapability>, String> {
+pub(crate) async fn get_reader_catalogue(window: tauri::Window) -> Result<ReaderCatalogue, String> {
     window_context(&window)
-        .list_reader_models()
+        .reader_catalogue()
         .await
         .map_err(|e| format!("{e:#}"))
 }

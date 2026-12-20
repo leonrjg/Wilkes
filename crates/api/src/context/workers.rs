@@ -173,6 +173,7 @@ impl AppContext {
             manager.request_shutdown();
         }
         self.remote_generation_seal.interrupt();
+        self.remote_reading_seal.interrupt();
     }
     /// What a cancellation does to the workers: kill without a grace period,
     /// and let nothing start another until the cancelled work has stopped.

@@ -120,7 +120,7 @@ import type {
   LensSpan,
   LovmStatus,
   OpenedSession,
-  ReaderCapability,
+  ReaderCatalogue,
   ReaderState,
   SignalReport,
   ValidationProgress,
@@ -810,8 +810,8 @@ export class TauriSearchApi implements SearchApi {
     return invoke<boolean>("is_reader_ready");
   }
 
-  async listReaderModels(): Promise<ReaderCapability[]> {
-    return invoke<ReaderCapability[]>("list_reader_models");
+  async getReaderCatalogue(): Promise<ReaderCatalogue> {
+    return invoke<ReaderCatalogue>("get_reader_catalogue");
   }
 
   async getReaderModelSize(modelId: string): Promise<number> {

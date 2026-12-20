@@ -2017,3 +2017,295 @@ async fn generating_with_an_absent_model_is_refused_not_downloaded() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body.code.as_deref(), Some("MODEL_NOT_INSTALLED"));
 }
+
+/// What a stand-in host would read with, and a Python worker that reads with
+/// it: `uv` is a script, and so is the Python it installs. A text of "slow" is
+/// read until its caller withdraws it, which leaves `withdrawn` behind.
+#[cfg(unix)]
+fn reading_host() -> (tempfile::TempDir, Arc<AppState>) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let uploads_dir = root.join("uploads");
+    std::fs::create_dir_all(&uploads_dir).unwrap();
+    let paths = WorkerPaths {
+        python_override: None,
+        python_package_dir: root.clone(),
+        requirements_path: root.join("requirements.txt"),
+        uv_bin: root.join("uv"),
+        worker_bin: root.join("unused"),
+        data_dir: root.clone(),
+    };
+    let script = r#"#!/bin/sh
+case "$1 $2" in
+    "pip compile")
+        while [ $# -gt 0 ]; do
+            if [ "$1" = "--output-file" ]; then printf 'transformers==5.22.1\n' > "$2"; fi
+            shift
+        done
+        ;;
+    venv*)
+        mkdir -p "$2/bin"
+        cat > "$2/bin/python3" <<'WORKER'
+#!/bin/sh
+[ "$2" = "wilkes_python_worker" ] || exit 0
+while read -r request; do
+    case "$request" in
+        *'"op":"capability"'*)
+            echo '{"Read":{"kind":"capability","operations":["token_logprobs"],"layers":2,"attention_layers":[1],"hidden_size":4,"context_length":2048,"precision":"bfloat16","revision":"c0ffee","tokenizer":"T","device":"cpu","resident_bytes":4096,"bytes_per_token":1000,"available_bytes":100000000}}'
+            echo '{"Done":null}' ;;
+        *'"text":"slow"'*)
+            touch "ROOT/started"
+            read -r signal
+            touch "ROOT/withdrawn"
+            echo '{"Cancelled":null}' ;;
+        *'"op":"token_logprobs"'*)
+            echo '{"Read":{"kind":"token_logprobs","tokens":[{"start":0,"end":2,"logprob":-0.5,"alternatives":[]}],"expected":null}}'
+            echo '{"Done":null}' ;;
+    esac
+done
+WORKER
+        chmod +x "$2/bin/python3"
+        ;;
+esac
+"#
+    .replace("ROOT", root.to_str().unwrap());
+    std::fs::write(&paths.uv_bin, script).unwrap();
+    std::fs::set_permissions(&paths.uv_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(&paths.requirements_path, "transformers==5.22.1\n").unwrap();
+    let model = paths
+        .hub_cache()
+        .join(format!("models--{}", READER_MODEL.replace('/', "--")));
+    std::fs::create_dir_all(model.join("snapshots/c0ffee")).unwrap();
+    std::fs::write(model.join("snapshots/c0ffee/config.json"), "{}").unwrap();
+    std::fs::create_dir_all(model.join("refs")).unwrap();
+    std::fs::write(model.join("refs/main"), "c0ffee").unwrap();
+
+    let (events_tx, _) = broadcast::channel(1024);
+    let emitter = Arc::new(BroadcastEmitter {
+        tx: events_tx.clone(),
+    });
+    let (ctx, _event_rx, run) =
+        AppContext::new(root.clone(), root.join("settings.json"), paths, emitter);
+    tokio::spawn(run);
+    let state = Arc::new(AppState {
+        ctx: Some(ctx),
+        workspaces: None,
+        uploads_dir,
+        events_tx,
+    });
+    (dir, state)
+}
+
+#[cfg(unix)]
+const READER_MODEL: &str = "Qwen/Qwen3-0.6B-Base";
+
+/// One Wilkes reading on another, both real: the host reads with its own
+/// worker without adopting the model, a read withdrawn here is withdrawn
+/// there and leaves the worker to the next, and a host whose model is no
+/// longer the one attached refuses to read with it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_is_read_on_another_wilkes() {
+    use tokio_util::sync::CancellationToken;
+    use wilkes_core::read::engines::dispatch::{attach_reader, ReadingLocation};
+    use wilkes_core::read::engines::remote::ReaderAddress;
+    use wilkes_core::read::{is_cancelled, ReaderEngine};
+    use wilkes_core::remote::{RemoteHost, RemoteSeal};
+
+    let (host_dir, host) = reading_host();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host_url = format!("http://{}", listener.local_addr().unwrap());
+    let token: ApiToken = Arc::new(std::sync::RwLock::new(Some("secret".to_string())));
+    let app = api_router(Arc::clone(&host), token);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // Nothing is installed on the client, and it has no worker to run.
+    let (_client_dir, client) = handler_state();
+    let ctx = client.context();
+    let mut events = client.events_tx.subscribe();
+    wilkes_core::token_file::write(
+        &ctx.remote_token_path(wilkes_core::types::RemoteTask::Reading),
+        "secret",
+    )
+    .unwrap();
+    ctx.update_settings(serde_json::json!({
+        "reader": { "enabled": true, "engine": "transformers", "model": READER_MODEL },
+        "remote_reading": { "enabled": true, "address": host_url }
+    }))
+    .await
+    .unwrap();
+    next_event(&mut events, |name, payload| {
+        assert_ne!(name, "reader-error", "{payload}");
+        name == "reader-done"
+    })
+    .await;
+    assert!(ctx.is_reader_ready().await);
+    assert!(!host.context().is_reader_ready().await);
+    let installed = |catalogue: wilkes_core::read::ReaderCatalogue| {
+        let found = catalogue
+            .models
+            .into_iter()
+            .find(|m| m.model_id == READER_MODEL);
+        found.unwrap().is_cached
+    };
+    assert!(installed(ctx.reader_catalogue().await.unwrap()));
+    assert!(!installed(ctx.local_reader_catalogue().await.unwrap()));
+
+    let location = ReadingLocation::Remote {
+        host: Arc::new(RemoteHost::new(&host_url, Some("secret".to_string())).unwrap()),
+        seal: RemoteSeal::new(),
+    };
+    let address = ReaderAddress {
+        engine: ReaderEngine::Transformers,
+        model: READER_MODEL.to_string(),
+    };
+    let (progress, _) = tokio::sync::mpsc::channel(8);
+    let reader = attach_reader(&location, address.clone(), progress)
+        .await
+        .unwrap();
+    let read = |text: &'static str, cancel: CancellationToken| {
+        let reader = Arc::clone(&reader);
+        tokio::task::spawn_blocking(move || reader.token_logprobs("", text, 1, 0, None, &cancel))
+    };
+
+    let cancel = CancellationToken::new();
+    let slow = read("slow", cancel.clone());
+    let left = |name: &str| {
+        let path = host_dir.path().join(name);
+        async move {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !path.exists() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+        }
+    };
+    left("started").await.expect("the host never read");
+    cancel.cancel();
+    assert!(is_cancelled(&slow.await.unwrap().unwrap_err()));
+    left("withdrawn")
+        .await
+        .expect("the host went on reading for nobody");
+    let found = read("next", CancellationToken::new())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.tokens[0].logprob, -0.5);
+
+    let body = wilkes_core::read::engines::remote::HostRead {
+        reader: address.clone(),
+        identity: "reader-of-another-revision".to_string(),
+        operation: wilkes_core::read::ReadOperation::Capability,
+    };
+    let refused = |body| async {
+        read_handler(State(Arc::clone(&host)), Json(body))
+            .await
+            .err()
+    };
+    let (status, error) = refused(body.clone()).await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error.code.as_deref(), Some("READER_CHANGED"));
+
+    let absent = wilkes_core::read::engines::remote::HostRead {
+        reader: ReaderAddress {
+            model: "Qwen/Qwen3.5-2B-Base".to_string(),
+            ..address.clone()
+        },
+        ..body.clone()
+    };
+    let (_, error) = refused(absent).await.unwrap();
+    assert_eq!(error.code.as_deref(), Some("MODEL_NOT_INSTALLED"));
+
+    // Not a model a catalogue offered: neither read with nor downloaded.
+    let unknown = ReaderAddress {
+        model: "someone/else".to_string(),
+        ..address
+    };
+    let (progress, _) = tokio::sync::mpsc::channel(8);
+    let error = attach_reader(&location, unknown, progress)
+        .await
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("does not read with"), "{error}");
+
+    ctx.unload_reader();
+    host.context().kill_all_workers();
+}
+
+/// The style embedder runs where embedding does, and moves with it. The client
+/// has no worker, so one that attaches was probed on the host.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_style_embedder_runs_where_embedding_does() {
+    use wilkes_core::embed::identity::EmbeddingSpaceIdentity;
+    let identity = EmbeddingSpaceIdentity::for_test(EmbeddingEngine::SBERT, "org/style", 3);
+    let model = serde_json::json!({
+        "engine": "SBERT", "model_id": "org/style", "display_name": "Style", "description": "",
+        "repository_id": null, "dimension": 3, "supported_dimensions": [3],
+        "query_prefix": null, "passage_prefix": null, "prefix_source": "not_documented",
+        "max_input_tokens": null, "locally_available": true, "size_bytes": null,
+        "preferred_batch_size": null, "catalogued": true, "is_default": false,
+        "is_recommended": false
+    });
+    let reply = serde_json::json!({
+        "embedding_space_id": identity.id().0, "engine": "sbert", "model_id": "org/style",
+        "dimension": 3, "vectors": [[0.1, 0.2, 0.3]], "embedding_space_identity": identity,
+    });
+    let app = Router::new()
+        .route(
+            "/api/embed/capabilities",
+            get(move || async move {
+                Json(serde_json::json!({
+                    "engines": ["SBERT"], "roles": ["query", "passage"], "models": [model]
+                }))
+            }),
+        )
+        .route("/api/embed/text", post(move || async move { Json(reply) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let (_dir, state) = handler_state();
+    let ctx = state.context();
+    let mut events = state.events_tx.subscribe();
+    let style = serde_json::json!({ "engine": "SBERT", "model": "org/style", "dimension": 3 });
+    let mut semantic = serde_json::to_value(ctx.get_settings().await.semantic).unwrap();
+    semantic["selected"] =
+        serde_json::json!({ "engine": "SBERT", "model": "org/main", "dimension": 3 });
+    ctx.update_settings(serde_json::json!({
+        "semantic": semantic,
+        "lovm": {
+            "enabled": true, "show_tentative": false, "style_embedder": style,
+            "dictionary": null, "baseline": []
+        },
+        "remote_embedding": { "enabled": true, "address": host_url }
+    }))
+    .await
+    .unwrap();
+    next_event(&mut events, |name, payload| {
+        assert_ne!(name, "reader-error", "{payload}");
+        name == "reader-done"
+    })
+    .await;
+    assert!(ctx.lovm_status().await.unwrap().style_embedder);
+
+    // Back on this machine, which cannot run it: the remote one is let go of.
+    ctx.update_settings(serde_json::json!({ "remote_embedding": { "enabled": false } }))
+        .await
+        .unwrap();
+    assert!(!ctx.lovm_status().await.unwrap().style_embedder);
+
+    // Two embedders on two kinds of worker would restart it in turns there as
+    // they would here.
+    semantic["selected"] =
+        serde_json::json!({ "engine": "Fastembed", "model": "AllMiniLML6V2", "dimension": 3 });
+    ctx.update_settings(serde_json::json!({
+        "semantic": semantic,
+        "remote_embedding": { "enabled": true, "address": host_url }
+    }))
+    .await
+    .unwrap();
+    let error = ctx.load_style_embedder().await.unwrap_err();
+    assert!(error.contains("another worker"), "{error}");
+}
