@@ -1,13 +1,13 @@
 import { useCallback, useState, type ReactNode } from "react";
-import { ChevronRight } from "react-feather";
+import { ChevronRight, Edit3, Slash } from "react-feather";
 import type { AnsweredQuestion, DecisionPage, ReaderEvent, SentenceUnit, SignalStatus, TextSpan, Verdict } from "../lib/lovm";
 import { eventsOfSentence } from "../lib/lovm/analysis";
-import { BADGES, DISMISS_REASONS, TIERS, badgeLabel, detailOf, findingOf, isAboutWords } from "../lib/lovm/labels";
+import { BADGES, DISMISS_REASONS, TIERS, detailOf, findingOf, isAboutWords } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
 import type { LovmAssistant } from "../hooks/useLovm";
 import { useGenerationStream, type GenerationStreamPhase } from "../hooks/useGenerationStream";
 import { api } from "../services";
-import { BadgeGlyph, LOVM_BUTTON, LOVM_FIELD, LOVM_HEADING, LOVM_PRIMARY, Passage } from "./LovmShared";
+import { BadgePill, LOVM_BUTTON, LOVM_FIELD, LOVM_HEADING, LOVM_PRIMARY, Passage } from "./LovmShared";
 import { fileName } from "./DocumentEntryRow";
 import { PaneError } from "./PaneError";
 
@@ -37,13 +37,23 @@ function standing(rank: number): string {
 /** What a finding rests on, signal by signal. */
 function Evidence({ event, signals }: { event: ReaderEvent; signals: ReadonlyMap<string, SignalStatus> }) {
   const sources = new Set(event.support.filter((support) => support.agrees).map((support) => support.source)).size;
+  const strength = Math.round(event.strength * 100);
   return (
-    <div className="space-y-1 text-[10px] text-[var(--text-dim)]">
-      <p>{sources === 1 ? "1 source" : `${sources} sources agree`} · strength {Math.round(event.strength * 100)}%</p>
-      <ul className="space-y-1">
+    <div className="space-y-2 rounded-md bg-[var(--bg-card)] p-2.5 text-[11px] text-[var(--text-dim)]">
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <p className="font-medium text-[var(--text-muted)]">
+            {sources === 1 ? "1 source" : `${sources} sources agree`} · strength {strength}%
+          </p>
+        </div>
+        <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-[var(--border-main)]">
+          <div className="h-full rounded-full bg-[var(--lovm-tone)]" style={{ width: `${Math.min(100, Math.max(4, strength))}%` }} />
+        </div>
+      </div>
+      <ul className="space-y-1.5">
         {event.support.map((support) => (
-          <li key={support.signal}>
-            <span className="text-[var(--text-muted)]">{signals.get(support.signal)?.claim ?? support.signal}</span>
+          <li key={support.signal} className="leading-snug">
+            <span className="font-medium text-[var(--text-muted)]">{signals.get(support.signal)?.claim ?? support.signal}</span>
             {" "}
             <span title={TIERS[support.tier].meaning}>({TIERS[support.tier].label.toLowerCase()})</span>
             {": "}
@@ -66,23 +76,32 @@ function Evidence({ event, signals }: { event: ReaderEvent; signals: ReadonlyMap
  *  was made with. */
 export function Answers({ answered, page }: { answered: AnsweredQuestion[]; page: DecisionPage | null }) {
   return (
-    <div className="space-y-1.5 text-[10px] text-[var(--text-dim)]">
-      <ul className="space-y-1">
-        {answered.map(({ ask, chances }) => (
-          <li key={ask}>
-            <span className="whitespace-pre-wrap text-[var(--text-muted)] [overflow-wrap:anywhere]">{ask}</span>
-            <span className="block">
-              {[...chances].sort((a, b) => b[1] - a[1]).map(([name, chance]) => `${name} ${Math.round(chance * 100)}%`).join(" · ")}
-            </span>
-          </li>
-        ))}
+    <div className="space-y-2.5 text-[11px] text-[var(--text-dim)]">
+      <ul className="space-y-2">
+        {answered.map(({ ask, chances }) => {
+          const sorted = [...chances].sort((a, b) => b[1] - a[1]);
+          const topChance = sorted[0]?.[1] ?? 0;
+          return (
+            <li key={ask} className="space-y-1 rounded-md bg-[var(--bg-card)] p-2">
+              <span className="block whitespace-pre-wrap font-medium text-[var(--text-main)] [overflow-wrap:anywhere]">{ask}</span>
+              <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-[var(--border-main)]">
+                <div className="h-full rounded-full bg-[var(--lovm-tone)]" style={{ width: `${Math.round(topChance * 100)}%` }} />
+              </div>
+              <span className="block text-[10px] text-[var(--text-muted)]">
+                {sorted.map(([name, chance]) => `${name} ${Math.round(chance * 100)}%`).join(" · ")}
+              </span>
+            </li>
+          );
+        })}
       </ul>
       {page && (
-        <figure className="space-y-0.5">
-          <blockquote className="selectable line-clamp-6 border-l-2 border-[var(--border-strong)] pl-2 text-[var(--text-muted)]">
+        <figure className="space-y-1 rounded-md border border-[var(--border-main)] bg-[var(--bg-card)] p-2.5">
+          <blockquote className="selectable line-clamp-6 border-l-2 border-[var(--border-strong)] pl-2.5 leading-relaxed text-[var(--text-muted)]">
             {page.text}
           </blockquote>
-          <figcaption title={page.path}>{fileName(page.path)}{page.page !== null && `, page ${page.page}`}</figcaption>
+          <figcaption title={page.path} className="text-[10px] font-medium text-[var(--text-dim)]">
+            {fileName(page.path)}{page.page !== null && `, page ${page.page}`}
+          </figcaption>
         </figure>
       )}
     </div>
@@ -121,14 +140,14 @@ export function Finding({ assistant, event, signals, leading = false }: {
   };
 
   return (
-    <li className="space-y-1">
+    <li className="space-y-1.5">
       {!leading && (
-        <p className="text-[var(--text-main)]">
+        <p className="text-xs font-medium leading-snug text-[var(--text-main)]">
           {finding}
-          {event.tentative && <span className="text-[var(--text-dim)]"> · tentative</span>}
+          {event.tentative && <span className="font-normal text-[var(--text-dim)]"> · tentative</span>}
         </p>
       )}
-      {detail && <p className="text-[var(--text-muted)] [overflow-wrap:anywhere]">{detail}</p>}
+      {detail && <p className="text-xs leading-snug text-[var(--text-muted)] [overflow-wrap:anywhere]">{detail}</p>}
       {event.related && <Passage assistant={assistant} span={event.related} />}
       {event.decision && <Answers answered={event.decision.answered} page={event.decision.page} />}
       {/* How a decision was answered is above, so only words are left to add. */}
@@ -138,14 +157,14 @@ export function Finding({ assistant, event, signals, leading = false }: {
           aria-expanded={open}
           aria-label={`Why: ${finding}`}
           onClick={toggle}
-          className="inline-flex items-center gap-1 text-[var(--text-dim)] hover:text-[var(--text-main)]"
+          className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] font-medium text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]"
         >
-          <ChevronRight size={10} aria-hidden="true" className={open ? "rotate-90" : ""} />
+          <ChevronRight size={11} aria-hidden="true" className={`transition-transform ${open ? "rotate-90" : ""}`} />
           Why
         </button>
       )}
       {open && (
-        <div className="space-y-1.5 border-l border-[var(--border-strong)] pl-2">
+        <div className="space-y-2 border-l-2 border-[var(--border-strong)] pl-3">
           <Streamed
             phase={phase}
             retry={retry}
@@ -297,42 +316,41 @@ export default function LovmMark({ assistant, sentence, verdict, signals, readOn
 
   return (
     <div
-      className={`lovm-${tone} space-y-2 rounded-md border border-[var(--border-strong)] border-l-2 border-l-[var(--lovm-tone)] bg-[var(--bg-app)] p-2.5`}
+      className={`lovm-${tone} space-y-3 rounded-lg border border-[var(--border-strong)] border-l-[3px] border-l-[var(--lovm-tone)] bg-[var(--bg-app)] p-3.5 shadow-xs`}
     >
-      <div className="flex gap-2">
-        <BadgeGlyph badge={verdict.badge} tentative={verdict.tentative} />
-        <div className="min-w-0">
-          <h3 className="text-xs font-medium leading-snug text-[var(--text-main)] [overflow-wrap:anywhere]">
-            {lead ? findingOf(lead, textOf(lead.span)) : meaning}
-          </h3>
-          <p title={meaning} className="text-[10px] text-[var(--text-dim)]">{badgeLabel(verdict.badge, verdict)}</p>
-        </div>
+      <div className="space-y-1.5">
+        <BadgePill badge={verdict.badge} tentative={verdict.tentative} provisional={verdict.provisional} />
+        <h3 className="text-[13px] font-semibold leading-snug text-[var(--text-main)] [overflow-wrap:anywhere]">
+          {lead ? findingOf(lead, textOf(lead.span)) : meaning}
+        </h3>
       </div>
-      <p className="leading-relaxed text-[var(--text-muted)]">
+      <blockquote className="rounded-md border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-2 text-xs leading-relaxed text-[var(--text-muted)]">
         <MarkedSentence
           text={textOf(sentence.span)}
           start={sentence.span.start}
           words={events.filter((event) => isAboutWords(event.kind)).map((event) => event.span)}
         />
-      </p>
+      </blockquote>
       {snapshot.edited.has(sentence.id) && (
-        <p className="text-[var(--text-dim)]">Edited since it was read. The reader gets to it when you pause.</p>
+        <p className="rounded-md bg-[var(--bg-active)]/70 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+          Edited since it was read. The reader gets to it when you pause.
+        </p>
       )}
-      <ul className="space-y-2">
+      <ul className="space-y-2.5">
         {events.map((event) => (
           <Finding key={event.id} assistant={assistant} event={event} signals={signals} leading={event === lead} />
         ))}
       </ul>
 
       {rewriting.asked && (
-        <div className="space-y-1.5 rounded bg-[var(--bg-active)] p-2">
-          <h4 className={LOVM_HEADING}>Rewrite</h4>
+        <div className="space-y-2 rounded-lg border border-[var(--accent-blue)]/30 bg-[var(--accent-blue-muted)]/20 p-3">
+          <h4 className={LOVM_HEADING}>Suggested rewrite</h4>
           <Streamed phase={rewriting.phase} retry={rewriting.retry} waiting="Rewriting…" failed="No rewrite" />
           {rewriting.phase.kind === "done" && rewriting.rewrite === "" && (
-            <p className="text-[var(--text-muted)]">The model gave nothing back.</p>
+            <p className="text-xs text-[var(--text-muted)]">The model gave nothing back.</p>
           )}
-          {rewriting.refusal && <p role="alert" className="text-[var(--accent-red)]">{rewriting.refusal}</p>}
-          <div className="flex flex-wrap gap-1.5">
+          {rewriting.refusal && <p role="alert" className="text-xs text-[var(--accent-red)]">{rewriting.refusal}</p>}
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
             {rewriting.rewrite !== "" && rewriting.refusal === null && (
               <button type="button" onClick={rewriting.accept} className={LOVM_PRIMARY}>Use this</button>
             )}
@@ -345,19 +363,27 @@ export default function LovmMark({ assistant, sentence, verdict, signals, readOn
       )}
       {dismissing
         ? (
-          <Dismissing
-            badge={BADGES[verdict.badge].label}
-            busy={busy}
-            onCancel={() => setDismissing(false)}
-            onDismiss={dismiss}
-          />
+          <div className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] p-2.5">
+            <Dismissing
+              badge={BADGES[verdict.badge].label}
+              busy={busy}
+              onCancel={() => setDismissing(false)}
+              onDismiss={dismiss}
+            />
+          </div>
         )
         : !rewriting.asked && (
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2 border-t border-[var(--border-main)] pt-2.5">
             {canWrite && !readOnly && (
-              <button type="button" onClick={rewriting.ask} className={LOVM_BUTTON}>Suggest a rewrite</button>
+              <button type="button" onClick={rewriting.ask} className={LOVM_BUTTON}>
+                <Edit3 size={11} aria-hidden="true" />
+                Suggest a rewrite
+              </button>
             )}
-            <button type="button" onClick={() => setDismissing(true)} className={LOVM_BUTTON}>Dismiss…</button>
+            <button type="button" onClick={() => setDismissing(true)} className={LOVM_BUTTON}>
+              <Slash size={11} aria-hidden="true" />
+              Dismiss…
+            </button>
           </div>
         )}
       {error && <PaneError title="Could not dismiss the mark" detail={error} onDismiss={() => setError(null)} />}

@@ -10,7 +10,7 @@ import { analysisOf } from "../../test/lovm";
 import { ghostText, setGhost } from "../ghostText";
 import { markdownLivePreview } from "../markdownLivePreview";
 import { fromWire } from "./analysis";
-import { lovmEditor, marksOf, setLovmFocus, setLovmMarks, stackRemarks, type LovmEditorHost } from "./editor";
+import { buildPreviewTooltip, lovmEditor, marksOf, setLovmFocus, setLovmMarks, stackRemarks, type LovmEditorHost } from "./editor";
 import type { LovmSnapshot } from "./session";
 
 const SENTENCES = ["# One 😀 thing.", "Two **bold** things.", "Three."];
@@ -67,31 +67,35 @@ function mount(preview = false) {
     }),
   });
   views.push(view);
-  const badges = () => [...view.dom.querySelectorAll<HTMLElement>(".cm-lovm-badge")];
-  return { view, host, badges };
+  const gutterMarks = () => [...view.dom.querySelectorAll<HTMLElement>(".cm-lovm-gutter-mark")];
+  const sentences = () => [...view.dom.querySelectorAll<HTMLElement>(".cm-lovm-sentence")];
+  return { view, host, gutterMarks, sentences };
 }
 
 describe("the editor's marks", () => {
   it.each([["plain source", false], ["Markdown live preview", true]])(
-    "puts a badge after each flagged sentence in %s",
+    "puts a subtle sentence underline and gutter marker on each flagged sentence in %s",
     (_name, preview) => {
-      const { view, badges } = mount(preview);
-      expect(badges()).toEqual([]);
+      const { view, gutterMarks, sentences } = mount(preview);
+      expect(gutterMarks()).toEqual([]);
+      expect(sentences()).toEqual([]);
       const snapshot = snapshotOf({
         0: { badge: "turning_point" },
         1: { badge: "stumble" },
         2: { badge: "great", tentative: true, provisional: true },
       });
       view.dispatch({ effects: setLovmMarks.of(marksOf(snapshot, { tentative: true, remarks: false })) });
-      expect(badges().map((badge) => badge.getAttribute("aria-label"))).toEqual([
+      expect(gutterMarks().map((mark) => mark.getAttribute("aria-label"))).toEqual([
         "Turning point. Explain this sentence",
         "Stumble. Explain this sentence",
         "Great (tentative, may still resolve). Explain this sentence",
       ]);
-      expect(badges().map((badge) => badge.classList.contains("cm-lovm-tentative"))).toEqual([false, false, true]);
-      expect(badges().map((badge) => view.posAtDOM(badge))).toEqual(
-        SENTENCES.map((sentence) => TEXT.indexOf(sentence) + sentence.length),
+      expect(gutterMarks().map((mark) => mark.classList.contains("cm-lovm-tentative"))).toEqual([false, false, true]);
+      expect(gutterMarks().map((mark) => view.posAtDOM(mark))).toEqual(
+        SENTENCES.map((sentence) => TEXT.indexOf(sentence)),
       );
+      expect(sentences().length).toBeGreaterThanOrEqual(3);
+      expect(view.dom.querySelector(".cm-lovm-badge")).toBeNull();
     },
   );
 
@@ -104,20 +108,22 @@ describe("the editor's marks", () => {
     expect(badges(true)).toEqual(["book", "stumble"]);
   });
 
-  it("keeps a badge at its sentence while text is typed after it", () => {
-    const { view, host, badges } = mount();
+  it("keeps a gutter marker at its sentence while text is typed after it", () => {
+    const { view, host, gutterMarks } = mount();
     const snapshot = snapshotOf({ 2: { badge: "stumble" } });
     view.dispatch({ effects: setLovmMarks.of(marksOf(snapshot, { tentative: true, remarks: false })) });
     view.dispatch({ changes: { from: TEXT.length, insert: " And on." }, selection: { anchor: TEXT.length + 8 } });
-    expect(view.posAtDOM(badges()[0])).toBe(TEXT.length);
+    expect(view.posAtDOM(gutterMarks()[0])).toBe(TEXT.indexOf(SENTENCES[2]));
     expect(host.edited).toHaveBeenCalledWith(expect.anything(), view.state.doc, TEXT.length + 8);
   });
 
-  it("explains a sentence whose badge or remark is clicked", () => {
-    const { view, host, badges } = mount();
+  it("explains a sentence whose gutter marker or remark is clicked, without hijacking prose clicks", () => {
+    const { view, host, gutterMarks, sentences } = mount();
     const snapshot = { ...snapshotOf({ 1: { badge: "stumble" } }), remarks: new Map([[1, "Wait, what?"]]) };
     view.dispatch({ effects: setLovmMarks.of(marksOf(snapshot, { tentative: true, remarks: true })) });
-    badges()[0].click();
+    sentences()[0].click();
+    expect(host.explain).not.toHaveBeenCalled();
+    gutterMarks()[0].click();
     expect(host.explain).toHaveBeenLastCalledWith(1);
     const remark = view.dom.querySelector<HTMLElement>(".cm-lovm-remark")!;
     expect(remark.textContent).toBe("Wait, what?");
@@ -167,6 +173,19 @@ describe("the editor's marks", () => {
     press("E", 69);
     expect(host.step.mock.calls).toEqual([[1], [-1]]);
     expect(host.explainCaret).toHaveBeenCalledOnce();
+  });
+
+  it("builds a lightweight hover preview card whose action opens the sentence in Review", () => {
+    const { view, host } = mount();
+    const snapshot = snapshotOf({ 1: { badge: "stumble", event: { detail: "expected: red" } } });
+    const [mark] = marksOf(snapshot, { tentative: true, remarks: false }).badges;
+    const tooltip = buildPreviewTooltip(mark, host);
+    const { dom } = tooltip.create(view);
+    expect(dom).toHaveTextContent("Stumble");
+    expect(dom).toHaveTextContent(mark.finding);
+    expect(dom).toHaveTextContent("Expected: red");
+    dom.querySelector<HTMLButtonElement>(".cm-lovm-preview-action")!.click();
+    expect(host.explain).toHaveBeenCalledExactlyOnceWith(1);
   });
 
   it("moves a remark down only as far as clears the one above it", () => {

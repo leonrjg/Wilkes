@@ -98,6 +98,7 @@ vi.mock("@codemirror/view", () => {
     GutterMarker: MockGutterMarker,
     ViewPlugin: { fromClass: vi.fn() },
     gutterLineClass: { from: vi.fn() },
+    hoverTooltip: vi.fn(() => []),
     keymap: { of: vi.fn() },
   };
 });

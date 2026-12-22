@@ -95,9 +95,9 @@ const openPanel = (tab?: string) => {
   if (tab) fireEvent.click(screen.getByRole("tab", { name: tab }));
 };
 const clickBadge = (index: number) =>
-  act(async () => document.querySelectorAll<HTMLElement>(".cm-lovm-badge")[index].click());
+  act(async () => document.querySelectorAll<HTMLElement>(".cm-lovm-gutter-mark")[index].click());
 
-const badges = () => [...document.querySelectorAll(".cm-lovm-badge")].map((badge) => badge.getAttribute("aria-label")!.split(".")[0]);
+const badges = () => [...document.querySelectorAll(".cm-lovm-gutter-mark")].map((badge) => badge.getAttribute("aria-label")!.split(".")[0]);
 const caretTo = (view: EditorView, text: string) => act(async () => {
   view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf(text) } });
 });
@@ -443,23 +443,42 @@ describe("the draft reader in the document editor", () => {
     await mount();
     await analyse(analysisOf(TEXT, SENTENCES));
     mocked.lovmLens.mockResolvedValue([{ span: { start: 2, end: 5 }, value: 0.9 }]);
-    fireEvent.click(screen.getByRole("button", { name: "View" }));
-    expect(screen.getByRole("radio", { name: "Nothing" })).toBeChecked();
-    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Predictability" })));
+    const toggle = screen.getByRole("button", { name: "Predictability" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await act(async () => fireEvent.click(toggle));
     expect(mocked.lovmLens).toHaveBeenCalledWith(PATH, { kind: "predictability" });
-    expect(screen.getByRole("radio", { name: "Predictability" })).toBeChecked();
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
     expect(document.querySelector(".cm-lovm-lens")).toHaveTextContent("One");
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Remove the tint" })));
+    await act(async () => fireEvent.click(toggle));
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
     expect(document.querySelector(".cm-lovm-lens")).toBeNull();
   });
 
   it("says when the reader in use cannot show a lens", async () => {
     await mount();
     await analyse(analysisOf(TEXT, SENTENCES, {}, { lenses: { predictability: "unsupported" } }));
-    fireEvent.click(screen.getByRole("button", { name: "View" }));
-    const tint = screen.getByRole("radio", { name: "Predictability" });
-    expect(tint).toBeDisabled();
-    expect(tint.closest("label")).toHaveTextContent("Not with this reader");
+    const toggle = screen.getByRole("button", { name: "Predictability" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("title", "Not with this reader");
+  });
+
+  it("switches reader arc profiles directly from the bar when available", async () => {
+    const { view } = await mount();
+    await analyse(analysisOf(TEXT, SENTENCES, FLAGS, {
+      profiles: {
+        preparation: SENTENCES.map((_, id) => ({ sentence: id, value: id === 0 ? -0.8 : 0.6 })),
+      },
+    }));
+    const group = screen.getByRole("group", { name: "Reader arc profile" });
+    const thread = within(group).getByRole("button", { name: "Thread" });
+    const prep = within(group).getByRole("button", { name: "Prep" });
+    expect(thread).toHaveAttribute("aria-pressed", "true");
+    expect(prep).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(prep);
+    expect(prep).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", expect.stringContaining("well-prepared"));
+    await caretTo(view(), "One");
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", expect.stringContaining("unprepared jump"));
   });
 
   it("shows what is expected at the caret until it is switched off", async () => {

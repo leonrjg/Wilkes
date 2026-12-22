@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronRight } from "react-feather";
+import { ChevronRight, RotateCcw } from "react-feather";
 import type { Badge, SignalStatus, TextSpan, Verdict } from "../lib/lovm";
 import type { LovmAssistant } from "../hooks/useLovm";
 import { documentEvents, eventsOfSentence, leadingEvent } from "../lib/lovm/analysis";
 import { BADGES, badgeLabel, findingOf } from "../lib/lovm/labels";
 import { errorMessage, regradeResult } from "../lib/lovm/session";
 import LovmMark, { Finding } from "./LovmMark";
-import { BadgeGlyph, LOVM_BUTTON, LOVM_HEADING, LOVM_LINK } from "./LovmShared";
+import { BadgePill, LOVM_BUTTON, LOVM_HEADING, LOVM_LINK } from "./LovmShared";
 import { PaneError } from "./PaneError";
 
-const CHIP = "inline-flex items-center gap-1 rounded-full border border-transparent px-1 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-active)] aria-pressed:border-[var(--border-strong)] aria-pressed:bg-[var(--bg-active)] aria-pressed:text-[var(--text-main)]";
+const CHIP = "inline-flex items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-app)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-main)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)] aria-pressed:border-[var(--accent-blue)]/60 aria-pressed:bg-[var(--accent-blue-muted)]/40 aria-pressed:text-[var(--text-main)]";
 
 function Notice({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="space-y-1.5 py-2 text-[var(--text-muted)]">
-      <p className="text-xs font-medium text-[var(--text-main)]">{title}</p>
+    <div className="space-y-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] p-3.5 text-xs text-[var(--text-muted)]">
+      <p className="text-[13px] font-semibold text-[var(--text-main)]">{title}</p>
       {children}
     </div>
   );
@@ -27,9 +27,9 @@ function Fold({ label, open, onToggle }: { label: string; open: boolean; onToggl
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className="flex items-center gap-1 px-1.5 py-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-active)]/70 hover:text-[var(--text-main)]"
     >
-      <ChevronRight size={11} aria-hidden="true" className={open ? "rotate-90" : ""} />
+      <ChevronRight size={12} aria-hidden="true" className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`} />
       {label}
     </button>
   );
@@ -84,7 +84,10 @@ function Regraded({ assistant }: { assistant: LovmAssistant }) {
   const badges = regradeResult(snapshot, settings.show_tentative);
   const before = regrade.before ? BADGES[regrade.before].label : "nothing marked";
   return (
-    <p role="status" className="rounded bg-[var(--bg-active)] px-2 py-1.5 text-[var(--text-main)]">
+    <p
+      role="status"
+      className="rounded-lg border border-[var(--accent-blue)]/30 bg-[var(--accent-blue-muted)]/35 px-3 py-2 text-xs leading-snug text-[var(--text-main)]"
+    >
       {badges === null
         ? "Reading the rewrite…"
         : `Read again: ${badges.length === 0 ? "nothing marked" : badges.map((badge) => BADGES[badge].label).join(", ")}. It was ${before}.`}
@@ -94,24 +97,37 @@ function Regraded({ assistant }: { assistant: LovmAssistant }) {
 
 /** The caret's sentence when it carries no mark: that it carries none, and what
  *  was noticed there that does not amount to one. */
-function Unmarked({ assistant, signals }: {
+function Unmarked({ assistant, signals, onRestore }: {
   assistant: LovmAssistant;
   signals: ReadonlyMap<string, SignalStatus>;
+  onRestore(verdict: Verdict): void;
 }) {
   const { snapshot, settings, current, verdicts } = assistant;
   const analysis = snapshot.analysis;
   if (!analysis || !current || verdicts.some((verdict) => verdict.sentence === current.id)) return null;
-  const dismissed = analysis.verdicts.find((verdict) => verdict.sentence === current.id)?.dismissed;
+  const dismissedVerdict = analysis.verdicts.find((verdict) => verdict.sentence === current.id && verdict.dismissed);
+  const dismissed = dismissedVerdict?.dismissed ?? null;
   const events = dismissed ? [] : eventsOfSentence(analysis, current.id, settings.show_tentative);
   return (
-    <div className="space-y-1.5 rounded border border-dashed border-[var(--border-main)] px-2 py-1.5 text-[var(--text-muted)]">
-      <p>
-        {dismissed
-          ? `You dismissed “${BADGES[dismissed.badge].label}” on the sentence at the caret.`
-          : `The sentence at the caret has no mark.${events.length > 0 ? " The reader did notice:" : ""}`}
-      </p>
+    <div className="space-y-2 rounded-lg border border-dashed border-[var(--border-main)] bg-[var(--bg-app)]/50 px-3 py-2 text-[11px] text-[var(--text-muted)]">
+      <div className="flex items-start justify-between gap-2">
+        <p className="leading-snug">
+          {dismissed
+            ? `You dismissed “${BADGES[dismissed.badge].label}” on the sentence at the caret.`
+            : `The sentence at the caret has no mark.${events.length > 0 ? " The reader did notice:" : ""}`}
+        </p>
+        {dismissedVerdict && (
+          <button
+            type="button"
+            onClick={() => onRestore(dismissedVerdict)}
+            className={`shrink-0 font-medium ${LOVM_LINK}`}
+          >
+            Restore
+          </button>
+        )}
+      </div>
       {events.length > 0 && (
-        <ul className="space-y-2">
+        <ul className="space-y-2 border-t border-[var(--border-main)] pt-2">
           {events.map((event) => <Finding key={event.id} assistant={assistant} event={event} signals={signals} />)}
         </ul>
       )}
@@ -141,34 +157,41 @@ function ReaderTakeaway({ assistant }: { assistant: LovmAssistant }) {
   return (
     <section
       aria-label="Reader's takeaway"
-      className="space-y-1.5 rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] p-2"
+      className="space-y-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] p-3"
     >
-      <h3 className={LOVM_HEADING}>Reader&apos;s takeaway</h3>
-      {takeaway && <p className="leading-snug text-[var(--text-main)]">{takeaway}</p>}
+      <div className="flex items-center justify-between gap-2">
+        <h3 className={LOVM_HEADING}>Reader&apos;s takeaway</h3>
+        {!stated && brief && (
+          <button type="button" onClick={() => assistant.openPanel("brief")} className={`text-[10px] font-medium ${LOVM_LINK}`}>
+            Add thesis →
+          </button>
+        )}
+      </div>
+      {takeaway && <p className="text-xs leading-relaxed text-[var(--text-main)]">{takeaway}</p>}
       {stated && (
-        <p className="text-[10px] text-[var(--text-muted)]">
-          <span className="text-[var(--text-dim)]">Your thesis: </span>
+        <div className="rounded-md bg-[var(--bg-card)] px-2.5 py-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
+          <span className="font-medium text-[var(--text-dim)]">Your thesis: </span>
           {stated}
-        </p>
+        </div>
       )}
       {outline.length > 1 && (
-        <div>
+        <div className="border-t border-[var(--border-main)] pt-1.5">
           <Fold
             label={`Paragraph by paragraph (${outline.length})`}
             open={showOutline}
             onToggle={() => setShowOutline((open) => !open)}
           />
           {showOutline && (
-            <ol className="mt-1 space-y-1 border-l border-[var(--border-main)] pl-2 text-[10px]">
+            <ol className="mt-1.5 space-y-1 border-l-2 border-[var(--border-main)] pl-2.5 text-[11px]">
               {outline.map((entry) => (
                 <li key={entry.paragraph}>
                   <button
                     type="button"
                     disabled={!entry.span}
                     onClick={() => entry.span && assistant.goTo(entry.span)}
-                    className="w-full text-left text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                    className="w-full rounded px-1.5 py-1 text-left leading-snug text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]"
                   >
-                    <span className="mr-1 text-[var(--text-dim)]">¶{entry.index + 1}</span>
+                    <span className="mr-1.5 font-mono text-[10px] text-[var(--text-dim)]">¶{entry.index + 1}</span>
                     {entry.summary}
                   </button>
                 </li>
@@ -237,14 +260,14 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
   };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <ReaderTakeaway assistant={assistant} />
       <Regraded assistant={assistant} />
       {verdicts.length === 0 && docEvents.length === 0 && <NoMarks assistant={assistant} hidden={hidden} />}
       {docEvents.length > 0 && (
-        <section aria-label="Brief and notes" className="space-y-1.5 rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] p-2">
+        <section aria-label="Brief and notes" className="space-y-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] p-3">
           <h3 className={LOVM_HEADING}>Brief &amp; notes</h3>
-          <ul className="space-y-2">
+          <ul className="space-y-2.5">
             {docEvents.map((event) => (
               <Finding key={event.id} assistant={assistant} event={event} signals={signals} />
             ))}
@@ -253,9 +276,10 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
       )}
 
       {counts.size > 1 && (
-        <div role="group" aria-label="Kinds of mark" className="flex flex-wrap gap-0.5">
-          <button type="button" aria-pressed={only === null} onClick={() => assistant.setOnly(null)} className={`${CHIP} px-2`}>
-            All {verdicts.length}
+        <div role="group" aria-label="Kinds of mark" className="flex flex-wrap gap-1.5">
+          <button type="button" aria-pressed={only === null} onClick={() => assistant.setOnly(null)} className={CHIP}>
+            <span>All</span>
+            <span className="tabular-nums opacity-70">{verdicts.length}</span>
           </button>
           {[...counts].map(([badge, count]) => (
             <button
@@ -265,23 +289,25 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
               aria-label={`${BADGES[badge].label}, ${count}`}
               title={`${BADGES[badge].label}: ${BADGES[badge].meaning}`}
               onClick={() => assistant.setOnly(only === badge ? null : badge)}
-              className={CHIP}
+              className={`lovm-${BADGES[badge].tone} ${CHIP}`}
             >
-              <BadgeGlyph badge={badge} /> {count}
+              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--lovm-tone)]" />
+              <span>{BADGES[badge].label}</span>
+              <span className="tabular-nums opacity-70">{count}</span>
             </button>
           ))}
         </div>
       )}
 
-      {verdicts.length > 0 && <Unmarked assistant={assistant} signals={signals} />}
+      {verdicts.length > 0 && <Unmarked assistant={assistant} signals={signals} onRestore={restore} />}
 
       {shown.length > 0 && (
-        <ol aria-label="Marks" className="space-y-0.5">
+        <ol aria-label="Marks" className="space-y-1.5">
           {shown.map((verdict) => {
             const sentence = sentences.get(verdict.sentence)!;
             return verdict.sentence === open
               ? (
-                <li key={verdict.sentence} ref={opened} aria-current="step" className="py-1">
+                <li key={verdict.sentence} ref={opened} aria-current="step" className="py-0.5">
                   <LovmMark
                     assistant={assistant}
                     sentence={sentence}
@@ -299,12 +325,19 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
                     onClick={() => assistant.goToSentence(verdict.sentence)}
                     onPointerEnter={() => assistant.setHovered(verdict.sentence)}
                     onPointerLeave={() => assistant.setHovered(null)}
-                    className="flex w-full gap-2 rounded px-1.5 py-1.5 text-left hover:bg-[var(--bg-active)]"
+                    className={`lovm-${BADGES[verdict.badge].tone} group flex w-full flex-col gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)]/70 px-3 py-2.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-app)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]`}
                   >
-                    <BadgeGlyph badge={verdict.badge} tentative={verdict.tentative} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[var(--text-main)]">{finding(verdict)}</span>
-                      <span className="block truncate text-[10px] text-[var(--text-dim)]">{textOf(sentence.span)}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <BadgePill badge={verdict.badge} tentative={verdict.tentative} compact />
+                      {verdict.tentative && (
+                        <span className="text-[10px] text-[var(--text-dim)]">tentative</span>
+                      )}
+                    </div>
+                    <span className="line-clamp-2 text-xs font-medium leading-snug text-[var(--text-main)]">
+                      {finding(verdict)}
+                    </span>
+                    <span className="line-clamp-1 text-[11px] text-[var(--text-dim)]">
+                      {textOf(sentence.span)}
                     </span>
                   </button>
                 </li>
@@ -314,40 +347,46 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
       )}
 
       {verdicts.length > 0 && hidden > 0 && (
-        <button type="button" onClick={() => assistant.setShowTentative(true)} className={`${LOVM_LINK} px-1.5`}>
+        <button type="button" onClick={() => assistant.setShowTentative(true)} className={`${LOVM_LINK} block px-2 text-[11px] font-medium`}>
           Show {hidden} tentative {hidden === 1 ? "mark" : "marks"}
         </button>
       )}
 
       {dismissed.length > 0 && (
-        <section>
+        <section className="border-t border-[var(--border-main)] pt-2">
           <Fold
             label={`Dismissed (${dismissed.length})`}
             open={showDismissed}
             onToggle={() => setShowDismissed((all) => !all)}
           />
           {showDismissed && (
-            <ul className="space-y-0.5">
+            <ul className="mt-1.5 space-y-1.5">
               {dismissed.map((verdict) => (
-                <li key={verdict.sentence} className="flex gap-2 px-1.5 py-1.5">
-                  <BadgeGlyph badge={verdict.dismissed!.badge} tentative />
+                <li
+                  key={verdict.sentence}
+                  className="space-y-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)]/60 p-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <BadgePill badge={verdict.dismissed!.badge} tentative compact />
+                    <button
+                      type="button"
+                      aria-label={`Restore ${BADGES[verdict.dismissed!.badge].label}`}
+                      onClick={() => restore(verdict)}
+                      className={`inline-flex shrink-0 items-center gap-1 text-[11px] font-medium ${LOVM_LINK}`}
+                    >
+                      <RotateCcw size={10} aria-hidden="true" />
+                      Restore
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => assistant.goToSentence(verdict.sentence)}
-                    className="min-w-0 flex-1 text-left"
+                    className="block w-full text-left"
                   >
-                    <span className="block text-[var(--text-muted)] [overflow-wrap:anywhere]">{verdict.dismissed!.reason}</span>
-                    <span className="block truncate text-[10px] text-[var(--text-dim)]">
+                    <span className="block text-[11px] text-[var(--text-main)] [overflow-wrap:anywhere]">{verdict.dismissed!.reason}</span>
+                    <span className="mt-0.5 block truncate text-[11px] text-[var(--text-dim)]">
                       {textOf(sentences.get(verdict.sentence)!.span)}
                     </span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Restore ${BADGES[verdict.dismissed!.badge].label}`}
-                    onClick={() => restore(verdict)}
-                    className={`${LOVM_LINK} shrink-0 self-start`}
-                  >
-                    Restore
                   </button>
                 </li>
               ))}
@@ -358,14 +397,14 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
       {error && <PaneError title="Could not restore the mark" detail={error} onDismiss={() => setError(null)} />}
 
       {analysis.failures.length > 0 && (
-        <section>
+        <section className="border-t border-[var(--border-main)] pt-2">
           <Fold
             label={analysis.failures.length === 1 ? "1 check failed" : `${analysis.failures.length} checks failed`}
             open={assistant.showFailures}
             onToggle={() => assistant.setShowFailures(!assistant.showFailures)}
           />
           {assistant.showFailures && (
-            <div ref={failures} className="space-y-1.5 pt-1">
+            <div ref={failures} className="mt-1.5 space-y-2">
               {analysis.failures.map((failure) => (
                 <PaneError
                   key={failure.signal}

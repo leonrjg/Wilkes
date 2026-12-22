@@ -36,7 +36,10 @@ describe("LovmLine", () => {
     const { line, onHover, onGoTo, onExplain } = mount();
     fireEvent.pointerMove(line, { clientX: 205 });
     expect(onHover).toHaveBeenLastCalledWith(2);
-    expect(screen.getByTestId("lovm-line-readout")).toHaveTextContent("Three.Sentence 3 of 5 · Great (tentative)");
+    const readout = screen.getByTestId("lovm-line-readout");
+    expect(readout).toHaveTextContent("Three.");
+    expect(readout).toHaveTextContent("Sentence 3 of 5");
+    expect(readout).toHaveTextContent("Great");
     fireEvent.click(line);
     expect(onGoTo).toHaveBeenCalledWith(2);
     fireEvent.doubleClick(line);

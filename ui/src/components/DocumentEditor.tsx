@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { oneDark } from "@codemirror/theme-one-dark";
-import { Check, ChevronDown, RefreshCw, Save, X } from "react-feather";
+import { BookOpen, Check, ChevronDown, RefreshCw, Save, X } from "react-feather";
 import { api } from "../services";
 import { randomId, type CompletionEvent, type SessionSteering } from "../lib/types";
 import { useEditorStore } from "../stores/useEditorStore";
@@ -328,17 +328,17 @@ export default function DocumentEditor({
       className="@container relative flex h-full min-h-0 flex-col"
       onFocusCapture={() => useEditorStore.getState().setActiveEditor(documentPath)}
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-main)] bg-[var(--bg-header)] px-2 py-1.5 text-[10px]">
-        <span className="text-[var(--text-muted)]">Context</span>
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-main)] bg-[var(--bg-header)] px-3 py-1.5 text-[11px]">
+        <span className="font-medium text-[var(--text-dim)]">Context</span>
         {buffer?.scope.pinned.map((path) => (
           <button
             key={path}
             type="button"
             title={path}
             onClick={() => useEditorStore.getState().togglePin(documentPath, path)}
-            className="inline-flex items-center gap-1 rounded bg-[var(--bg-active)] px-1.5 py-0.5 text-[var(--text-main)]"
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-main)] bg-[var(--bg-active)] px-2 py-0.5 text-[var(--text-main)] transition-colors hover:border-[var(--border-strong)]"
           >
-            {fileName(path)} <X size={9} />
+            {fileName(path)} <X size={10} />
           </button>
         ))}
         {otherTabs.length > 0 && (
@@ -349,14 +349,14 @@ export default function DocumentEditor({
               onChange={(event) => {
                 if (event.target.value) useEditorStore.getState().togglePin(documentPath, event.target.value);
               }}
-              className="appearance-none rounded border border-[var(--border-main)] bg-[var(--bg-app)] py-0.5 pl-1.5 pr-5 text-[var(--text-muted)]"
+              className="appearance-none rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] py-1 pl-2 pr-6 text-[11px] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-main)]"
             >
               <option value="">Pin open document…</option>
               {otherTabs.filter((tab) => !buffer?.scope.pinned.includes(tab.path)).map((tab) => (
                 <option key={tab.path} value={tab.path}>{fileName(tab.path)}</option>
               ))}
             </select>
-            <ChevronDown size={10} className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2" />
+            <ChevronDown size={11} className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-dim)]" />
           </label>
         )}
         {Boolean(buffer?.scope.pinned.length) && (
@@ -364,19 +364,27 @@ export default function DocumentEditor({
             aria-label="Completion context mode"
             value={buffer?.scope.mode}
             onChange={(event) => useEditorStore.getState().setScopeMode(documentPath, event.target.value as "prefer" | "only")}
-            className="rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-1.5 py-0.5 text-[var(--text-muted)]"
+            className="rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] px-2 py-1 text-[11px] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)]"
           >
             <option value="prefer">Prefer</option>
             <option value="only">Only</option>
           </select>
         )}
-        <span className="ml-auto text-[var(--text-dim)]">
+        <span
+          className={`ml-auto text-[11px] ${
+            saveError || buffer?.status === "error"
+              ? "font-medium text-[var(--accent-red)]"
+              : buffer?.status === "searching"
+                ? "text-[var(--accent-blue)]"
+                : "text-[var(--text-dim)]"
+          }`}
+        >
           {saveError ?? (buffer?.status === "searching" ? "Searching…" : buffer?.status === "nothing-relevant" ? "Nothing relevant" : buffer?.status === "error" ? buffer.error : "Ready")}
         </span>
         <button
           type="button"
           onClick={() => void openInspector()}
-          className="rounded border border-[var(--border-main)] px-1.5 py-0.5 text-[var(--text-muted)]"
+          className="rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] px-2 py-1 font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-main)]"
         >
           Inspect
         </button>
@@ -385,10 +393,34 @@ export default function DocumentEditor({
           disabled={!buffer?.dirty || saving || readOnly}
           title={readOnly ? "This workspace is read-only" : undefined}
           onClick={() => void save()}
-          className="inline-flex items-center gap-1 rounded border border-[var(--border-main)] px-1.5 py-0.5 text-[var(--text-muted)] disabled:opacity-40"
+          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-medium transition-colors disabled:opacity-45 ${
+            buffer?.dirty && !readOnly
+              ? "border-[var(--accent-blue)]/50 bg-[var(--accent-blue-muted)]/40 text-[var(--accent-blue)] hover:bg-[var(--accent-blue-muted)]/70"
+              : "border-[var(--border-main)] bg-[var(--bg-app)] text-[var(--text-muted)]"
+          }`}
         >
-          {buffer?.dirty ? <Save size={10} /> : <Check size={10} />} {saving ? "Saving…" : "Save"}
+          {buffer?.dirty ? <Save size={11} /> : <Check size={11} />} {saving ? "Saving…" : "Save"}
         </button>
+        {lovm && (
+          <>
+            <span aria-hidden="true" className="h-4 w-px bg-[var(--border-main)]" />
+            <button
+              type="button"
+              title="What happened to the reader, and what to do about it (⌘⇧E)"
+              aria-pressed={lovm.panel !== null}
+              onClick={() => (lovm.panel === null ? lovm.openPanel("marks") : lovm.closePanel())}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1 font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-main)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)] aria-pressed:border-[var(--accent-blue)]/60 aria-pressed:bg-[var(--accent-blue-muted)]/45 aria-pressed:text-[var(--accent-blue)]"
+            >
+              <BookOpen size={11} aria-hidden="true" />
+              <span>Review</span>
+              {lovm.verdicts.length > 0 && (
+                <span aria-hidden="true" className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums text-[var(--text-main)]">
+                  {lovm.verdicts.length}
+                </span>
+              )}
+            </button>
+          </>
+        )}
       </div>
       {lovm && <LovmBar assistant={lovm} />}
       <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row">
@@ -403,8 +435,12 @@ export default function DocumentEditor({
         {lovm && <LovmPanel assistant={lovm} readOnly={readOnly} />}
       </div>
       {shown && (
-        <div className="relative flex items-center gap-2 border-t border-[var(--border-main)] bg-[var(--bg-header)] px-2 py-1 text-[10px]">
-          <button type="button" onClick={() => void openInspector()} className="rounded bg-[var(--bg-active)] px-2 py-0.5 text-[var(--text-main)]">
+        <div className="relative flex items-center gap-2 border-t border-[var(--border-main)] bg-[var(--bg-header)] px-3 py-1.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => void openInspector()}
+            className="rounded-md bg-[var(--bg-active)] px-2 py-0.5 font-medium text-[var(--text-main)] transition-colors hover:bg-[var(--border-main)]"
+          >
             {shown.sources.length} source{shown.sources.length === 1 ? "" : "s"}
           </button>
           <button
@@ -412,9 +448,9 @@ export default function DocumentEditor({
             aria-label="Regenerate completion"
             title="Generate a different grounded suggestion"
             onClick={() => void requestCompletion()}
-            className="inline-flex items-center gap-1 rounded border border-[var(--border-main)] px-1.5 py-0.5 text-[var(--text-muted)]"
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] px-2 py-0.5 text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-main)]"
           >
-            <RefreshCw size={9} /> Regenerate
+            <RefreshCw size={10} /> Regenerate
           </button>
           <span className="text-[var(--text-dim)]">Tab accepts · ⌘→ accepts one word · Esc dismisses · ⌘Space regenerates</span>
         </div>

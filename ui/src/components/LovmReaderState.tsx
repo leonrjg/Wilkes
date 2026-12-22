@@ -33,9 +33,9 @@ export function stateChanges(before: ReaderState | null, after: ReaderState): st
 
 function Held({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div>
-      <dt className="text-[10px] text-[var(--text-dim)]">{label}</dt>
-      <dd className="space-y-1 text-[var(--text-main)]">{children}</dd>
+    <div className="space-y-1">
+      <dt className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-dim)]">{label}</dt>
+      <dd className="space-y-1 text-xs text-[var(--text-main)]">{children}</dd>
     </div>
   );
 }
@@ -43,38 +43,57 @@ function Held({ label, children }: { label: string; children: ReactNode }) {
 function StateHeld({ assistant, state }: { assistant: LovmAssistant; state: ReaderState }) {
   const { brief } = assistant.snapshot;
   const meant = brief?.audience.trim();
+  const thesisPercent = state.thesis !== null ? Math.round(state.thesis * 100) : null;
   return (
-    <dl className="space-y-1.5">
+    <dl className="space-y-3">
       {state.summary?.trim() && (
-        <Held label="What the reader thinks your point is">{state.summary.trim()}</Held>
+        <Held label="What the reader thinks your point is">
+          <p className="rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1.5 leading-snug">
+            {state.summary.trim()}
+          </p>
+        </Held>
       )}
-      {state.thesis !== null && (
-        <Held label="Could state your thesis">{Math.round(state.thesis * 100)}%</Held>
+      {thesisPercent !== null && (
+        <Held label="Could state your thesis">
+          <div className="space-y-1">
+            <span className="font-semibold tabular-nums">{thesisPercent}%</span>
+            <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-[var(--border-main)]">
+              <div className="h-full rounded-full bg-[var(--accent-blue)] transition-[width] duration-200" style={{ width: `${thesisPercent}%` }} />
+            </div>
+          </div>
+        </Held>
       )}
       {brief && !brief.thesis.trim() && (
         <Held label="Your thesis">
-          <button type="button" onClick={() => assistant.openPanel("brief")} className={LOVM_LINK}>
+          <button type="button" onClick={() => assistant.openPanel("brief")} className={`text-left text-[11px] font-medium ${LOVM_LINK}`}>
             Write it in the brief to see whether it comes across
           </button>
         </Held>
       )}
       {state.audience && (
         <Held label="Reads as written for">
-          {state.audience}{meant && <span className="text-[var(--text-muted)]"> (you meant: {meant})</span>}
+          <div className="flex flex-wrap items-baseline gap-1.5">
+            <span className="rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] px-2 py-0.5 font-medium">
+              {state.audience}
+            </span>
+            {meant && <span className="text-[11px] text-[var(--text-muted)]"> (you meant: {meant})</span>}
+          </div>
         </Held>
       )}
       {state.open_promises.length > 0 && (
-        <Held label="Still waiting for">
+        <Held label={`Still waiting for (${state.open_promises.length})`}>
           {state.open_promises.map((span) => <Passage key={span.start} assistant={assistant} span={span} />)}
         </Held>
       )}
       {state.unresolved.length > 0 && (
-        <Held label="Not sure what this refers to">
+        <Held label={`Not sure what this refers to (${state.unresolved.length})`}>
           {state.unresolved.map((span) => <Passage key={span.start} assistant={assistant} span={span} />)}
         </Held>
       )}
       {state.open_promises.length + state.unresolved.length === 0 && (
-        <Held label="Open questions">None</Held>
+        <Held label="Open questions">
+          <span className="text-[var(--text-muted)]">None</span>
+        </Held>
       )}
     </dl>
   );
@@ -135,18 +154,18 @@ function StateAtCaret({ assistant }: { assistant: LovmAssistant }) {
 export default function LovmReaderState({ assistant }: { assistant: LovmAssistant }) {
   const [open, setOpen] = useState(false);
   return (
-    <section className="shrink-0 border-t border-[var(--border-main)]">
+    <section className="shrink-0 border-t border-[var(--border-main)] bg-[var(--bg-header)]">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((shown) => !shown)}
-        className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-[var(--text-muted)] hover:text-[var(--text-main)]"
+        className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-active)]/50 hover:text-[var(--text-main)]"
       >
-        <ChevronRight size={11} aria-hidden="true" className={open ? "rotate-90" : ""} />
+        <ChevronRight size={12} aria-hidden="true" className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`} />
         What the reader holds at the caret
       </button>
       {open && (
-        <div className="max-h-56 overflow-y-auto px-3 pb-3">
+        <div className="max-h-64 overflow-y-auto border-t border-[var(--border-main)] bg-[var(--bg-sidebar)] px-3.5 py-3">
           <StateAtCaret assistant={assistant} />
         </div>
       )}

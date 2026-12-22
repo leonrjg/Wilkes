@@ -119,8 +119,9 @@ body,
   --accent-amber-border: #5a2f0d;
 }
 
-/* The tone of a verdict on a sentence, for whatever draws it: the badge in
-   the text, its name in the panel and its point on the reader's line. */
+/* The tone of a verdict on a sentence, for whatever draws it: subtle prose
+   underlines, gutter markers, badge pills in the panel, and points on the
+   reader's line. */
 .lovm-good {
   --lovm-tone: var(--accent-green);
 }
@@ -140,7 +141,7 @@ body,
   --lovm-lens-hue: 139, 92, 246;
 }
 .lovm-lens-scale {
-  background: linear-gradient(to right, rgba(var(--lovm-lens-hue), 0.05), rgba(var(--lovm-lens-hue), 0.6));
+  background: linear-gradient(to right, rgba(var(--lovm-lens-hue), 0.08), rgba(var(--lovm-lens-hue), 0.65));
 }
 
 * {

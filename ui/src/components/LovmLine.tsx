@@ -3,6 +3,7 @@ import type { Text } from "@codemirror/state";
 import type { Verdict } from "../lib/lovm";
 import type { EditorAnalysis } from "../lib/lovm/analysis";
 import { BADGES, LINE_PROFILES, badgeLabel } from "../lib/lovm/labels";
+import { BadgePill } from "./LovmShared";
 
 interface Props {
   analysis: EditorAnalysis;
@@ -114,79 +115,107 @@ export default function LovmLine({ analysis, doc, verdicts, current, profile = n
     }
   };
 
+  const activeAt = at >= 0 ? at : null;
+
   return (
     <div className="relative">
-      <div
-        role="slider"
-        tabIndex={0}
-        aria-label="Reader's line across the document"
-        aria-valuemin={1}
-        aria-valuemax={points.length}
-        aria-valuenow={Math.max(0, at) + 1}
-        aria-valuetext={at < 0 ? "The caret is outside the sentences read" : describe(at)}
-        onKeyDown={onKeyDown}
-        onFocus={(event) => setFocused(event.currentTarget.matches(":focus-visible"))}
-        onBlur={() => setFocused(false)}
-        onPointerMove={(event) => hover(nearest(event))}
-        onPointerLeave={() => hover(null)}
-        onClick={() => hovered !== null && onGoTo(points[hovered].sentence)}
-        onDoubleClick={() => hovered !== null && onExplain(points[hovered].sentence)}
-        className="relative h-7 cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]"
-      >
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          className="absolute inset-0 h-full w-full overflow-visible"
+      <div className="rounded-md border border-[var(--border-main)] bg-[var(--bg-app)]/80 px-2.5 py-0.5">
+        <div
+          role="slider"
+          tabIndex={0}
+          aria-label="Reader's line across the document"
+          aria-valuemin={1}
+          aria-valuemax={points.length}
+          aria-valuenow={Math.max(0, at) + 1}
+          aria-valuetext={at < 0 ? "The caret is outside the sentences read" : describe(at)}
+          onKeyDown={onKeyDown}
+          onFocus={(event) => setFocused(event.currentTarget.matches(":focus-visible"))}
+          onBlur={() => setFocused(false)}
+          onPointerMove={(event) => hover(nearest(event))}
+          onPointerLeave={() => hover(null)}
+          onClick={() => hovered !== null && onGoTo(points[hovered].sentence)}
+          onDoubleClick={() => hovered !== null && onExplain(points[hovered].sentence)}
+          className="relative h-8 cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]"
         >
-          <defs>
-            <clipPath id={`${clip}-above`}><rect x="0" y="0" width="100" height="50" /></clipPath>
-            <clipPath id={`${clip}-below`}><rect x="0" y="50" width="100" height="50" /></clipPath>
-          </defs>
-          <polygon points={area} clipPath={`url(#${clip}-above)`} fill="var(--accent-green)" opacity="0.22" />
-          <polygon points={area} clipPath={`url(#${clip}-below)`} fill="var(--accent-amber)" opacity="0.22" />
-          <line x1="0" x2="100" y1="50" y2="50" stroke="var(--border-strong)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-          <polyline
-            points={line}
-            fill="none"
-            stroke="var(--text-dim)"
-            strokeWidth="1.25"
-            strokeLinejoin="round"
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-          />
-          {shown !== null && (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="absolute inset-0 h-full w-full overflow-visible"
+          >
+            <defs>
+              <clipPath id={`${clip}-above`}><rect x="0" y="0" width="100" height="50" /></clipPath>
+              <clipPath id={`${clip}-below`}><rect x="0" y="50" width="100" height="50" /></clipPath>
+              <linearGradient id={`${clip}-grad-above`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--accent-green)" stopOpacity="0.28" />
+                <stop offset="100%" stopColor="var(--accent-green)" stopOpacity="0.03" />
+              </linearGradient>
+              <linearGradient id={`${clip}-grad-below`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--accent-amber)" stopOpacity="0.03" />
+                <stop offset="100%" stopColor="var(--accent-amber)" stopOpacity="0.28" />
+              </linearGradient>
+            </defs>
+            <polygon points={area} clipPath={`url(#${clip}-above)`} fill={`url(#${clip}-grad-above)`} />
+            <polygon points={area} clipPath={`url(#${clip}-below)`} fill={`url(#${clip}-grad-below)`} />
             <line
-              x1={left(shown)} x2={left(shown)} y1="0" y2="100"
-              stroke="var(--text-muted)" strokeWidth="1" vectorEffect="non-scaling-stroke"
+              x1="0" x2="100" y1="50" y2="50"
+              stroke="var(--border-strong)" strokeWidth="1" strokeDasharray="2 2"
+              vectorEffect="non-scaling-stroke"
             />
-          )}
-        </svg>
-        {points.map(({ sentence, value, verdict }, index) => {
-          if (!verdict && index !== shown) return null;
-          const size = index === shown ? 9 : 7;
-          const color = verdict ? "var(--lovm-tone)" : "var(--text-main)";
-          return (
-            <span
-              key={sentence}
-              data-sentence={sentence}
-              aria-hidden="true"
-              className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full ${
-                verdict ? `lovm-${BADGES[verdict.badge].tone}` : ""
-              }`}
-              style={{
-                left: `${left(index)}%`,
-                top: `${top(value)}%`,
-                width: size,
-                height: size,
-                // Outlined when tentative, as the badge in the text is.
-                backgroundColor: verdict?.tentative ? "var(--bg-header)" : color,
-                border: verdict?.tentative ? `1.5px solid ${color}` : undefined,
-                boxShadow: verdict ? "0 0 0 1.5px var(--bg-header)" : undefined,
-              }}
+            <polyline
+              points={line}
+              fill="none"
+              stroke="var(--text-muted)"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
             />
-          );
-        })}
+            {activeAt !== null && (
+              <line
+                x1={left(activeAt)} x2={left(activeAt)} y1="4" y2="96"
+                stroke="var(--accent-blue)" strokeWidth="1.25" strokeOpacity="0.55"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {hovered !== null && hovered !== activeAt && (
+              <line
+                x1={left(hovered)} x2={left(hovered)} y1="0" y2="100"
+                stroke="var(--text-muted)" strokeWidth="1" strokeOpacity="0.65"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+          </svg>
+          {points.map(({ sentence, value, verdict }, index) => {
+            if (!verdict && index !== shown) return null;
+            const isHighlighted = index === shown;
+            const isCaret = index === activeAt;
+            const size = isHighlighted ? 10 : isCaret ? 9 : 7;
+            const color = verdict ? "var(--lovm-tone)" : "var(--accent-blue)";
+            return (
+              <span
+                key={sentence}
+                data-sentence={sentence}
+                aria-hidden="true"
+                className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full transition-[width,height] duration-100 ${
+                  verdict ? `lovm-${BADGES[verdict.badge].tone}` : ""
+                }`}
+                style={{
+                  left: `${left(index)}%`,
+                  top: `${top(value)}%`,
+                  width: size,
+                  height: size,
+                  // Outlined when tentative, as the gutter marker and badge pill are.
+                  backgroundColor: verdict?.tentative ? "var(--bg-app)" : color,
+                  border: verdict?.tentative ? `1.5px solid ${color}` : undefined,
+                  boxShadow: isHighlighted
+                    ? `0 0 0 2px var(--bg-app), 0 0 0 3.5px ${color}`
+                    : "0 0 0 1.5px var(--bg-app)",
+                }}
+              />
+            );
+          })}
+        </div>
       </div>
       {said !== null && (
         <div
@@ -194,10 +223,24 @@ export default function LovmLine({ analysis, doc, verdicts, current, profile = n
           aria-hidden="true"
           // Hung from its place on the line, and never past either end of it.
           style={{ left: `${left(said)}%`, transform: `translateX(-${left(said)}%)` }}
-          className="pointer-events-none absolute top-full z-30 mt-1 w-64 max-w-full rounded border border-[var(--border-main)] bg-[var(--bg-sidebar)] px-2 py-1.5 text-[10px] shadow-lg"
+          className="pointer-events-none absolute top-full z-30 mt-1.5 w-72 max-w-full space-y-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sidebar)] p-2.5 text-xs shadow-xl"
         >
-          <p className="line-clamp-2 text-[var(--text-main)]">{doc.sliceString(points[said].span.start, points[said].span.end)}</p>
-          <p className="mt-0.5 text-[var(--text-muted)]">{describe(said)}</p>
+          <p className="line-clamp-2 leading-snug text-[var(--text-main)]">
+            {doc.sliceString(points[said].span.start, points[said].span.end)}
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+            <span>Sentence {said + 1} of {points.length}</span>
+            {points[said].verdict && (
+              <BadgePill
+                badge={points[said].verdict!.badge}
+                tentative={points[said].verdict!.tentative}
+                provisional={points[said].verdict!.provisional}
+                compact
+              />
+            )}
+            <span>· {profileValueLabel(activeProfile, points[said].value)}</span>
+          </div>
+          <p className="text-[10px] text-[var(--text-dim)]">Click to jump · Double-click to review</p>
         </div>
       )}
     </div>

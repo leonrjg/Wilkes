@@ -77,47 +77,81 @@ export default function LovmBrief({ session, brief }: { session: LovmSession; br
     className: LOVM_FIELD,
   });
 
+  const outlineCount = entries(fields.outline, /\n/).length;
+  const notesCount = entries(fields.notes, /\n\s*\n/).length;
+  const termsCount = entries(fields.terms, /\n/).length;
+
   return (
     <div className="space-y-4">
-      <section className="space-y-2.5">
-        <div className="flex items-baseline justify-between gap-2">
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
           <h3 className={LOVM_HEADING}>Read against</h3>
-          <span role="status" className="text-[10px] text-[var(--text-dim)]">
+          <span
+            role="status"
+            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+              state === "saved"
+                ? "bg-[var(--accent-green-muted)] text-[var(--accent-green)]"
+                : state === null || error
+                  ? "text-transparent"
+                  : "bg-[var(--bg-active)] text-[var(--text-muted)]"
+            }`}
+          >
             {state === "saved" ? "Saved" : state === null || error ? "" : "Saving…"}
           </span>
         </div>
-        <label className="block space-y-1">
-          <span className="text-[var(--text-main)]">Thesis, in a sentence</span>
-          <textarea rows={3} {...field("thesis")} />
-          <span className="block text-[10px] text-[var(--text-dim)]">
+        <label className="block space-y-1.5">
+          <span className="block text-xs font-medium text-[var(--text-main)]">Thesis, in a sentence</span>
+          <textarea rows={3} placeholder="What the piece ultimately argues…" {...field("thesis")} />
+          <span className="block text-[11px] leading-snug text-[var(--text-dim)]">
             The reader never sees it. Whether they could have stated it is what is measured.
           </span>
         </label>
-        <label className="block space-y-1">
-          <span className="text-[var(--text-main)]">Source notes</span>
-          <textarea rows={4} placeholder="One note, then a blank line, then the next" {...field("notes")} />
-          <span className="block text-[10px] text-[var(--text-dim)]">
-            To find notes the draft never uses. Needs an embedding model.
-          </span>
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[var(--text-main)]">Outline</span>
-          <textarea rows={4} placeholder="One point per line" {...field("outline")} />
-          <span className="block text-[10px] text-[var(--text-dim)]">
-            To find outline points the draft does not cover yet. Needs a decision model.
-          </span>
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[var(--text-main)]">Who it is for</span>
-          <input type="text" {...field("audience")} />
-          <span className="block text-[10px] text-[var(--text-dim)]">
+        <label className="block space-y-1.5">
+          <span className="block text-xs font-medium text-[var(--text-main)]">Who it is for</span>
+          <input type="text" placeholder="e.g. Practising clinicians, first-year students…" {...field("audience")} />
+          <span className="block text-[11px] leading-snug text-[var(--text-dim)]">
             Shown beside who the text reads as written for. Say what they know, to have terms checked for them.
           </span>
         </label>
-        <label className="block space-y-1">
-          <span className="text-[var(--text-main)]">Terms to explain</span>
+        <label className="block space-y-1.5">
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-medium text-[var(--text-main)]">Outline</span>
+            {outlineCount > 0 && (
+              <span className="text-[10px] tabular-nums text-[var(--text-dim)]">
+                {outlineCount} {outlineCount === 1 ? "point" : "points"}
+              </span>
+            )}
+          </span>
+          <textarea rows={4} placeholder="One point per line" {...field("outline")} />
+          <span className="block text-[11px] leading-snug text-[var(--text-dim)]">
+            To find outline points the draft does not cover yet. Needs a decision model.
+          </span>
+        </label>
+        <label className="block space-y-1.5">
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-medium text-[var(--text-main)]">Source notes</span>
+            {notesCount > 0 && (
+              <span className="text-[10px] tabular-nums text-[var(--text-dim)]">
+                {notesCount} {notesCount === 1 ? "note" : "notes"}
+              </span>
+            )}
+          </span>
+          <textarea rows={4} placeholder="One note, then a blank line, then the next" {...field("notes")} />
+          <span className="block text-[11px] leading-snug text-[var(--text-dim)]">
+            To find notes the draft never uses. Needs an embedding model.
+          </span>
+        </label>
+        <label className="block space-y-1.5">
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-medium text-[var(--text-main)]">Terms to explain</span>
+            {termsCount > 0 && (
+              <span className="text-[10px] tabular-nums text-[var(--text-dim)]">
+                {termsCount} {termsCount === 1 ? "term" : "terms"}
+              </span>
+            )}
+          </span>
           <textarea rows={3} placeholder="One term per line" {...field("terms")} />
-          <span className="block text-[10px] text-[var(--text-dim)]">
+          <span className="block text-[11px] leading-snug text-[var(--text-dim)]">
             To find terms the draft does not explain to them. Needs a decision model.
           </span>
         </label>
