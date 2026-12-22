@@ -82,8 +82,11 @@ jobs:
           docker tag "wilkes-smoke:$ARCH" "$image"
           docker push "$image"
           # Merge immutable digests, never mutable tags from another run.
+          # Read the digest from the registry: Docker's own list of an image's digests
+          # can start with the local smoke-test name, depending on its image store.
           mkdir -p digests
-          docker image inspect "$image" --format '{{index .RepoDigests 0}}' > "digests/$ARCH"
+          digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
+          echo "$IMAGE_NAME@$digest" > "digests/$ARCH"
 
       - name: Upload image digest
         if: inputs.publish
