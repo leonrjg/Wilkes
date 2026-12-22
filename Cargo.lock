@@ -10111,7 +10111,7 @@ checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 
 [[package]]
 name = "wilkes-agent"
-version = "1.0.1"
+version = "1.0.9"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -10141,7 +10141,7 @@ dependencies = [
 
 [[package]]
 name = "wilkes-api"
-version = "1.0.1"
+version = "1.0.9"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10187,7 +10187,7 @@ dependencies = [
 
 [[package]]
 name = "wilkes-core"
-version = "1.0.1"
+version = "1.0.9"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10255,7 +10255,7 @@ dependencies = [
 
 [[package]]
 name = "wilkes-desktop"
-version = "1.0.1"
+version = "1.0.9"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10300,7 +10300,7 @@ dependencies = [
 
 [[package]]
 name = "wilkes-rust-worker"
-version = "1.0.1"
+version = "1.0.9"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -10314,7 +10314,7 @@ dependencies = [
 
 [[package]]
 name = "wilkes-server"
-version = "1.0.1"
+version = "1.0.9"
 dependencies = [
  "anyhow",
  "async-trait",

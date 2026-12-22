@@ -24,8 +24,11 @@ permissions:
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/wilkes
 
+# The caller decides whether this workflow runs. The explicit conditions keep the
+# desktop builds a container-only release skips from skipping these jobs as well.
 jobs:
   build:
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -91,7 +94,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: inputs.publish
+    if: ${{ !cancelled() && inputs.publish && needs.build.result == 'success' }}
     needs: build
     runs-on: ubuntu-latest
     permissions:

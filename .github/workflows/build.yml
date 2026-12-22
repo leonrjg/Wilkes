@@ -2,11 +2,16 @@ name: Build
 
 on:
   push:
-    tags: ["v*"]
+    # v* releases everything; docker-v* releases only the container image.
+    tags: ["v*", "docker-v*"]
   workflow_dispatch:
     inputs:
       windows_only:
         description: Build only Windows packages (skip validation, other platforms, and publication)
+        type: boolean
+        default: false
+      docker_only:
+        description: Validate and build only the container images (skip desktop packages and publication)
         type: boolean
         default: false
 
@@ -27,6 +32,7 @@ jobs:
       version: ${{ steps.metadata.outputs.version }}
       prerelease: ${{ steps.metadata.outputs.prerelease }}
       signing: ${{ steps.metadata.outputs.signing }}
+      docker_only: ${{ steps.metadata.outputs.docker_only }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,9 +43,12 @@ jobs:
           RELEASE_EVENT: ${{ github.event_name }}
           RELEASE_REF: ${{ github.ref }}
           RELEASE_SIGNING: ${{ vars.RELEASE_SIGNING }}
+          WINDOWS_ONLY: ${{ inputs.windows_only && 'true' || 'false' }}
+          DOCKER_ONLY: ${{ inputs.docker_only && 'true' || 'false' }}
         run: >-
           python3 scripts/release_metadata.py
           --event "$RELEASE_EVENT" --ref "$RELEASE_REF"
+          --windows-only "$WINDOWS_ONLY" --docker-only "$DOCKER_ONLY"
           --signing "$RELEASE_SIGNING" --output "$GITHUB_OUTPUT"
 
   validate:
@@ -58,6 +67,7 @@ jobs:
     # Tag builds still require the complete validation suite.
     if: >-
       ${{ !cancelled() && needs.prepare.result == 'success' &&
+          needs.prepare.outputs.docker_only != 'true' &&
           (needs.validate.result == 'success' ||
            (github.event_name == 'workflow_dispatch' && inputs.windows_only && needs.validate.result == 'skipped')) }}
     strategy:
@@ -336,7 +346,11 @@ jobs:
             target/${{ matrix.target }}/release/bundle/portable/*.zip
 
   docker:
-    if: ${{ !inputs.windows_only }}
+    # Only a container-only run may go on without the desktop builds.
+    if: >-
+      ${{ !cancelled() && !inputs.windows_only && needs.validate.result == 'success' &&
+          (needs.build.result == 'success' ||
+           (needs.prepare.outputs.docker_only == 'true' && needs.build.result == 'skipped')) }}
     needs: [prepare, validate, build]
     uses: ./.github/workflows/docker-publish.yml
     permissions:
@@ -349,7 +363,7 @@ jobs:
       publish: ${{ needs.prepare.outputs.publish == 'true' }}
 
   release:
-    if: needs.prepare.outputs.publish == 'true'
+    if: needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.docker_only != 'true'
     needs: [prepare, validate, build, docker]
     runs-on: ubuntu-latest
     permissions:

@@ -6,8 +6,25 @@ and native Docker builds for both architectures. Every checkout uses the same
 resolved commit SHA. Docker, CI and local Cargo commands use the toolchain pinned
 in `rust-toolchain.toml`. Rust builds enforce the committed lockfile; frontend
 dependencies are installed with `npm ci`. The GitHub release is created only after these jobs succeed;
-container publication requires successful desktop builds and container smoke tests.
+container publication requires successful desktop builds and container smoke tests,
+except in a container-only release (below), which has no desktop builds.
 The Docker workflow has no independent push or manual-publication trigger.
+
+## Releasing only the container
+
+A pushed `docker-vX.Y.Z` tag goes through the same **Build** workflow but publishes
+only the container image: the test suite, version checks and container smoke tests
+still have to pass, while the desktop builds and the GitHub release are skipped. The
+container tags move as they do for `vX.Y.Z`, `latest` included.
+
+A version belongs to one commit, so once `docker-vX.Y.Z` is published, the next
+release of any kind takes a higher version: do not tag `vX.Y.Z` later.
+
+To check the images first without publishing:
+
+```sh
+gh workflow run build.yml --ref <branch> -f docker_only=true
+```
 
 ## Supported artifacts
 
@@ -94,6 +111,8 @@ same version must also be a valid Docker tag.
 | --- | --- | --- |
 | `v1.0.0-rc.1` | Prerelease; does not become latest | `1.0.0-rc.1` only |
 | `v1.0.0` | Stable; becomes latest | `1.0.0`, `1.0`, `latest` |
+| `docker-v1.0.0-rc.1` | None | `1.0.0-rc.1` only |
+| `docker-v1.0.0` | None | `1.0.0`, `1.0`, `latest` |
 
 Native container images are built, loaded, and tested before pushing. The smoke
 test starts the packaged Rust worker with EOF, starts the server with a fresh

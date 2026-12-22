@@ -48,6 +48,30 @@ class ReleaseMetadataTests(unittest.TestCase):
     def test_manual_run_never_publishes_even_on_tag(self):
         self.assertEqual(self.metadata(event="workflow_dispatch")["publish"], "false")
 
+    def test_version_tag_releases_everything(self):
+        self.assertEqual(self.metadata()["docker_only"], "false")
+
+    def test_docker_tag_publishes_only_the_container(self):
+        result = self.metadata(ref="refs/tags/docker-v1.0.0")
+        self.assertEqual(result["publish"], "true")
+        self.assertEqual(result["docker_only"], "true")
+        self.assertEqual(result["version"], "1.0.0")
+
+    def test_docker_tag_must_match_the_version(self):
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.metadata(ref="refs/tags/docker-v1.0.1")
+
+    def test_manual_docker_only_run_never_publishes(self):
+        result = release_metadata(self.root, "workflow_dispatch", "refs/tags/docker-v1.0.0",
+                                  "", self.sha, docker_only=True)
+        self.assertEqual(result["publish"], "false")
+        self.assertEqual(result["docker_only"], "true")
+
+    def test_partial_runs_are_exclusive(self):
+        with self.assertRaisesRegex(ValueError, "not both"):
+            release_metadata(self.root, "workflow_dispatch", "refs/heads/develop", "", self.sha,
+                             windows_only=True, docker_only=True)
+
     def test_release_signing_must_be_explicit(self):
         with self.assertRaisesRegex(ValueError, "RELEASE_SIGNING"):
             self.metadata(signing="")
@@ -57,7 +81,8 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertEqual(self.metadata(event="workflow_dispatch", signing="")["signing"], "unsigned")
 
     def test_invalid_tags(self):
-        for tag in ("v1", "v01.0.0", "v1.0.0-rc.01", "v1.0.0+build", "v1.0.0-", "v1.0.0/bad"):
+        for tag in ("v1", "v01.0.0", "v1.0.0-rc.01", "v1.0.0+build", "v1.0.0-", "v1.0.0/bad",
+                    "docker-1.0.0", "docker-docker-v1.0.0", "docker-v1.0.0+build"):
             with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, "Release tags"):
                 self.metadata(ref=f"refs/tags/{tag}")
 
