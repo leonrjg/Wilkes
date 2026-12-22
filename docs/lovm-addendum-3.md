@@ -10,7 +10,7 @@ The first model is `ryokamoi/Qwen-2.5-7B-FoVer-PRM-2026` (Apache-2.0).
 
 ## 2. Components
 
-- **Operation**: `judgements`, in the reading worker. For texts, places in them and two answers, it returns how much likelier the first answer is than the second at each place, in log-odds. A text is read once, and read on from where it differs from one read before. A cancel is heard between passes of 256 tokens.
+- **Operation**: `judgements`, in the reading worker. For texts, places in them and a set of answers, it returns the log of each answer's chance at each place. The checker uses it with two, and takes the odds between them. A text is read once, and read on from where it differs from one read before. A cancel is heard between passes of 256 tokens.
 - **Catalogue entry** (`VERIFIERS` in `crates/core/src/read/engines/python.rs`): the prompt format, the two answers, the chance below which a step is doubted, and the bits the weights are taken down to on loading, where they are published at full precision only.
 - **Slot**: `lovm.verifier`, an engine and a model. It loads beside the reader in the same worker, so it has to be on the reader's engine. It loads only while drafts are read, and runs on another Wilkes when reading does.
 - **Signal**: `step.unsound`, at the idle cadence. It raises `unsound`, shown as the "Doesn't hold" mark.

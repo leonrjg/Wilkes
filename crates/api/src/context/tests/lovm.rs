@@ -175,7 +175,7 @@ impl Reader for Doubting {
             let mut scores = Vec::new();
             for &place in &item.places {
                 let step: String = item.text.chars().skip(from).take(place - from).collect();
-                scores.push(if step.contains("library") { 3.0 } else { -3.0 });
+                scores.push(vec![if step.contains("library") { 3.0 } else { -3.0 }, 0.0]);
                 from = place;
             }
             scores
@@ -217,7 +217,7 @@ async fn a_doubted_sentence_is_marked_while_a_verifier_is_attached() {
     assert_eq!(tier(&before), (false, None, None));
 
     let report = FlatReader::new(asked).report;
-    *ctx.verifier.lock() = Some(Verifier::of(Arc::new(Doubting(report))).unwrap());
+    ctx.verifier.set(Some(Verifier::of(Arc::new(Doubting(report))).unwrap()));
     let after = ctx.lovm_signals().await.unwrap();
     assert_eq!(tier(&after), (true, Some(Tier::Tentative), None));
     assert_eq!(after.configuration, before.configuration);
@@ -233,7 +233,7 @@ async fn a_doubted_sentence_is_marked_while_a_verifier_is_attached() {
     assert_eq!(marked.events[0].kind, EventKind::Unsound);
 
     // Detached: what it said goes with it.
-    *ctx.verifier.lock() = None;
+    ctx.verifier.set(None);
     events.lock().unwrap().clear();
     ctx.lovm_run_idle(path).unwrap();
     let cleared = wait_for(&events, |a| a.running.is_empty()).await;
@@ -261,6 +261,7 @@ fn a_sentence_is_explained_among_those_nearest_to_it() {
         support: vec![],
         related: None,
         detail: None,
+        decision: None,
     };
     for index in [0, 100, 199] {
         let found = AppContext::step_in_text(&document, &about(index)).unwrap();
@@ -291,7 +292,7 @@ async fn a_doubted_sentence_is_explained_by_the_explainer_chosen_for_it() {
     let events: Recorded = Default::default();
     let (ctx, asked) = reading_ctx(dir.path(), path.parent().unwrap(), &events).await;
     let report = FlatReader::new(asked).report;
-    *ctx.verifier.lock() = Some(Verifier::of(Arc::new(Doubting(report))).unwrap());
+    ctx.verifier.set(Some(Verifier::of(Arc::new(Doubting(report))).unwrap()));
     ctx.lovm_open(path.clone(), TEXT.into()).await.unwrap();
     ctx.lovm_run_idle(path.clone()).unwrap();
     let marked = wait_for(&events, |a| !a.verdicts.is_empty()).await;
@@ -315,18 +316,145 @@ async fn a_verifier_is_refused_on_another_engine_than_the_reader() {
     let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
     let events: Recorded = Default::default();
     let (ctx, _) = reading_ctx(dir.path(), library.path(), &events).await;
-    assert!(!ctx.load_verifier().await.unwrap());
+    assert!(!ctx.load_beside(&crate::context::reading::VERIFIER).await.unwrap());
     let choose = |enabled: bool| {
         serde_json::json!({
             "lovm": { "enabled": enabled, "verifier": { "engine": "mlx", "model": VERIFIER } }
         })
     };
     update_settings(&ctx.settings_path, choose(true)).await.unwrap();
-    let error = ctx.load_verifier().await.unwrap_err();
+    let error = ctx.load_beside(&crate::context::reading::VERIFIER).await.unwrap_err();
     assert!(error.to_string().contains("another engine"), "{error}");
     // Nor is one attached for drafts nobody reads.
     update_settings(&ctx.settings_path, choose(false)).await.unwrap();
-    assert!(!ctx.load_verifier().await.unwrap());
+    assert!(!ctx.load_beside(&crate::context::reading::VERIFIER).await.unwrap());
+}
+
+/// Says yes of every sentence with "library" in it, after being held up when
+/// it is told to be.
+struct Saying(ReaderReport, bool);
+
+const DECIDER: &str = "PelaAI/KnowLine-4B-Gen5.5";
+
+impl Reader for Saying {
+    fn perform_reporting(
+        &self,
+        operation: ReadOperation,
+        _progress: Option<&wilkes_core::models::progress::ProgressTx>,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<ReadResult> {
+        let ReadOperation::Judgements { items, .. } = operation else {
+            anyhow::bail!("only decides");
+        };
+        while self.1 {
+            if cancel.is_cancelled() {
+                return Err(wilkes_core::read::ReadCancelled.into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let say = |item: &wilkes_core::read::JudgedText| {
+            let (_, question) = item.text.rsplit_once("Question: ").unwrap();
+            let yes_first = question.contains("A. Yes");
+            let (yes, no) = if question.contains("library") { (0.9f64, 0.1) } else { (0.1, 0.9) };
+            let chances = if yes_first { [yes, no] } else { [no, yes] };
+            vec![chances.map(f64::ln).to_vec()]
+        };
+        Ok(ReadResult::Judgements {
+            items: items.iter().map(say).collect(),
+        })
+    }
+
+    fn model_id(&self) -> &str {
+        DECIDER
+    }
+
+    fn report(&self) -> &ReaderReport {
+        &self.0
+    }
+
+    fn identity(&self) -> ReaderIdentity {
+        ReaderIdentity::of(ReaderEngine::Mlx, DECIDER, &self.0)
+    }
+}
+
+#[tokio::test]
+async fn a_decision_marks_the_draft_and_can_be_tried_before_it_does() {
+    use wilkes_core::lovm::decisions::{About, Answer, Decision, Question};
+    use wilkes_core::read::decide::Decider;
+    let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
+    let path = library.path().canonicalize().unwrap().join("draft.md");
+    std::fs::write(&path, TEXT).unwrap();
+    let events: Recorded = Default::default();
+    let (ctx, asked) = reading_ctx(dir.path(), path.parent().unwrap(), &events).await;
+    let answer = |name: &str, marks: bool| Answer {
+        name: name.into(),
+        meaning: String::new(),
+        marks,
+    };
+    let mine = Decision {
+        id: "mine".into(),
+        name: "Names the library".into(),
+        about: About::Sentence,
+        enabled: true,
+        questions: vec![Question {
+            ask: "Does it?".into(),
+            answers: vec![answer("Yes", true), answer("No", false)],
+        }],
+    };
+    ctx.lovm_open(path.clone(), TEXT.into()).await.unwrap();
+    let error = ctx.lovm_try_decision(path.clone(), mine.clone()).await.unwrap_err();
+    assert!(error.contains("not ready"), "{error}");
+
+    let report = FlatReader::new(asked).report;
+    ctx.decider
+        .set(Some(Decider::of(Arc::new(Saying(report.clone(), false))).unwrap()));
+    let status = ctx.lovm_status().await.unwrap();
+    assert!(status.decider);
+    assert_eq!(status.open_drafts, [path.clone()]);
+    let tried = ctx.lovm_try_decision(path.clone(), mine.clone()).await.unwrap();
+    assert!(tried
+        .iter()
+        .all(|t| t.decided.marks == t.text.as_ref().unwrap().contains("library")));
+    assert_eq!(tried.iter().filter(|t| t.decided.marks).count(), 1);
+    let mut unasked = mine.clone();
+    unasked.about = About::Outline;
+    let error = ctx.lovm_try_decision(path.clone(), unasked).await.unwrap_err();
+    assert!(error.contains("outline"), "{error}");
+
+    // Kept, it is one the draft is put to; those LOVM comes with are off here.
+    let mut own: Vec<Decision> = ctx
+        .lovm_decisions()
+        .await
+        .into_iter()
+        .map(|listed| Decision { enabled: false, ..listed.decision })
+        .collect();
+    own.push(mine);
+    let chosen = serde_json::json!({ "lovm": { "enabled": true, "decisions": own } });
+    update_settings(&ctx.settings_path, chosen).await.unwrap();
+    ctx.lovm_run_idle(path.clone()).unwrap();
+    let marked = wait_for(&events, |a| !a.verdicts.is_empty()).await;
+    let verdict = &marked.verdicts[0];
+    assert_eq!((verdict.badge, verdict.decision.as_deref()), (Badge::Decision, Some("mine")));
+    assert_eq!(verdict.sentence, marked.sentences[2].id);
+
+    // One held up is withdrawn at once.
+    ctx.decider
+        .set(Some(Decider::of(Arc::new(Saying(report, true))).unwrap()));
+    let mut other = ctx.lovm_decisions().await.pop().unwrap().decision;
+    other.questions[0].ask = "Does it now?".into();
+    // What the ones before left, or it would be taken for this one's.
+    ctx.lovm_cancel_try();
+    let (held, at) = (Arc::clone(&ctx), path.clone());
+    let trying = tokio::spawn(async move { held.lovm_try_decision(at, other).await });
+    while ctx.lovm.trying.lock().is_none() {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let began = std::time::Instant::now();
+    ctx.lovm_cancel_try();
+    let error = trying.await.unwrap().unwrap_err();
+    assert!(error.contains("withdrawn"), "{error}");
+    assert!(began.elapsed() < std::time::Duration::from_secs(3));
+    ctx.lovm_close(&path);
 }
 
 /// Or the editor would show what the quick pass found as all there is.
@@ -407,6 +535,7 @@ async fn the_brief_dismissals_and_drafts_are_kept_with_the_document() {
         path.clone(),
         analysis.sentences[1].id,
         Badge::Book,
+        None,
         Some("meant".into()),
     )
     .await

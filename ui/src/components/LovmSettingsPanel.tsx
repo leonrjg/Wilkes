@@ -8,12 +8,13 @@ import { useSignalMeasurement } from "../hooks/useSignalMeasurement";
 import { useReaderStore } from "../stores/useReaderStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { fileName } from "./DocumentEntryRow";
+import LovmBesideModel from "./LovmBesideModel";
+import LovmDecisions from "./LovmDecisions";
 import { Disclosure } from "./LovmDisclosure";
 import LovmExplainer from "./LovmExplainer";
 import LovmReader, { useReaderInstall, type ReaderInstall } from "./LovmReader";
 import LovmSignals, { LovmMeasure } from "./LovmSignals";
 import LovmStyleEmbedder from "./LovmStyleEmbedder";
-import LovmVerifier from "./LovmVerifier";
 import { formatModelBytes } from "./ModelCatalog";
 import ModelDownloadBar from "./ModelDownloadBar";
 import { PaneError } from "./PaneError";
@@ -31,11 +32,12 @@ const HEADING = "mb-2 text-[10px] font-medium uppercase tracking-wider text-[var
 const CARD = "rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] p-3";
 
 /** The models that add to what the reader can do alone. */
-const EXTRAS: { role: Exclude<keyof LovmStatus, "reader">; label: string; gives: string; where: string }[] = [
+const EXTRAS: { role: Exclude<keyof LovmStatus, "reader" | "open_drafts">; label: string; gives: string; where: string }[] = [
   { role: "embedder", label: "Embedding model", gives: "Rough transitions, drift, repetition and filler", where: "Choose one under Semantic, Models." },
   { role: "generator", label: "Language model", gives: "Explanations, remarks and rewrites", where: "Choose one under Generation, LLMs." },
   { role: "style_embedder", label: "Style embedder", gives: "Shifts of voice", where: "Choose one under Voice, below." },
   { role: "verifier", label: "Reasoning checker", gives: "Sentences that do not seem to hold", where: "Choose one under Reasoning, below." },
+  { role: "decider", label: "Decision model", gives: "Answers to your own questions about a draft", where: "Choose one under Decisions, below." },
 ];
 
 /** How many documents a search for a baseline lists. */
@@ -78,7 +80,7 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
   // What is available depends on every model chosen here, so any of them
   // changing reads it all again.
   const configuration = JSON.stringify([
-    lovm.enabled, reader.enabled, reader.engine, reader.model, lovm.style_embedder, lovm.verifier, lovm.explainer, lovm.dictionary,
+    lovm.enabled, reader.enabled, reader.engine, reader.model, lovm.style_embedder, lovm.verifier, lovm.explainer, lovm.decider, lovm.dictionary,
   ]);
   useEffect(() => {
     if (!visible) return;
@@ -191,7 +193,8 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
           title="Reasoning"
           summary={catalogue?.verifiers.find(({ engine, model_id }) => engine === lovm.verifier?.engine && model_id === lovm.verifier.model)?.display_name ?? lovm.verifier?.model ?? "Off"}
         >
-          <LovmVerifier
+          <LovmBesideModel
+            role="verifier"
             settings={lovm}
             engine={reader.engine}
             remote={settings.remote_reading?.enabled ?? false}
@@ -210,6 +213,28 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
               onChange={patchLovm}
             />
           )}
+        </Disclosure>
+        <Disclosure
+          title="Decisions"
+          summary={catalogue?.deciders.find(({ engine, model_id }) => engine === lovm.decider?.engine && model_id === lovm.decider.model)?.display_name ?? lovm.decider?.model ?? "Off"}
+        >
+          <LovmBesideModel
+            role="decider"
+            settings={lovm}
+            engine={reader.engine}
+            remote={settings.remote_reading?.enabled ?? false}
+            ready={status?.decider ?? false}
+            catalogue={catalogue}
+            install={install}
+            onChange={patchLovm}
+          />
+          <LovmDecisions
+            api={api}
+            own={lovm.decisions}
+            revision={shownAs}
+            draft={status?.decider ? status.open_drafts[0] ?? null : null}
+            onChange={(decisions) => patchLovm({ decisions })}
+          />
         </Disclosure>
         <Disclosure title="Voice" summary={lovm.style_embedder?.model ?? "Off"}>
           <LovmStyleEmbedder api={api} selected={lovm.style_embedder} revision={shownAs} onChange={patchLovm} />

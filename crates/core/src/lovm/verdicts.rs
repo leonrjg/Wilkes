@@ -8,8 +8,9 @@ use super::types::{
     Badge, Dismissal, EventKind, LinePoint, ReaderEvent, ReaderState, Span, Tier, Verdict,
 };
 
-/// Dismissed badges by sentence id and badge.
-pub type Dismissals = HashMap<(u64, Badge), String>;
+/// Dismissed badges by sentence id, badge and, for one given for a decision,
+/// which decision that is.
+pub type Dismissals = HashMap<(u64, Badge, Option<String>), String>;
 
 /// How surprising a sentence must be, as a share of the document's, for being
 /// depended on to make it great.
@@ -17,7 +18,7 @@ const SURPRISING: f64 = 0.7;
 
 /// The badges a sentence may earn, worst news first. A sentence gets one: what
 /// stopped the reader matters more than what they enjoyed on the way.
-const PRECEDENCE: [Badge; 23] = [
+const PRECEDENCE: [Badge; 24] = [
     Badge::Dangling,
     Badge::AgainstThesis,
     Badge::OffThesis,
@@ -28,6 +29,7 @@ const PRECEDENCE: [Badge; 23] = [
     Badge::Stumble,
     Badge::Unsound,
     Badge::HangingClaim,
+    Badge::Decision,
     Badge::MissingLink,
     Badge::BreakHere,
     Badge::EarlyBreak,
@@ -46,6 +48,19 @@ const PRECEDENCE: [Badge; 23] = [
 struct Earned<'a> {
     badge: Badge,
     events: Vec<&'a ReaderEvent>,
+}
+
+/// One for each decision: they have nothing to do with each other.
+fn decision_badges<'a>(events: &[&'a ReaderEvent]) -> impl Iterator<Item = Earned<'a>> {
+    let decided: Vec<&ReaderEvent> = events
+        .iter()
+        .copied()
+        .filter(|e| e.kind == EventKind::Decided)
+        .collect();
+    decided.into_iter().map(|event| Earned {
+        badge: Badge::Decision,
+        events: vec![event],
+    })
 }
 
 fn find<'a>(events: &[&'a ReaderEvent], kind: EventKind) -> Option<&'a ReaderEvent> {
@@ -96,6 +111,7 @@ fn paragraph_badges<'a>(events: &[&'a ReaderEvent]) -> Vec<Earned<'a>> {
             });
         }
     }
+    earned.extend(decision_badges(events));
     earned
 }
 
@@ -130,6 +146,7 @@ fn sentence_badges<'a>(
             });
         }
     }
+    earned.extend(decision_badges(events));
     // Doubt alone is the reader's; a claim only hangs when nothing the writer
     // has stands behind it.
     if let (Some(doubt), Some(uncovered)) = (
@@ -209,19 +226,27 @@ pub fn verdicts(
                 own.extend(shared.iter().filter(|e| depended.is_none_or(|d| d.id != e.id)));
             }
         }
+        let mark = |earned: &Earned<'_>| {
+            let decision = earned.events[0].decision.as_ref().map(|d| d.id.clone());
+            (sentence.id, earned.badge, decision)
+        };
         let Some(chosen) = earned.into_iter().min_by_key(|e| {
-            PRECEDENCE
+            let place = PRECEDENCE
                 .iter()
                 .position(|b| *b == e.badge)
-                .unwrap_or(PRECEDENCE.len())
+                .unwrap_or(PRECEDENCE.len());
+            // Of several decisions, one that was not dismissed.
+            (place, dismissals.contains_key(&mark(e)))
         }) else {
             continue;
         };
+        let mark = mark(&chosen);
         let first: HashSet<&str> = chosen.events.iter().map(|e| e.id.as_str()).collect();
         let rest = own.iter().map(|e| e.id.as_str()).filter(|id| !first.contains(id));
         verdicts.push(Verdict {
             sentence: sentence.id,
             badge: chosen.badge,
+            decision: mark.2.clone(),
             tentative: chosen.events.iter().any(|e| e.tentative),
             provisional: chosen.events.iter().any(|e| e.provisional),
             events: chosen
@@ -231,7 +256,7 @@ pub fn verdicts(
                 .chain(rest.map(str::to_string))
                 .collect(),
             dismissed: dismissals
-                .get(&(sentence.id, chosen.badge))
+                .get(&mark)
                 .map(|reason| Dismissal {
                     badge: chosen.badge,
                     reason: reason.clone(),
@@ -401,6 +426,7 @@ mod tests {
             support: Vec::new(),
             related: None,
             detail: None,
+            decision: None,
         }
     }
 
@@ -456,7 +482,7 @@ mod tests {
             event(&document, EventKind::SurprisalSpike, Some(0), 0),
         ];
         let dismissals =
-            Dismissals::from([((document.sentences[0].id, Badge::Stumble), "a name".into())]);
+            Dismissals::from([((document.sentences[0].id, Badge::Stumble, None), "a name".into())]);
         let found = verdicts(&document, &events, &HashMap::new(), &dismissals);
         assert_eq!(found[0].badge, Badge::Stumble);
         assert_eq!(found[0].events, [events[1].id.clone(), events[0].id.clone()]);

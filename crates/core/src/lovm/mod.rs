@@ -4,6 +4,7 @@
 //! Signals become events, events become verdicts and reader state, and those
 //! are what the editor shows. See `docs/lovm.md`.
 
+pub mod decisions;
 pub mod events;
 pub mod fitting;
 pub mod planters;

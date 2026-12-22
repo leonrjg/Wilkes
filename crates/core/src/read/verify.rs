@@ -50,7 +50,11 @@ impl StepFormat {
                 places.push(text.chars().count());
             }
         }
-        JudgedText { text, places }
+        JudgedText {
+            text,
+            places,
+            shared: Vec::new(),
+        }
     }
 }
 
@@ -95,8 +99,8 @@ impl Verifier {
             return Ok(Vec::new());
         }
         let item = self.format.lay_out(steps, wanted);
-        let answers = (self.format.fails.to_string(), self.format.holds.to_string());
-        let mut items = self.reader.judgements(vec![item], answers, cancel)?;
+        let (fails, holds) = (self.format.fails, self.format.holds);
+        let mut items = self.reader.odds(vec![item], fails, holds, cancel)?;
         Ok(items.remove(0))
     }
 }

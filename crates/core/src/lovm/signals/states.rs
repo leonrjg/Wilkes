@@ -1,13 +1,13 @@
 //! Signals from what the reader's layers hold, read out by a fitted direction
-//! or probe, or by the dictionary features bound to the concept; and the two
-//! judgements a generator is asked for.
+//! or probe, or by the dictionary features bound to the concept; and the one
+//! judgement a generator is asked for.
 
 use super::super::planters::Plant;
-use super::super::reference::{Axis, LabelledSet, StatementKind};
+use super::super::reference::{Axis, StatementKind};
 use super::super::segment::content_key;
 use super::super::types::{Cadence, EventKind, SignalUnit};
 use super::{Concept, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS};
-use crate::generate::tasks::draft_review::{check_claim, check_stance, Stance, Support};
+use crate::generate::tasks::draft_review::{check_stance, Stance};
 use crate::read::{ReaderOperation, SpannedText};
 
 const STATES: Need = Need::Reader(ReaderOperation::HiddenStates);
@@ -102,24 +102,6 @@ pub(super) const SIGNALS: &[Signal] = &[
         floor: ALWAYS,
         trial: Trial::HeldOutStatements(StatementKind::General),
         compute: |pass| doubted(pass, Some(StatementKind::General)),
-    },
-    Signal {
-        id: "claim.check",
-        claim: "The passages nearest to this claim do not support it",
-        unit: SignalUnit::Sentence,
-        cadence: Cadence::Idle,
-        needs: &[
-            Need::Generator,
-            Need::Embedder,
-            Need::Library,
-            STATES,
-            Need::Readout(Concept::Doubt),
-        ],
-        source: Source::Generator,
-        event: Some(EventKind::UncoveredClaim),
-        floor: 0.5,
-        trial: Trial::Labelled(LabelledSet::Claims),
-        compute: unsupported,
     },
     Signal {
         id: "ending.stance",
@@ -259,63 +241,6 @@ fn sentences_where(
             ))
         })
         .collect()
-}
-
-/// Claims put to the generator in one pass: the ones doubted most.
-const CHECKED_CLAIMS: usize = 5;
-
-fn unsupported(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    let dependencies = pass.dependencies;
-    let (Some(generator), Some(library)) = (
-        dependencies.generator.as_deref(),
-        dependencies.library.as_deref(),
-    ) else {
-        anyhow::bail!("Checking a claim needs a generator and a library");
-    };
-    let mut claims = doubted(pass, None)?;
-    claims.sort_by(|a, b| b.score.total_cmp(&a.score));
-    claims.truncate(CHECKED_CLAIMS);
-    let indices: Vec<usize> = claims
-        .iter()
-        .filter_map(|scored| match scored.unit {
-            Unit::Sentence(i) => Some(i),
-            _ => None,
-        })
-        .collect();
-    let texts: Vec<&str> = indices
-        .iter()
-        .map(|i| pass.document.sentences[*i].text.as_str())
-        .collect();
-    let vectors = pass.embed_with_main(&texts)?;
-    let passages = library.nearest(&vectors)?;
-    let mut scores = Vec::new();
-    for ((index, text), near) in indices.iter().zip(&texts).zip(passages) {
-        let mut sources: Vec<String> = near.into_iter().map(|n| n.text).collect();
-        sources.extend(
-            pass.brief
-                .notes
-                .iter()
-                .filter(|n| !n.trim().is_empty())
-                .cloned(),
-        );
-        if sources.is_empty() {
-            continue;
-        }
-        let key = format!(
-            "claim:{}:{}:{}",
-            generator.model_id(),
-            content_key(text),
-            content_key(&sources.join("\n"))
-        );
-        let score = pass.number(key, || {
-            Ok(match check_claim(generator, text, &sources)? {
-                Support::Supported => 0.0,
-                Support::Contradicted | Support::NotCovered => 1.0,
-            })
-        })?;
-        scores.push(Scored::new(Unit::Sentence(*index), score));
-    }
-    Ok(scores)
 }
 
 fn stance(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {

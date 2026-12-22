@@ -7,6 +7,7 @@ which is what a Python string index is.
 
 import hashlib
 import logging
+import math
 import os
 import re
 import threading
@@ -743,20 +744,21 @@ class Reader:
         fork = Checkpoint(None, prefix, shared, self.saved(cache, 0), logits)
         return [scored(fork, ids, first) for ids, first in encoded]
 
-    def judgements(self, items: List[dict], answers: Tuple[str, str]) -> List[List[float]]:
-        """Per item and place, how much likelier the first answer is there than
-        the second, in log-odds. Each answer is told by its first token.
+    def judgements(self, items: List[dict], answers: List[str]) -> List[List[List[float]]]:
+        """Per item and place, the log of each answer's chance among them all.
+        Each answer is told by its first token.
 
         The text is read as it stands, with no anchor before it: its format
-        says how a text starts. What precedes the places is kept, so that a
-        text that goes on differently from some point is read from there.
+        says how a text starts. What precedes the places is kept, and so is what
+        precedes each point of `shared`, so that a text that goes on differently
+        from there is read from there.
         """
-        first, second = (
+        told_by = [
             self.tokenizer(answer, add_special_tokens=False)["input_ids"][0]
             for answer in answers
-        )
-        if first == second:
-            raise ValueError(f"The answers {answers} start with the same token")
+        ]
+        if len(told_by) < 2 or len(set(told_by)) != len(told_by):
+            raise ValueError(f"The answers {answers} are not told apart by their first token")
         results = []
         for item in items:
             cancel_token.check()
@@ -765,29 +767,39 @@ class Reader:
             wanted = [tokens_before(offsets, place) for place in item["places"]]
             if not wanted or sorted(set(wanted)) != wanted:
                 raise ValueError("The places to judge at must be given in order, and at least one")
-            odds: List[float] = []
+            # A point inside a token is one the texts are not the same up to.
+            ends = [end for _, end in offsets]
+            stops = [bisect_right(ends, point) for point in item.get("shared", ())]
+            chances: List[List[float]] = []
 
             def judge(logits: Any) -> None:
-                odds.extend((logits[:, first] - logits[:, second]).tolist())
+                columns = self.stack([logits[:, token] for token in told_by]).tolist()
+                for row in zip(*columns):
+                    top = max(row)
+                    total = top + math.log(sum(math.exp(value - top) for value in row))
+                    chances.append([value - total for value in row])
 
             if not self.prefix_reuse:
                 rows = self.whole(ids[: wanted[-1]])
                 judge(self.stack([rows[count - 1] for count in wanted]))
-                results.append(odds)
+                results.append(chances)
                 continue
             start = self.checkpoints.nearest(ids, wanted[0] - 1)
             position = start.length
             cache = self.restored(start.states()) if position else None
             while position < wanted[-1]:
                 cancel_token.check()
-                end = min(position + QUIET_CHUNK_TOKENS, wanted[-1])
+                end = min(
+                    position + QUIET_CHUNK_TOKENS, wanted[-1],
+                    *(stop for stop in stops if stop > position),
+                )
                 rows = [count - 1 - position for count in wanted if position < count <= end]
                 logits, cache = self.step_at(ids[position:end], cache, rows)
                 if rows:
                     judge(logits)
                 position = end
                 start = self.checkpoints.add(start, ids[start.length : position], cache, None)
-            results.append(odds)
+            results.append(chances)
         return results
 
     def _batches(self, entries: List[tuple], limit: int) -> List[List[tuple]]:

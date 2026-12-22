@@ -1,6 +1,6 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { ChevronRight } from "react-feather";
-import type { ReaderEvent, SentenceUnit, SignalStatus, TextSpan, Verdict } from "../lib/lovm";
+import type { AnsweredQuestion, DecisionPage, ReaderEvent, SentenceUnit, SignalStatus, TextSpan, Verdict } from "../lib/lovm";
 import { eventsOfSentence } from "../lib/lovm/analysis";
 import { BADGES, DISMISS_REASONS, TIERS, badgeLabel, detailOf, findingOf, isAboutWords } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
@@ -8,6 +8,7 @@ import type { LovmAssistant } from "../hooks/useLovm";
 import { useGenerationStream, type GenerationStreamPhase } from "../hooks/useGenerationStream";
 import { api } from "../services";
 import { BadgeGlyph, LOVM_BUTTON, LOVM_FIELD, LOVM_HEADING, LOVM_PRIMARY, Passage } from "./LovmShared";
+import { fileName } from "./DocumentEntryRow";
 import { PaneError } from "./PaneError";
 
 function Streamed({ phase, retry, waiting, failed }: {
@@ -61,6 +62,33 @@ function Evidence({ event, signals }: { event: ReaderEvent; signals: ReadonlyMap
   );
 }
 
+/** How a decision was answered, question by question, and the library page it
+ *  was made with. */
+export function Answers({ answered, page }: { answered: AnsweredQuestion[]; page: DecisionPage | null }) {
+  return (
+    <div className="space-y-1.5 text-[10px] text-[var(--text-dim)]">
+      <ul className="space-y-1">
+        {answered.map(({ ask, chances }) => (
+          <li key={ask}>
+            <span className="whitespace-pre-wrap text-[var(--text-muted)] [overflow-wrap:anywhere]">{ask}</span>
+            <span className="block">
+              {[...chances].sort((a, b) => b[1] - a[1]).map(([name, chance]) => `${name} ${Math.round(chance * 100)}%`).join(" · ")}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {page && (
+        <figure className="space-y-0.5">
+          <blockquote className="selectable line-clamp-6 border-l-2 border-[var(--border-strong)] pl-2 text-[var(--text-muted)]">
+            {page.text}
+          </blockquote>
+          <figcaption title={page.path}>{fileName(page.path)}{page.page !== null && `, page ${page.page}`}</figcaption>
+        </figure>
+      )}
+    </div>
+  );
+}
+
 /** One thing that happened to the reader, and why it is thought to have: in
  *  words where a language model can give them, and the measurements. */
 export function Finding({ assistant, event, signals, leading = false }: {
@@ -102,16 +130,20 @@ export function Finding({ assistant, event, signals, leading = false }: {
       )}
       {detail && <p className="text-[var(--text-muted)] [overflow-wrap:anywhere]">{detail}</p>}
       {event.related && <Passage assistant={assistant} span={event.related} />}
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={`Why: ${finding}`}
-        onClick={toggle}
-        className="inline-flex items-center gap-1 text-[var(--text-dim)] hover:text-[var(--text-main)]"
-      >
-        <ChevronRight size={10} aria-hidden="true" className={open ? "rotate-90" : ""} />
-        Why
-      </button>
+      {event.decision && <Answers answered={event.decision.answered} page={event.decision.page} />}
+      {/* How a decision was answered is above, so only words are left to add. */}
+      {(canWrite || !event.decision) && (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`Why: ${finding}`}
+          onClick={toggle}
+          className="inline-flex items-center gap-1 text-[var(--text-dim)] hover:text-[var(--text-main)]"
+        >
+          <ChevronRight size={10} aria-hidden="true" className={open ? "rotate-90" : ""} />
+          Why
+        </button>
+      )}
       {open && (
         <div className="space-y-1.5 border-l border-[var(--border-strong)] pl-2">
           <Streamed
@@ -123,7 +155,7 @@ export function Finding({ assistant, event, signals, leading = false }: {
           {reviewed && phase.kind !== "absent" && phase.kind !== "failed" && (
             <p className="text-[10px] text-[var(--text-dim)]">A step is a sentence, counted from the start of the draft.</p>
           )}
-          <Evidence event={event} signals={signals} />
+          {!event.decision && <Evidence event={event} signals={signals} />}
         </div>
       )}
     </li>
@@ -252,7 +284,7 @@ export default function LovmMark({ assistant, sentence, verdict, signals, readOn
   const dismiss = (reason: string) => {
     setBusy(true);
     setError(null);
-    session.dismiss(sentence.id, verdict.badge, reason)
+    session.dismiss(sentence.id, verdict.badge, verdict.decision, reason)
       .catch((cause) => {
         console.error("LOVM could not dismiss a badge:", cause);
         setError(errorMessage(cause));

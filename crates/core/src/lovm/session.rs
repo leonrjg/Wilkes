@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
+use super::decisions::{self, About, Decided, Decision};
 use super::events::{changes, failure, raise_with_brief, ranks, Calibrations, Results};
 use super::reference::Axis;
 use super::segment::{Document, IdSource};
@@ -47,6 +48,9 @@ pub enum Finding {
     Scored(&'static str, Vec<Scored>),
     Failed(SignalFailure),
     Expected(Option<Expected>),
+    /// The decisions now in use: what is held of any other is out of date.
+    InUse(Vec<Decision>),
+    Decided(Decision, Vec<Decided>),
     /// Reader-inferred one-sentence takeaways by paragraph index.
     Summaries(Vec<(usize, String)>),
 }
@@ -60,6 +64,7 @@ pub struct Session {
     cursor: usize,
     dismissals: Dismissals,
     results: Results,
+    decided: Vec<(Decision, Vec<Decided>)>,
     /// Reader-inferred takeaway at each paragraph's end, keyed by paragraph id.
     summaries: HashMap<u64, String>,
     expected: Option<Expected>,
@@ -76,7 +81,8 @@ impl Session {
             .iter()
             .filter_map(|dismissal| {
                 let sentence = document.sentences.iter().find(|s| s.text == dismissal.text)?;
-                Some(((sentence.id, dismissal.badge), dismissal.reason.clone()))
+                let mark = (sentence.id, dismissal.badge, dismissal.decision.clone());
+                Some((mark, dismissal.reason.clone()))
             })
             .collect();
         Self {
@@ -88,6 +94,7 @@ impl Session {
             revision: 0,
             dismissals,
             results: Results::new(),
+            decided: Vec::new(),
             summaries: HashMap::new(),
             expected: None,
             failures: HashMap::new(),
@@ -127,6 +134,15 @@ impl Session {
                 .filter_map(|scored| carry(&self.document, &document, scored))
                 .collect();
         }
+        for (_, decided) in &mut self.decided {
+            *decided = decided
+                .drain(..)
+                .filter_map(|decided| {
+                    let (unit, ..) = moved(&self.document, &document, decided.unit)?;
+                    Some(Decided { unit, ..decided })
+                })
+                .collect();
+        }
         // A running summary up to paragraph `i` depends on every paragraph
         // before it, so keep only the unchanged leading prefix.
         let unchanged_prefix = self
@@ -153,14 +169,22 @@ impl Session {
         self.results.retain(|id, _| {
             signal(id).is_some_and(|s| !s.needs.iter().any(|need| need.is_from_the_writer()))
         });
+        self.decided.retain(|(decision, _)| !decision.reads_brief());
     }
 
-    pub fn dismiss(&mut self, sentence: u64, badge: Badge, reason: String) {
-        self.dismissals.insert((sentence, badge), reason);
+    /// `decision` is the one a [`Badge::Decision`] was given for.
+    pub fn dismiss(
+        &mut self,
+        sentence: u64,
+        badge: Badge,
+        decision: Option<String>,
+        reason: String,
+    ) {
+        self.dismissals.insert((sentence, badge, decision), reason);
     }
 
-    pub fn restore(&mut self, sentence: u64, badge: Badge) {
-        self.dismissals.remove(&(sentence, badge));
+    pub fn restore(&mut self, sentence: u64, badge: Badge, decision: Option<String>) {
+        self.dismissals.remove(&(sentence, badge, decision));
     }
 
     /// The dismissals of sentences still in the draft, to be kept with it.
@@ -168,19 +192,22 @@ impl Session {
         let mut saved: Vec<(usize, SavedDismissal)> = self
             .dismissals
             .iter()
-            .filter_map(|((id, badge), reason)| {
+            .filter_map(|((id, badge, decision), reason)| {
                 let index = self.document.sentence_index(*id)?;
                 Some((
                     index,
                     SavedDismissal {
                         text: self.document.sentences[index].text.clone(),
                         badge: *badge,
+                        decision: decision.clone(),
                         reason: reason.clone(),
                     },
                 ))
             })
             .collect();
-        saved.sort_by_key(|(index, saved)| (*index, saved.badge));
+        saved.sort_by(|(a, one), (b, other)| {
+            (a, one.badge, &one.decision).cmp(&(b, other.badge, &other.decision))
+        });
         saved.into_iter().map(|(_, saved)| saved).collect()
     }
 
@@ -210,6 +237,18 @@ impl Session {
                 self.failures.insert(failure.signal.clone(), failure);
             }
             Finding::Expected(expected) => self.expected = expected,
+            Finding::InUse(decisions) => {
+                self.decided.retain(|(held, _)| decisions.contains(held));
+                self.failures.retain(|failed, _| {
+                    !failed.starts_with(DECISION_FAILED)
+                        || decisions.iter().any(|d| failure_id(d) == *failed)
+                });
+            }
+            Finding::Decided(decision, decided) => {
+                self.failures.remove(&failure_id(&decision));
+                self.decided.retain(|(held, _)| held.id != decision.id);
+                self.decided.push((decision, decided));
+            }
             Finding::Summaries(items) => {
                 for (index, summary) in items {
                     if let Some(paragraph) = self.document.paragraphs.get(index) {
@@ -368,13 +407,19 @@ impl Session {
     }
 
     fn events(&self, calibrations: &Calibrations) -> Vec<ReaderEvent> {
-        raise_with_brief(
+        let complete = self.complete();
+        let mut events = raise_with_brief(
             &self.document,
             &self.results,
             calibrations,
             &self.brief,
-            self.complete(),
-        )
+            complete,
+        );
+        for (decision, decided) in &self.decided {
+            events.extend(decisions::raise(&self.document, decision, decided, complete));
+        }
+        events.sort_by_key(|event| (event.span.start, event.kind));
+        events
     }
 
     /// Everything known about this version, and how it differs from the last
@@ -476,6 +521,14 @@ impl Session {
     }
 }
 
+/// What a failed decision is reported as: by its name, which is what the writer
+/// knows it by.
+fn failure_id(decision: &Decision) -> String {
+    format!("{DECISION_FAILED}{}", decision.name.trim())
+}
+
+const DECISION_FAILED: &str = "Decision: ";
+
 /// The signals whose scores a lens can show.
 fn lens_signals(lens: &Lens) -> anyhow::Result<Vec<&'static Signal>> {
     match lens {
@@ -554,11 +607,33 @@ fn tint(document: &Document, scores: &[Scored]) -> Vec<LensSpan> {
             let span = match scored.unit {
                 Unit::Sentence(i) => document.sentences.get(i)?.span,
                 Unit::Paragraph(i) => document.paragraphs.get(i)?.span,
-                Unit::Note(_) | Unit::Outline(_) | Unit::Document => return None,
+                Unit::Note(_) | Unit::Outline(_) | Unit::Term(_) | Unit::Document => return None,
             };
             Some(LensSpan { span, value })
         })
         .collect()
+}
+
+/// A unit in the next version of the text, and where it was and is when it has a
+/// place in it. `None` when it is gone or reads differently.
+fn moved(before: &Document, after: &Document, unit: Unit) -> Option<(Unit, Option<(Span, Span)>)> {
+    match unit {
+        Unit::Sentence(index) => {
+            let old = before.sentences.get(index)?;
+            let new = after.sentence_index(old.id)?;
+            (after.sentences[new].key == old.key)
+                .then(|| (Unit::Sentence(new), Some((old.span, after.sentences[new].span))))
+        }
+        Unit::Paragraph(index) => {
+            let old = before.paragraphs.get(index)?;
+            let new = after.paragraph_index(old.id)?;
+            (after.paragraphs[new].key == old.key)
+                .then(|| (Unit::Paragraph(new), Some((old.span, after.paragraphs[new].span))))
+        }
+        // About the whole draft, which has just changed.
+        Unit::Document => None,
+        Unit::Note(_) | Unit::Outline(_) | Unit::Term(_) => Some((unit, None)),
+    }
 }
 
 /// A result moved to the next version of the text, or `None` when its unit is
@@ -570,22 +645,9 @@ fn carry(before: &Document, after: &Document, mut scored: Scored) -> Option<Scor
             span.end - from.start + to.start,
         )
     };
-    let (unit, from, to) = match scored.unit {
-        Unit::Sentence(index) => {
-            let old = before.sentences.get(index)?;
-            let new = after.sentence_index(old.id)?;
-            (after.sentences[new].key == old.key)
-                .then(|| (Unit::Sentence(new), old.span, after.sentences[new].span))?
-        }
-        Unit::Paragraph(index) => {
-            let old = before.paragraphs.get(index)?;
-            let new = after.paragraph_index(old.id)?;
-            (after.paragraphs[new].key == old.key)
-                .then(|| (Unit::Paragraph(new), old.span, after.paragraphs[new].span))?
-        }
-        // About the whole draft, which has just changed.
-        Unit::Document => return None,
-        Unit::Note(_) | Unit::Outline(_) => return Some(scored),
+    let (unit, spans) = moved(before, after, scored.unit)?;
+    let Some((from, to)) = spans else {
+        return Some(scored);
     };
     scored.unit = unit;
     scored.span = scored.span.map(|span| shift(span, from, to));
@@ -641,6 +703,13 @@ pub fn run(
         cancel,
         reading: Some(&snapshot.reading),
     };
+    let in_use: Vec<Decision> = dependencies
+        .decisions
+        .iter()
+        .filter(|d| dependencies.decider.is_some() && d.applies(dependencies, &snapshot.brief))
+        .cloned()
+        .collect();
+    found(Finding::InUse(in_use.clone()));
     for signal in registry()
         .filter(|s| s.cadence == cadence && s.applies(dependencies, &snapshot.brief))
     {
@@ -653,6 +722,27 @@ pub fn run(
             Err(error) => {
                 tracing::warn!("LOVM signal {} failed: {error:#}", signal.id);
                 found(Finding::Failed(failure(signal, &error)));
+            }
+        }
+    }
+    // Those that read a page for every sentence take longest, so they come last.
+    let (slow, quick): (Vec<_>, Vec<_>) = in_use
+        .into_iter()
+        .filter(|_| cadence == Cadence::Idle)
+        .partition(|decision| decision.about == About::Library);
+    for decision in quick.into_iter().chain(slow) {
+        if cancel.is_cancelled() {
+            return;
+        }
+        match decisions::decide(&pass, &decision, None) {
+            Ok(decided) => found(Finding::Decided(decision, decided)),
+            Err(error) if is_cancelled(&error) => return,
+            Err(error) => {
+                tracing::warn!("LOVM decision {} failed: {error:#}", decision.id);
+                found(Finding::Failed(SignalFailure {
+                    signal: failure_id(&decision),
+                    message: format!("{error:#}"),
+                }));
             }
         }
     }
@@ -1021,12 +1111,13 @@ mod tests {
     fn dismissals_come_back_with_the_document() {
         let mut first = session();
         let id = first.document().sentences[1].id;
-        first.dismiss(id, Badge::Filler, "a refrain".into());
+        first.dismiss(id, Badge::Filler, None, "a refrain".into());
+        first.dismiss(id, Badge::Decision, Some("source".into()), "my own data".into());
         let saved = first.saved_dismissals();
         let again = Session::new("/d.md".into(), TEXT, Brief::default(), &saved);
         assert_eq!(again.saved_dismissals(), saved);
         let mut gone = session();
-        gone.dismiss(id, Badge::Filler, "a refrain".into());
+        gone.dismiss(id, Badge::Filler, None, "a refrain".into());
         gone.edit("Nothing of it is left.", 0, 1);
         assert!(gone.saved_dismissals().is_empty());
     }

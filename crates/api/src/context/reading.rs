@@ -1,8 +1,10 @@
-//! The reading role: attaching and detaching the reader and the verifier
-//! beside it, reading for another Wilkes, and the second embedder slot voice is
+//! The reading role: attaching and detaching the reader and the models beside
+//! it, reading for another Wilkes, and the second embedder slot voice is
 //! measured with.
 
 use super::*;
+use wilkes_core::lovm::types::LovmSettings;
+use wilkes_core::read::decide::Decider;
 use wilkes_core::read::explain::Explainer;
 use wilkes_core::read::verify::Verifier;
 
@@ -13,6 +15,78 @@ pub(super) struct ModelReader {
     device: String,
     reader: Arc<dyn Reader>,
 }
+
+/// A model held beside the reader, in its worker, while drafts are read.
+pub(super) struct BesideReader<T> {
+    attached: PLMutex<Option<T>>,
+    /// Serialised and stamped for the reason [`AppContext::load_reader`] gives.
+    load_lock: tokio::sync::Mutex<()>,
+    epoch: AtomicU64,
+}
+
+impl<T> Default for BesideReader<T> {
+    fn default() -> Self {
+        Self {
+            attached: PLMutex::new(None),
+            load_lock: tokio::sync::Mutex::new(()),
+            epoch: AtomicU64::new(0),
+        }
+    }
+}
+
+impl<T: Clone> BesideReader<T> {
+    pub(super) fn get(&self) -> Option<T> {
+        self.attached.lock().clone()
+    }
+
+    pub(super) fn is_attached(&self) -> bool {
+        self.attached.lock().is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set(&self, attached: Option<T>) {
+        *self.attached.lock() = attached;
+    }
+
+    /// Let go of it, and have a load under way let go of what it attaches.
+    fn detach(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        *self.attached.lock() = None;
+    }
+}
+
+/// What a model beside the reader is for.
+pub(super) struct Role<T> {
+    /// As a person knows it.
+    name: &'static str,
+    slot: fn(&AppContext) -> &BesideReader<T>,
+    setting: fn(&LovmSettings) -> Option<&ReaderAddress>,
+    of: fn(Arc<dyn Reader>) -> anyhow::Result<T>,
+}
+
+impl<T> Role<T> {
+    /// The model the settings ask for. None while drafts are not read: it does
+    /// nothing else, and takes gigabytes.
+    fn chosen<'s>(&self, settings: &'s Settings) -> Option<&'s ReaderAddress> {
+        (self.setting)(&settings.lovm).filter(|_| settings.lovm.enabled)
+    }
+}
+
+/// Judges drafts step by step.
+pub(super) static VERIFIER: Role<Verifier> = Role {
+    name: "Reasoning checker",
+    slot: |ctx| &ctx.verifier,
+    setting: |lovm| lovm.verifier.as_ref(),
+    of: Verifier::of,
+};
+
+/// Answers the decisions.
+pub(super) static DECIDER: Role<Decider> = Role {
+    name: "Decision model",
+    slot: |ctx| &ctx.decider,
+    setting: |lovm| lovm.decider.as_ref(),
+    of: Decider::of,
+};
 
 impl AppContext {
     pub async fn reader_settings(&self) -> ReaderSettings {
@@ -253,6 +327,7 @@ impl AppContext {
             .into_iter()
             .chain(catalogue.verifiers)
             .chain(catalogue.explainers)
+            .chain(catalogue.deciders)
             .find(|model| model.engine == address.engine && model.model_id == address.model)
             .ok_or_else(|| {
                 anyhow::anyhow!(
@@ -348,29 +423,23 @@ impl AppContext {
         }
     }
 
-    /// The verifier the settings ask for. None while drafts are not read: it
-    /// does nothing else, and takes gigabytes.
-    pub(super) fn chosen_verifier(settings: &Settings) -> Option<&ReaderAddress> {
-        settings
-            .lovm
-            .verifier
-            .as_ref()
-            .filter(|_| settings.lovm.enabled)
-    }
-
-    /// Attach the model that judges drafts step by step: a second model in the
-    /// reading worker, downloaded and measured first if it has to be.
-    pub async fn load_verifier(self: &Arc<Self>) -> anyhow::Result<bool> {
-        let epoch = self.verifier_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        let _serialized = self.verifier_load_lock.lock().await;
-        let superseded = || self.verifier_epoch.load(Ordering::SeqCst) != epoch;
+    /// Attach the model `role` asks for: one more in the reading worker,
+    /// downloaded and measured first if it has to be.
+    pub(super) async fn load_beside<T: Clone + Send>(
+        self: &Arc<Self>,
+        role: &'static Role<T>,
+    ) -> anyhow::Result<bool> {
+        let slot = (role.slot)(self);
+        let epoch = slot.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let _serialized = slot.load_lock.lock().await;
+        let superseded = || slot.epoch.load(Ordering::SeqCst) != epoch;
         if superseded() {
-            info!("verifier load superseded before it started");
+            info!("{}: load superseded before it started", role.name);
             return Ok(false);
         }
         let settings = self.settings().await;
-        let Some(address) = Self::chosen_verifier(&settings).cloned() else {
-            *self.verifier.lock() = None;
+        let Some(address) = role.chosen(&settings).cloned() else {
+            *slot.attached.lock() = None;
             return Ok(false);
         };
         Self::ensure_beside_the_reader(&settings, &address)?;
@@ -383,32 +452,62 @@ impl AppContext {
             let location = self.reading_location(&settings)?;
             let reader =
                 read_dispatch::attach_reader(&location, address.clone(), progress_tx).await?;
-            Verifier::of(reader)
+            (role.of)(reader)
         }
         .await;
         if let Err(error) = forward.await {
-            warn!("verifier progress forwarding failed: {error}");
+            warn!("{}: progress forwarding failed: {error}", role.name);
         }
         if superseded() {
             // Its worker may have been stopped under it, which is no failure.
-            info!("verifier '{}' was superseded: {:?}", address.model, attached.err());
+            info!("{} '{}' was superseded: {:?}", role.name, address.model, attached.err());
             return Ok(false);
         }
-        *self.verifier.lock() = Some(attached?);
+        *slot.attached.lock() = Some(attached?);
         self.emit_reader_done(&address.model);
         self.lovm_configuration_changed();
         Ok(true)
     }
 
-    pub(super) fn spawn_verifier_load(self: &Arc<Self>) {
+    fn spawn_load_beside<T: Clone + Send + 'static>(self: &Arc<Self>, role: &'static Role<T>) {
         let ctx = Arc::clone(self);
         tokio::spawn(async move {
-            match ctx.load_verifier().await {
-                Ok(true) => info!("verifier attached"),
-                Ok(false) => info!("no verifier attached: none configured, or superseded"),
-                Err(error) => ctx.emit_reader_error(format!("Reasoning checker: {error:#}")),
+            match ctx.load_beside(role).await {
+                Ok(true) => info!("{} attached", role.name),
+                Ok(false) => info!("no {} attached: none configured, or superseded", role.name),
+                Err(error) => ctx.emit_reader_error(format!("{}: {error:#}", role.name)),
             }
         });
+    }
+
+    /// Load the models the settings ask for beside the reader.
+    pub(super) fn spawn_loads_beside_the_reader(self: &Arc<Self>, settings: &Settings) {
+        if VERIFIER.chosen(settings).is_some() {
+            self.spawn_load_beside(&VERIFIER);
+        }
+        if DECIDER.chosen(settings).is_some() {
+            self.spawn_load_beside(&DECIDER);
+        }
+    }
+
+    /// Follow a change of the model `role` asks for.
+    fn follow_choice<T: Clone + Send + 'static>(
+        self: &Arc<Self>,
+        role: &'static Role<T>,
+        before: &Settings,
+        after: &Settings,
+    ) {
+        if role.chosen(before) == role.chosen(after) {
+            return;
+        }
+        if role.chosen(before).is_some() {
+            // Its weights leave memory with the process they share with the
+            // reader's, which comes back when it is next read with.
+            (role.slot)(self).detach();
+            self.cancel_lovm_work();
+            self.read_manager.request_shutdown();
+        }
+        self.spawn_load_beside(role);
     }
 
     /// The explainer the settings ask for. None while drafts are not read.
@@ -492,33 +591,25 @@ impl AppContext {
         Ok(())
     }
 
-    /// Let go of the verifier. Its weights leave memory with the process they
-    /// share with the reader's, which comes back when it is next read with.
-    fn unload_verifier(&self) {
-        self.verifier_epoch.fetch_add(1, Ordering::SeqCst);
-        self.cancel_lovm_work();
-        *self.verifier.lock() = None;
-        self.read_manager.request_shutdown();
-    }
-
-    /// Detach the reader and the verifier, stop what is using them and reap
-    /// their process, or let go of the host they run on.
+    /// Detach the reader and the models beside it, stop what is using them and
+    /// reap their process, or let go of the host they run on.
     pub fn unload_reader(&self) {
         self.reader_epoch.fetch_add(1, Ordering::SeqCst);
-        self.verifier_epoch.fetch_add(1, Ordering::SeqCst);
         self.cancel_lovm_work();
         *self.reader.lock() = None;
-        *self.verifier.lock() = None;
+        self.verifier.detach();
+        self.decider.detach();
         self.read_manager.request_shutdown();
         self.remote_reading_seal.interrupt();
     }
 
-    /// Detach the reader and the verifier after the place they run has changed,
-    /// and load them again from there.
+    /// Detach the reader and the models beside it after the place they run has
+    /// changed, and load them again from there.
     pub fn reading_location_changed(self: &Arc<Self>) {
         self.unload_reader();
         self.spawn_reader_load();
-        self.spawn_verifier_load();
+        self.spawn_load_beside(&VERIFIER);
+        self.spawn_load_beside(&DECIDER);
     }
 
     fn spawn_reader_load(self: &Arc<Self>) {
@@ -553,11 +644,9 @@ impl AppContext {
             // Detached with the settings, so that nothing is read with a model
             // the settings no longer name.
             self.reading_location_changed();
-        } else if Self::chosen_verifier(before) != Self::chosen_verifier(after) {
-            if Self::chosen_verifier(before).is_some() {
-                self.unload_verifier();
-            }
-            self.spawn_verifier_load();
+        } else {
+            self.follow_choice(&VERIFIER, before, after);
+            self.follow_choice(&DECIDER, before, after);
         }
         if Self::chosen_explainer(before) != Self::chosen_explainer(after)
             || before.remote_reading != after.remote_reading

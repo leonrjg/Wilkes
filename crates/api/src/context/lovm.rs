@@ -6,6 +6,7 @@ use super::*;
 use wilkes_core::generate::tasks::draft_review::{
     explain_event, margin_remark, retry_sentence, EventEvidence,
 };
+use wilkes_core::lovm::decisions::{self, Decided, Decision, ListedDecision};
 use wilkes_core::lovm::events::Calibrations;
 use wilkes_core::lovm::reference::{self, Essay};
 use wilkes_core::lovm::segment::{Document, IdSource};
@@ -13,7 +14,7 @@ use wilkes_core::lovm::session::{
     self, check_lens, compare_draft, dependency_lens, save_draft, Finding, Session,
 };
 use wilkes_core::lovm::signals::{
-    registry, Cache, Concept, Dependencies, Fitted, Library, Near,
+    registry, Cache, Concept, Dependencies, Fitted, Library, Near, Pass, Unit,
 };
 use wilkes_core::lovm::types::{
     Analysis, Badge, Brief, Cadence, DictionaryStatus, Draft, DraftComparison, EventKind, Lens,
@@ -27,6 +28,7 @@ use wilkes_core::lovm::fitting;
 use wilkes_core::read::dictionaries::{dictionary, Dictionary, DICTIONARIES};
 use wilkes_core::read::{is_cancelled, ReaderOperation};
 use wilkes_core::read::explain::StepInText;
+use wilkes_core::types::SourceOrigin;
 
 /// How long the writer has to stop for the pause signals to run.
 const PAUSE: std::time::Duration = std::time::Duration::from_millis(900);
@@ -36,6 +38,10 @@ const IDLE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Nearest passages looked at for each claim.
 const NEAREST: usize = 3;
+
+/// Sentences, or whatever else it is about, that a decision is tried on before
+/// it is kept.
+const TRIED: usize = 12;
 
 /// Paragraphs a document of the writer's needs to say anything about how they
 /// write.
@@ -72,6 +78,16 @@ pub struct LovmRuntime {
     validation: PLMutex<Option<CancellationToken>>,
     /// Dictionary downloads and fits: one at a time, and cancelled together.
     installing: PLMutex<Option<CancellationToken>>,
+    /// A decision being tried: one at a time, the last one asked for.
+    pub(super) trying: PLMutex<Option<CancellationToken>>,
+}
+
+/// What a decision came to about one thing of a draft it was tried on.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct TriedDecision {
+    /// The words it was made about. None for the draft as a whole.
+    pub text: Option<String>,
+    pub decided: Decided,
 }
 
 /// The open index, less the draft itself: a draft in the library would
@@ -102,6 +118,11 @@ impl Library for IndexLibrary {
                     .map(|chunk| Near {
                         similarity: chunk.score,
                         text: chunk.chunk_text,
+                        path: chunk.file_path,
+                        page: match chunk.origin {
+                            SourceOrigin::PdfPage { page, .. } => Some(page),
+                            SourceOrigin::TextFile { .. } => None,
+                        },
                     })
                     .collect())
             })
@@ -135,11 +156,11 @@ fn describe(kind: EventKind) -> &'static str {
         EventKind::Unsound => "this does not seem to hold, or to follow from what comes before it",
         EventKind::UncoveredClaim => "nothing in the notes or the library backs this claim",
         EventKind::UnusedNote => "a note is not used anywhere",
-        EventKind::MissedOutline => "an outline point is not covered anywhere",
         EventKind::DependedOn => "much of what follows rests on this",
         EventKind::ThesisJump => "here the point of the piece becomes clear",
         EventKind::EndingOffTopic => "the ending does not come back to the opening",
         EventKind::EndingDisagrees => "the ending does not agree with the thesis",
+        EventKind::Decided => "a question the writer has asked of the draft came out against it",
     }
 }
 
@@ -158,7 +179,9 @@ impl AppContext {
             embedder: self.embedder.lock().is_some(),
             style_embedder: self.style_embedder.lock().is_some(),
             generator,
-            verifier: self.verifier.lock().is_some(),
+            verifier: self.verifier.is_attached(),
+            decider: self.decider.is_attached(),
+            open_drafts: self.lovm.drafts.lock().keys().cloned().collect(),
         })
     }
 
@@ -195,7 +218,9 @@ impl AppContext {
             style: self.style_embedder.lock().clone(),
             reader,
             generator,
-            verifier: self.verifier.lock().clone(),
+            verifier: self.verifier.get(),
+            decider: self.decider.get(),
+            decisions: decisions::in_use(&settings.lovm.decisions),
             library,
             fitted: Fitted::default(),
         };
@@ -292,6 +317,7 @@ impl AppContext {
         if let Some(install) = self.lovm.installing.lock().as_ref() {
             install.cancel();
         }
+        self.lovm_cancel_try();
     }
 
     fn open_draft(&self, path: &Path) -> Result<Arc<OpenDraft>, String> {
@@ -539,20 +565,22 @@ impl AppContext {
         Ok(())
     }
 
-    /// Dismiss a badge, or bring it back with `reason` absent.
+    /// Dismiss a badge, or bring it back with `reason` absent. `decision` is the
+    /// one a decision's badge was given for.
     pub async fn lovm_dismiss(
         &self,
         path: PathBuf,
         sentence: u64,
         badge: Badge,
+        decision: Option<String>,
         reason: Option<String>,
     ) -> Result<(), String> {
         let draft = self.open_draft(&path)?;
         let saved = {
             let mut session = draft.session.lock();
             match reason {
-                Some(reason) => session.dismiss(sentence, badge, reason),
-                None => session.restore(sentence, badge),
+                Some(reason) => session.dismiss(sentence, badge, decision, reason),
+                None => session.restore(sentence, badge, decision),
             }
             session.saved_dismissals()
         };
@@ -646,8 +674,23 @@ impl AppContext {
         if let Some(related) = event.related {
             evidence.push(format!("Compare: {}", document.slice(related)));
         }
+        let mut what = describe(event.kind).to_string();
+        if let Some(decision) = &event.decision {
+            what = decision.title.clone();
+            for answered in &decision.answered {
+                let answer = answered
+                    .chances
+                    .iter()
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map_or("", |(name, _)| name.as_str());
+                evidence.push(format!("Asked: {} Answered: {answer}", answered.ask));
+            }
+            if let Some(page) = &decision.page {
+                evidence.push(format!("The page says: {}", page.text));
+            }
+        }
         EventEvidence {
-            what: describe(event.kind).to_string(),
+            what,
             passage: document.slice(event.span).to_string(),
             context: document.slice(around).to_string(),
             evidence,
@@ -807,6 +850,71 @@ impl AppContext {
             move |_, generator, sink| retry_sentence(generator.as_ref(), &evidence, sink),
         )
         .await
+    }
+
+    /// The decisions there are, as the settings list them.
+    pub async fn lovm_decisions(&self) -> Vec<ListedDecision> {
+        decisions::listed(&self.settings().await.lovm.decisions)
+    }
+
+    /// Whether a decision can be asked at all, before it is kept.
+    pub fn lovm_check_decision(decision: &Decision) -> Result<(), String> {
+        decision.check().map_err(|e| format!("{e:#}"))
+    }
+
+    /// Make a decision about the start of an open draft, whether or not it is
+    /// one the draft is put to. Another one tried meanwhile withdraws this.
+    pub async fn lovm_try_decision(
+        &self,
+        path: PathBuf,
+        decision: Decision,
+    ) -> Result<Vec<TriedDecision>, String> {
+        Self::lovm_check_decision(&decision)?;
+        let draft = self.open_draft(&path)?;
+        let (dependencies, _) = self.lovm_models(Some(&path)).await;
+        if dependencies.decider.is_none() {
+            return Err("The decision model is not ready".to_string());
+        }
+        let snapshot = draft.session.lock().snapshot();
+        if !decision.applies(&dependencies, &snapshot.brief) {
+            return Err(decision.waits_for().to_string());
+        }
+        let cancel = CancellationToken::new();
+        if let Some(earlier) = self.lovm.trying.lock().replace(cancel.clone()) {
+            earlier.cancel();
+        }
+        tokio::task::spawn_blocking(move || {
+            let document = &snapshot.document;
+            let pass = Pass {
+                document,
+                brief: &snapshot.brief,
+                dependencies: &dependencies,
+                cache: &draft.cache,
+                cancel: &cancel,
+                reading: None,
+            };
+            let decided = decisions::decide(&pass, &decision, Some(TRIED))?;
+            Ok(decided
+                .into_iter()
+                .map(|decided| TriedDecision {
+                    text: match decided.unit {
+                        Unit::Sentence(i) => Some(document.sentences[i].on_one_line()),
+                        Unit::Paragraph(i) => Some(document.paragraphs[i].text.clone()),
+                        _ => decided.subject.clone(),
+                    },
+                    decided,
+                })
+                .collect())
+        })
+        .await
+        .map_err(|e| format!("Trying the decision panicked: {e}"))?
+        .map_err(|e: anyhow::Error| format!("{e:#}"))
+    }
+
+    pub fn lovm_cancel_try(&self) {
+        if let Some(trying) = self.lovm.trying.lock().take() {
+            trying.cancel();
+        }
     }
 
     pub async fn lovm_signals(&self) -> anyhow::Result<SignalReport> {

@@ -230,7 +230,7 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
 
   const restore = (verdict: Verdict) => {
     setError(null);
-    session.restore(verdict.sentence, verdict.dismissed!.badge).catch((cause) => {
+    session.restore(verdict.sentence, verdict.dismissed!.badge, verdict.decision).catch((cause) => {
       console.error("LOVM could not restore a badge:", cause);
       setError(errorMessage(cause));
     });

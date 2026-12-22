@@ -1,4 +1,4 @@
-import type { Badge, Cadence, EventKind, LensAvailability, ReaderEngine, ReaderEvent, ReaderOperation, Tier } from "../lovm";
+import type { Badge, Cadence, DecisionAbout, EventKind, LensAvailability, ReaderEngine, ReaderEvent, ReaderOperation, Tier } from "../lovm";
 
 /** Whether a verdict is something to keep, to look at, to fix, or only to know. */
 export type Tone = "good" | "caution" | "problem" | "neutral";
@@ -26,6 +26,7 @@ export const BADGES: Record<Badge, { symbol: string; label: string; meaning: str
   voice_shift: { symbol: "♪", label: "Voice shift", meaning: "This does not sound like the rest.", tone: "caution" },
   hanging_claim: { symbol: "?!", label: "Hanging claim", meaning: "The reader doubts this, and nothing nearby supports it.", tone: "problem" },
   unsound: { symbol: "✗", label: "Doesn't hold", meaning: "This does not seem to hold, or to follow from what comes before.", tone: "problem" },
+  decision: { symbol: "◇", label: "Decision", meaning: "A question you have asked of your drafts came out this way.", tone: "caution" },
   great: { symbol: "!", label: "Great", meaning: "Unexpected, and later text rests on it.", tone: "good" },
   brilliant: { symbol: "!!", label: "Brilliant", meaning: "Very unexpected, and much of the piece rests on it.", tone: "good" },
   turning_point: { symbol: "◆", label: "Turning point", meaning: "Here the reader works out what the piece is about.", tone: "good" },
@@ -56,11 +57,11 @@ export const EVENTS: Record<EventKind, string> = {
   unsound: "This does not seem to hold, or to follow from what comes before",
   uncovered_claim: "Nothing in the library covers this claim",
   unused_note: "A note is not used",
-  missed_outline: "An outline point is not covered",
   depended_on: "Later text rests on this, and it was not expected",
   thesis_jump: "Here the reader works out your thesis",
   ending_off_topic: "The ending leaves the opening's subject",
   ending_disagrees: "The ending disagrees with the thesis",
+  decided: "A question you have asked of your drafts came out this way",
 };
 
 export const TIERS: Record<Tier, { label: string; meaning: string }> = {
@@ -112,7 +113,8 @@ export const isAboutWords = (kind: EventKind): boolean => kind in ABOUT_WORDS;
 
 /** What happened to the reader, with the words it happened at: the first thing
  *  a writer is told. `words` is the text of the event's own span. */
-export function findingOf(event: Pick<ReaderEvent, "kind">, words: string): string {
+export function findingOf(event: Pick<ReaderEvent, "kind" | "decision">, words: string): string {
+  if (event.decision) return event.decision.title;
   return ABOUT_WORDS[event.kind]?.(`“${words.trim()}”`) ?? EVENTS[event.kind];
 }
 
@@ -129,6 +131,16 @@ export function badgeLabel(badge: Badge, marks: { tentative: boolean; provisiona
   const notes = [marks.tentative && "tentative", marks.provisional && "may still resolve"].filter(Boolean);
   return notes.length > 0 ? `${BADGES[badge].label} (${notes.join(", ")})` : BADGES[badge].label;
 }
+
+/** What a decision can be made about. */
+export const DECISION_ABOUT: Record<DecisionAbout, { label: string; hint: string }> = {
+  sentence: { label: "Each sentence", hint: "The model is given the paragraph it is in and the one before." },
+  paragraph: { label: "Each paragraph", hint: "The model is given the one before as well." },
+  draft: { label: "The whole draft", hint: "Asked once. The draft has to be short enough to be read at once." },
+  outline: { label: "Each outline point", hint: "From the draft's brief. The model is given the draft." },
+  term: { label: "Each term to explain", hint: "From the draft's brief. The model is given the draft." },
+  library: { label: "Each sentence, with a library page", hint: "The pages nearest to the sentence, one at a time." },
+};
 
 /** The tone lenses. The contract names an axis by a plain string and lists
  *  none; these are the axes `crates/core/src/lovm/reference/contrast_pairs.json`

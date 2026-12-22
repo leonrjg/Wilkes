@@ -4,7 +4,7 @@ LOVM reads a draft the way a first-time reader would and reports what happened t
 
 It is built from model-agnostic components. A model is described by what it can provide; a signal states what it needs; whatever a given model supports is measured on that model and shown accordingly.
 
-Later measurements and the changes they bring are in [addendum 1](lovm-addendum-1.md) and [addendum 2](lovm-addendum-2.md).
+Later measurements and the changes they bring are in [addendum 1](lovm-addendum-1.md) and [addendum 2](lovm-addendum-2.md). [Addendum 3](lovm-addendum-3.md) adds the reasoning checker and [addendum 4](lovm-addendum-4.md) the decisions, which replace the claim check and the search for missed outline points.
 
 ## 1. How it fits together
 
@@ -147,7 +147,6 @@ It emits events as they are established, revised or withdrawn.
 - **Explain an event**: span, event type and evidence in; one or two sentences out.
 - **Margin remark**: the reader's reaction in their own words.
 - **Stance check**: whether a conclusion agrees with the thesis.
-- **Claim check**: whether a flagged claim is supported by the library or the notes.
 
 ### 3.10 Editor surfaces
 
@@ -164,7 +163,7 @@ Above the text, one row: the number of marks and the way to the next and the pre
 In the panel:
 
 - **Marks**: every mark in the order of the text, by kind if wanted, each led by what happened to the reader and at which words. The one at the caret is open where it stands in the list: its sentence, why (in words, with the evidence and how many sources agree), a rewrite to accept or not, which is then graded again, and dismissing it with a reason, kept with the document. Below them are the dismissed ones, the checks that failed, and what the reader holds at the caret.
-- **Brief**: the brief editor, which keeps what is typed and says what each field is used for. Thesis and source notes are read by signals; the audience is shown beside the one the text reads as written for; tone and outline are not used yet.
+- **Brief**: the brief editor, which keeps what is typed and says what each field is used for. Thesis and source notes are read by signals; the audience is shown beside the one the text reads as written for; the outline and the terms to explain are put to the decision model, see [addendum 4](lovm-addendum-4.md).
 - **Versions**: badges that appeared, cleared or changed between a saved version and the text as it is.
 
 In the settings: the two steps that make it work, choosing a reader and measuring the signals on it, then the models that add to it, then the signals by tier.
@@ -212,6 +211,7 @@ First-pass results are from `Qwen3.5-2B-Base` and three embedding models on smal
 | Hedged, voice shift | Tone, voice |
 | Hanging claim | Doubt, with no coverage nearby |
 | Doesn't hold | Unsound step, see [addendum 3](lovm-addendum-3.md) |
+| Decision | A question the writer has asked of every draft, see [addendum 4](lovm-addendum-4.md) |
 | Great, brilliant | Surprising and depended on; provisional until the draft is complete |
 | Turning point | The paragraph where thesis likelihood jumps |
 
@@ -277,6 +277,6 @@ Grouped by milestone, in build order. Each milestone leaves something usable; ta
 
 ### M8. Explanations and review
 
-- **X1** `Generator` tasks: explain an event, margin remark, stance check, claim check.
-- **X2** Ending stance and hanging claim, as events fed by the stance and claim checks.
+- **X1** `Generator` tasks: explain an event, margin remark, stance check.
+- **X2** Ending stance, as an event fed by the stance check.
 - **X3** Editor: margin remarks, review walkthrough, retry, draft comparison, dismissals.

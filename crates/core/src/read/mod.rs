@@ -6,6 +6,7 @@
 //! each token is, what it would say next, what its layers hold — and never to
 //! write one. See `docs/lovm.md`, section 3.1.
 
+pub mod decide;
 pub mod dictionaries;
 pub mod engines;
 pub mod explain;
@@ -123,6 +124,10 @@ pub struct ReaderCatalogue {
     /// verifiers, there may be none.
     #[serde(default)]
     pub explainers: Vec<ReaderCapability>,
+    /// The models that pick an answer to a question about a text, see
+    /// [`decide`]. As the verifiers, there may be none.
+    #[serde(default)]
+    pub deciders: Vec<ReaderCapability>,
     /// The feature dictionaries whose files are there, by catalogue id.
     pub dictionaries: Vec<String>,
 }
@@ -227,6 +232,11 @@ pub struct ContinuationItem {
 pub struct JudgedText {
     pub text: String,
     pub places: Vec<usize>,
+    /// How far other texts to be judged start with the same words, where that
+    /// is known. What is read up to such a point is kept there, and they are
+    /// read on from it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -308,11 +318,11 @@ pub enum ReadOperation {
     Continuations {
         items: Vec<ContinuationItem>,
     },
-    /// How much likelier the first answer is than the second at each place of
-    /// each text. The texts are read as they stand, in the model's own format.
+    /// How likely each answer is, among them all, at each place of each text.
+    /// The texts are read as they stand, in the model's own format.
     Judgements {
         items: Vec<JudgedText>,
-        answers: (String, String),
+        answers: Vec<String>,
     },
     /// The likeliest continuation of each context, up to `tokens` of them or
     /// the end of a line.
@@ -452,6 +462,7 @@ impl ReadRequest {
                 items: vec![JudgedText {
                     text: format!("<{} text(s)>", items.len()),
                     places: Vec::new(),
+                    shared: Vec::new(),
                 }],
                 answers: answers.clone(),
             },
@@ -599,9 +610,9 @@ pub enum ReadResult {
     Continuations {
         items: Vec<Vec<ScoredContinuation>>,
     },
-    /// Per text, per place, in log-odds.
+    /// Per text, per place, per answer: the log of its chance among them.
     Judgements {
-        items: Vec<Vec<f64>>,
+        items: Vec<Vec<Vec<f64>>>,
     },
     /// Per context: nothing for one the reader would rather end there.
     Expectations {
@@ -732,28 +743,49 @@ pub trait Reader: Send + Sync {
         }
     }
 
-    /// Per text and place: how much likelier `answers.0` is there than
-    /// `answers.1`, in log-odds.
+    /// Per text and place: the log of each answer's chance among `answers`.
     fn judgements(
         &self,
         items: Vec<JudgedText>,
-        answers: (String, String),
+        answers: Vec<String>,
         cancel: &CancellationToken,
-    ) -> anyhow::Result<Vec<Vec<f64>>> {
+    ) -> anyhow::Result<Vec<Vec<Vec<f64>>>> {
         if items.is_empty() {
             return Ok(Vec::new());
         }
         let expected: Vec<usize> = items.iter().map(|item| item.places.len()).collect();
+        let each = answers.len();
         match self.perform(ReadOperation::Judgements { items, answers }, cancel)? {
             ReadResult::Judgements { items } => {
                 anyhow::ensure!(
                     items.iter().map(Vec::len).eq(expected.iter().copied()),
                     "The reader did not judge every place"
                 );
+                anyhow::ensure!(
+                    items.iter().flatten().all(|place| place.len() == each),
+                    "The reader did not weigh every answer"
+                );
                 Ok(items)
             }
             other => Err(unexpected(&other)),
         }
+    }
+
+    /// As [`Self::judgements`] between two answers: how much likelier the first
+    /// is than the second, in log-odds.
+    fn odds(
+        &self,
+        items: Vec<JudgedText>,
+        first: &str,
+        second: &str,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<Vec<Vec<f64>>> {
+        let answers = vec![first.to_string(), second.to_string()];
+        let judged = self.judgements(items, answers, cancel)?;
+        Ok(judged
+            .into_iter()
+            .map(|places| places.iter().map(|chances| chances[0] - chances[1]).collect())
+            .collect())
     }
 
     fn expectations(
@@ -1010,13 +1042,15 @@ mod tests {
                 items: vec![JudgedText {
                     text: "the ice".into(),
                     places: vec![3, 7],
+                    shared: vec![4],
                 }],
-                answers: ("no".into(), "yes".into()),
+                answers: vec!["no".into(), "yes".into()],
             },
         };
         let json = serde_json::to_value(&judged).unwrap();
         assert_eq!((&json["op"], &json["quantise"]), (&"judgements".into(), &8.into()));
         assert_eq!(json["items"][0]["places"], serde_json::json!([3, 7]));
+        assert_eq!(json["items"][0]["shared"], serde_json::json!([4]));
         assert_eq!(json["answers"], serde_json::json!(["no", "yes"]));
     }
 

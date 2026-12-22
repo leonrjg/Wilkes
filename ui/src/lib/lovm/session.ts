@@ -381,25 +381,25 @@ export class LovmSession {
     this.set({ brief });
   }
 
-  async dismiss(sentence: number, badge: Badge, reason: string): Promise<void> {
-    await this.inOrder(() => this.api.lovmDismiss(this.path, sentence, badge, reason));
-    this.setDismissal(sentence, badge, reason);
+  async dismiss(sentence: number, badge: Badge, decision: string | null, reason: string): Promise<void> {
+    await this.inOrder(() => this.api.lovmDismiss(this.path, sentence, badge, decision, reason));
+    this.setDismissal(sentence, badge, decision, reason);
   }
 
-  async restore(sentence: number, badge: Badge): Promise<void> {
-    await this.inOrder(() => this.api.lovmRestore(this.path, sentence, badge));
-    this.setDismissal(sentence, badge, null);
+  async restore(sentence: number, badge: Badge, decision: string | null): Promise<void> {
+    await this.inOrder(() => this.api.lovmRestore(this.path, sentence, badge, decision));
+    this.setDismissal(sentence, badge, decision, null);
   }
 
   /** The next analysis says the same; this only spares the wait for it. */
-  private setDismissal(sentence: number, badge: Badge, reason: string | null) {
+  private setDismissal(sentence: number, badge: Badge, decision: string | null, reason: string | null) {
     const analysis = this.snapshot!.analysis;
     if (!analysis) return;
     this.set({
       analysis: {
         ...analysis,
         verdicts: analysis.verdicts.map((verdict) =>
-          verdict.sentence === sentence && verdict.badge === badge
+          verdict.sentence === sentence && verdict.badge === badge && verdict.decision === decision
             ? { ...verdict, dismissed: reason === null ? null : { badge, reason } }
             : verdict),
       },

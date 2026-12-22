@@ -57,6 +57,8 @@ export interface ReaderCatalogue {
   verifiers: ReaderCapability[];
   /** The models that say why a sentence does not hold. */
   explainers: ReaderCapability[];
+  /** The models that answer the decisions. */
+  deciders: ReaderCapability[];
   /** The feature dictionaries whose files are there, by id. */
   dictionaries: string[];
 }
@@ -76,6 +78,8 @@ export interface Brief {
   tone: string;
   outline: string[];
   notes: string[];
+  /** Terms the draft has to explain to whom it is for. */
+  terms: string[];
 }
 
 /** An embedding model, as `SemanticSettings.selected` names one. */
@@ -85,8 +89,8 @@ export interface StyleEmbedder {
   dimension: number;
 }
 
-/** A model beside the reader that checks a draft step by step, or explains
- *  what that finds. */
+/** A model beside the reader: one that checks a draft step by step, explains
+ *  what that finds, or answers the decisions. */
 export interface Verifier {
   engine: ReaderEngine;
   model: string;
@@ -102,10 +106,77 @@ export interface LovmSettings {
   verifier: Verifier | null;
   /** The model that says why a sentence the verifier doubts does not hold. */
   explainer: Verifier | null;
+  /** The model that answers the decisions. */
+  decider: Verifier | null;
+  /** The writer's own decisions, and those Wilkes comes with that were
+   *  changed. `lovmDecisions` lists them all. */
+  decisions: Decision[];
   /** The feature dictionary in use, by id. */
   dictionary: string | null;
   /** The writer's earlier documents. */
   baseline: string[];
+}
+
+// ── Decisions ────────────────────────────────────────────────────────────────
+// They mirror `crates/core/src/lovm/decisions.rs`.
+
+/** What a decision is made about, one at a time. */
+export type DecisionAbout = "sentence" | "paragraph" | "draft" | "outline" | "term" | "library";
+
+export interface DecisionAnswer {
+  name: string;
+  /** What the model is told of it, beside its name. */
+  meaning: string;
+  /** Whether it makes a mark. */
+  marks: boolean;
+}
+
+export interface DecisionQuestion {
+  /** May hold `{thesis}`, `{audience}` and `{subject}`. */
+  ask: string;
+  answers: DecisionAnswer[];
+}
+
+export interface Decision {
+  id: string;
+  /** What a mark it makes is called. */
+  name: string;
+  about: DecisionAbout;
+  enabled: boolean;
+  /** One or two. A mark takes an answer that marks to each. */
+  questions: DecisionQuestion[];
+}
+
+export interface ListedDecision {
+  decision: Decision;
+  /** As it came, for one Wilkes comes with. */
+  shipped: Decision | null;
+}
+
+export interface AnsweredQuestion {
+  ask: string;
+  /** Each answer and its chance, 0 to 1. */
+  chances: [string, number][];
+}
+
+/** A page of the library a sentence was put beside. */
+export interface DecisionPage {
+  path: string;
+  page: number | null;
+  text: string;
+}
+
+export interface TriedDecision {
+  /** What it was made about; null for the whole draft. */
+  text: string | null;
+  decided: {
+    subject: string | null;
+    marks: boolean;
+    answered: AnsweredQuestion[];
+    answer: string;
+    chance: number;
+    page: DecisionPage | null;
+  };
 }
 
 // ── Analysis ─────────────────────────────────────────────────────────────────
@@ -139,11 +210,11 @@ export type EventKind =
   | "unsound"
   | "uncovered_claim"
   | "unused_note"
-  | "missed_outline"
   | "depended_on"
   | "thesis_jump"
   | "ending_off_topic"
-  | "ending_disagrees";
+  | "ending_disagrees"
+  | "decided";
 
 export type Badge =
   | "book"
@@ -166,6 +237,7 @@ export type Badge =
   | "voice_shift"
   | "hanging_claim"
   | "unsound"
+  | "decision"
   | "great"
   | "brilliant"
   | "turning_point";
@@ -181,7 +253,8 @@ export type SignalSource =
   | "attention"
   | "attribution"
   | "generator"
-  | "verifier";
+  | "verifier"
+  | "decider";
 
 /** One signal's part in an event. */
 export interface Support {
@@ -216,6 +289,8 @@ export interface ReaderEvent {
   related: TextSpan | null;
   /** The term, the note, the top alternatives: what the kind alone cannot say. */
   detail: string | null;
+  /** For `decided`: which decision, and how it was answered. */
+  decision: { id: string; title: string; answered: AnsweredQuestion[]; page: DecisionPage | null } | null;
 }
 
 export interface SentenceUnit {
@@ -238,6 +313,8 @@ export interface Dismissal {
 export interface Verdict {
   sentence: number;
   badge: Badge;
+  /** The decision the badge was given for, by id. */
+  decision: string | null;
   tentative: boolean;
   provisional: boolean;
   /** Every event of the sentence; the badge's own come first. */
@@ -358,6 +435,9 @@ export interface LovmStatus {
   style_embedder: boolean;
   generator: boolean;
   verifier: boolean;
+  decider: boolean;
+  /** The drafts open in an editor, which a decision can be tried on. */
+  open_drafts: string[];
 }
 
 export interface SignalStatus {

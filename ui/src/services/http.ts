@@ -94,16 +94,19 @@ import type {
   Analysis,
   Badge,
   Brief,
+  Decision,
   DictionaryStatus,
   Draft,
   DraftComparison,
   Lens,
   LensSpan,
+  ListedDecision,
   LovmStatus,
   OpenedSession,
   ReaderCatalogue,
   ReaderState,
   SignalReport,
+  TriedDecision,
   ValidationProgress,
 } from "../lib/lovm";
 import { randomId } from "../lib/types";
@@ -1113,12 +1116,12 @@ export class HttpSearchApi implements SearchApi {
     await this.lovm("set_brief", { path, brief });
   }
 
-  async lovmDismiss(path: string, sentence: number, badge: Badge, reason: string): Promise<void> {
-    await this.lovm("dismiss", { path, sentence, badge, reason });
+  async lovmDismiss(path: string, sentence: number, badge: Badge, decision: string | null, reason: string): Promise<void> {
+    await this.lovm("dismiss", { path, sentence, badge, decision, reason });
   }
 
-  async lovmRestore(path: string, sentence: number, badge: Badge): Promise<void> {
-    await this.lovm("restore", { path, sentence, badge });
+  async lovmRestore(path: string, sentence: number, badge: Badge, decision: string | null): Promise<void> {
+    await this.lovm("restore", { path, sentence, badge, decision });
   }
 
   async lovmSaveDraft(path: string, name: string): Promise<Draft> {
@@ -1145,6 +1148,24 @@ export class HttpSearchApi implements SearchApi {
 
   async lovmRetry(requestId: string, path: string, sentence: number): Promise<void> {
     await this.lovm("retry", { request_id: requestId, path, sentence });
+  }
+
+  async lovmDecisions(): Promise<ListedDecision[]> {
+    const res = await this.lovm("decisions");
+    return res.json() as Promise<ListedDecision[]>;
+  }
+
+  async lovmCheckDecision(decision: Decision): Promise<void> {
+    await this.lovm("check_decision", { decision });
+  }
+
+  async lovmTryDecision(path: string, decision: Decision): Promise<TriedDecision[]> {
+    const res = await this.lovm("try_decision", { path, decision });
+    return res.json() as Promise<TriedDecision[]>;
+  }
+
+  async lovmCancelTry(): Promise<void> {
+    await this.lovm("cancel_try");
   }
 
   async lovmSignals(): Promise<SignalReport> {

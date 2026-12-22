@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::models::progress::ProgressTx;
+use crate::read::decide::DecisionFormat;
 use crate::read::dictionaries::DICTIONARIES;
 use crate::read::explain::ReviewFormat;
 use crate::read::verify::StepFormat;
@@ -54,12 +55,14 @@ fn local_catalogue(paths: &WorkerPaths) -> anyhow::Result<ReaderCatalogue> {
     let models = listed(super::python::list_models)?;
     let verifiers = listed(super::python::list_verifiers)?;
     let explainers = listed(super::python::list_explainers)?;
+    let deciders = listed(super::python::list_deciders)?;
     Ok(ReaderCatalogue {
         engines,
         memory_bytes: crate::memory::total_bytes()?,
         models,
         verifiers,
         explainers,
+        deciders,
         dictionaries: DICTIONARIES
             .iter()
             .filter(|dictionary| dictionary.is_installed(paths))
@@ -121,6 +124,12 @@ pub fn step_format(model_id: &str) -> Option<&'static StepFormat> {
 /// can be.
 pub fn review_format(model_id: &str) -> Option<&'static ReviewFormat> {
     super::python::review_format(model_id)
+}
+
+/// How `model_id` is asked to pick an answer to a question about a text, if it
+/// can be.
+pub fn decision_format(model_id: &str) -> Option<&'static DecisionFormat> {
+    super::python::decision_format(model_id)
 }
 
 /// Where per-reader records live, under the installation's data directory.

@@ -18,7 +18,7 @@ const DICTIONARY: DictionaryStatus = {
   width: 32_768, sparsity: 50, layers_covered: [1, 2, 3], layers: [12], size_bytes: 524_288_000, installed: false, fit: null,
 };
 const catalogueOf = (models: ReaderCapability[], patch: Partial<ReaderCatalogue> = {}): ReaderCatalogue =>
-  ({ engines: ["transformers"], memory_bytes: 24 * GB, models, verifiers: [], explainers: [], dictionaries: [], ...patch });
+  ({ engines: ["transformers"], memory_bytes: 24 * GB, models, verifiers: [], explainers: [], deciders: [], dictionaries: [], ...patch });
 const REPORT: SignalReport = {
   configuration: "Qwen reader, e5 embedder",
   reference_version: 3,
@@ -32,7 +32,7 @@ const REPORT: SignalReport = {
 };
 const SETTINGS = {
   reader: { enabled: false, engine: "transformers", model: null, device: null },
-  lovm: { enabled: false, show_tentative: false, style_embedder: null, verifier: null, explainer: null, dictionary: null, baseline: ["/w/old.md"] },
+  lovm: { enabled: false, show_tentative: false, style_embedder: null, verifier: null, explainer: null, decider: null, decisions: [], dictionary: null, baseline: ["/w/old.md"] },
 } as unknown as Settings;
 
 describe("LovmSettingsPanel", () => {
@@ -63,8 +63,9 @@ describe("LovmSettingsPanel", () => {
       getReaderModelSize: vi.fn().mockResolvedValue(2_147_483_648),
       loadReaderModel: vi.fn().mockResolvedValue(true),
       lovmStatus: vi.fn().mockResolvedValue({
-        reader: true, embedder: true, style_embedder: false, generator: false, verifier: false,
+        reader: true, embedder: true, style_embedder: false, generator: false, verifier: false, decider: false, open_drafts: [],
       }),
+      lovmDecisions: vi.fn().mockResolvedValue([]),
       lovmDictionaries: vi.fn().mockResolvedValue([DICTIONARY]),
       lovmInstallDictionary: vi.fn().mockResolvedValue(undefined),
       lovmSignals: vi.fn().mockResolvedValue(REPORT),
@@ -382,6 +383,20 @@ describe("LovmSettingsPanel", () => {
     });
   });
 
+  it("gets a decision model the same way, beside the decisions it is for", async () => {
+    const model = reader({ model_id: "org/decider", display_name: "Decider", is_cached: false, size_bytes: 9 * GB });
+    api.getReaderCatalogue.mockResolvedValue(catalogueOf([reader({})], { deciders: [model] }));
+    const settings = { ...SETTINGS, lovm: { ...SETTINGS.lovm, enabled: true } } as Settings;
+    await mount(settings);
+    unfold("Decisions");
+    const section = within(screen.getByRole("button", { name: /^Decisions/ }).closest("section")!);
+    fireEvent.click(section.getByRole("button", { name: /^Decider/ }));
+    await act(async () => fireEvent.click(section.getByRole("button", { name: "Download and decide with it" })));
+    const decider = { engine: "transformers", model: "org/decider" };
+    expect(onUpdateSettings).toHaveBeenCalledWith({ lovm: { ...settings.lovm, decider } });
+    expect(section.getByRole("region", { name: "What it decides" })).toBeInTheDocument();
+  });
+
   it("chooses the writer's earlier documents from the library", async () => {
     useSettingsStore.setState({ fileList: [{ path: "/w/essay.md", title: "My essay" }, { path: "/w/old.md" }] as never });
     await mount();
@@ -417,7 +432,7 @@ describe("LovmSettingsPanel", () => {
 
   it("cannot measure without a reader", async () => {
     api.lovmStatus.mockResolvedValue({
-      reader: false, embedder: true, style_embedder: false, generator: false, verifier: false,
+      reader: false, embedder: true, style_embedder: false, generator: false, verifier: false, decider: false, open_drafts: [],
     });
     await mount();
     expect(steps()[0]).toBe("To do");

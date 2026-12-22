@@ -17,6 +17,7 @@ const fieldsOf = (brief: Brief) => ({
   tone: brief.tone,
   outline: brief.outline.join("\n"),
   notes: brief.notes.join("\n\n"),
+  terms: brief.terms.join("\n"),
 });
 type Fields = ReturnType<typeof fieldsOf>;
 
@@ -27,6 +28,7 @@ const briefOf = (fields: Fields): Brief => ({
   outline: entries(fields.outline, /\n/),
   // A note can run over several lines, so a blank one parts them.
   notes: entries(fields.notes, /\n\s*\n/),
+  terms: entries(fields.terms, /\n/),
 });
 
 /** What the writer says the draft is for. Kept as it is typed, so that looking
@@ -104,14 +106,21 @@ export default function LovmBrief({ session, brief }: { session: LovmSession; br
           <span className="text-[var(--text-main)]">Outline</span>
           <textarea rows={4} placeholder="One point per line" {...field("outline")} />
           <span className="block text-[10px] text-[var(--text-dim)]">
-            To find outline points the draft does not cover yet. Needs an embedding model.
+            To find outline points the draft does not cover yet. Needs a decision model.
           </span>
         </label>
         <label className="block space-y-1">
           <span className="text-[var(--text-main)]">Who it is for</span>
           <input type="text" {...field("audience")} />
           <span className="block text-[10px] text-[var(--text-dim)]">
-            Shown beside who the text reads as written for.
+            Shown beside who the text reads as written for. Say what they know, to have terms checked for them.
+          </span>
+        </label>
+        <label className="block space-y-1">
+          <span className="text-[var(--text-main)]">Terms to explain</span>
+          <textarea rows={3} placeholder="One term per line" {...field("terms")} />
+          <span className="block text-[10px] text-[var(--text-dim)]">
+            To find terms the draft does not explain to them. Needs a decision model.
           </span>
         </label>
         <label className="block space-y-1">

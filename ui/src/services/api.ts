@@ -95,16 +95,19 @@ import type {
   Analysis,
   Badge,
   Brief,
+  Decision,
   DictionaryStatus,
   Draft,
   DraftComparison,
   Lens,
   LensSpan,
+  ListedDecision,
   LovmStatus,
   OpenedSession,
   ReaderCatalogue,
   ReaderState,
   SignalReport,
+  TriedDecision,
   ValidationProgress,
 } from "../lib/lovm";
 
@@ -701,8 +704,9 @@ export interface SearchApi {
   lovmLens(path: string, lens: Lens): Promise<LensSpan[] | null>;
   lovmStateAt(path: string, offset: number): Promise<ReaderState>;
   lovmSetBrief(path: string, brief: Brief): Promise<void>;
-  lovmDismiss(path: string, sentence: number, badge: Badge, reason: string): Promise<void>;
-  lovmRestore(path: string, sentence: number, badge: Badge): Promise<void>;
+  /** `decision` is the one a "decision" badge was given for. */
+  lovmDismiss(path: string, sentence: number, badge: Badge, decision: string | null, reason: string): Promise<void>;
+  lovmRestore(path: string, sentence: number, badge: Badge, decision: string | null): Promise<void>;
   lovmSaveDraft(path: string, name: string): Promise<Draft>;
   lovmDeleteDraft(path: string, draftId: string): Promise<void>;
   lovmCompareDraft(path: string, draftId: string): Promise<DraftComparison>;
@@ -710,6 +714,12 @@ export interface SearchApi {
   lovmExplain(requestId: string, path: string, eventId: string): Promise<void>;
   lovmRemark(requestId: string, path: string, sentence: number): Promise<void>;
   lovmRetry(requestId: string, path: string, sentence: number): Promise<void>;
+  lovmDecisions(): Promise<ListedDecision[]>;
+  /** Rejects with what keeps a decision from being asked. */
+  lovmCheckDecision(decision: Decision): Promise<void>;
+  /** What it comes to about the start of an open draft. */
+  lovmTryDecision(path: string, decision: Decision): Promise<TriedDecision[]>;
+  lovmCancelTry(): Promise<void>;
   lovmSignals(): Promise<SignalReport>;
   /** Progress arrives on `onLovmValidation`. */
   lovmValidate(): Promise<void>;

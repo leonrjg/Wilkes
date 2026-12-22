@@ -3,9 +3,13 @@ import { TauriSearchApi, TauriSourceApi } from "./tauri";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
-import type { Brief } from "../lib/lovm";
+import type { Brief, Decision } from "../lib/lovm";
 
-const BRIEF: Brief = { thesis: "T", audience: "A", tone: "", outline: ["One"], notes: [] };
+const BRIEF: Brief = { thesis: "T", audience: "A", tone: "", outline: ["One"], notes: [], terms: [] };
+const DECISION: Decision = {
+  id: "mine", name: "Mine", about: "sentence", enabled: true,
+  questions: [{ ask: "Is it?", answers: [{ name: "Yes", meaning: "", marks: true }, { name: "No", meaning: "", marks: false }] }],
+};
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -657,14 +661,18 @@ describe("TauriSearchApi", () => {
     ["lens", (api) => api.lovmLens("/a.md", { kind: "tone", axis: "warmth" }), { path: "/a.md", lens: { kind: "tone", axis: "warmth" } }],
     ["state_at", (api) => api.lovmStateAt("/a.md", 4), { path: "/a.md", offset: 4 }],
     ["set_brief", (api) => api.lovmSetBrief("/a.md", BRIEF), { path: "/a.md", brief: BRIEF }],
-    ["dismiss", (api) => api.lovmDismiss("/a.md", 5, "filler", "Meant"), { path: "/a.md", sentence: 5, badge: "filler", reason: "Meant" }],
-    ["restore", (api) => api.lovmRestore("/a.md", 5, "filler"), { path: "/a.md", sentence: 5, badge: "filler" }],
+    ["dismiss", (api) => api.lovmDismiss("/a.md", 5, "filler", null, "Meant"), { path: "/a.md", sentence: 5, badge: "filler", decision: null, reason: "Meant" }],
+    ["restore", (api) => api.lovmRestore("/a.md", 5, "decision", "mine"), { path: "/a.md", sentence: 5, badge: "decision", decision: "mine" }],
     ["save_draft", (api) => api.lovmSaveDraft("/a.md", "First"), { path: "/a.md", name: "First" }],
     ["delete_draft", (api) => api.lovmDeleteDraft("/a.md", "d1"), { path: "/a.md", draftId: "d1" }],
     ["compare_draft", (api) => api.lovmCompareDraft("/a.md", "d1"), { path: "/a.md", draftId: "d1" }],
     ["explain", (api) => api.lovmExplain("r1", "/a.md", "e1"), { requestId: "r1", path: "/a.md", eventId: "e1" }],
     ["remark", (api) => api.lovmRemark("r1", "/a.md", 5), { requestId: "r1", path: "/a.md", sentence: 5 }],
     ["retry", (api) => api.lovmRetry("r1", "/a.md", 5), { requestId: "r1", path: "/a.md", sentence: 5 }],
+    ["decisions", (api) => api.lovmDecisions(), {}],
+    ["check_decision", (api) => api.lovmCheckDecision(DECISION), { decision: DECISION }],
+    ["try_decision", (api) => api.lovmTryDecision("/a.md", DECISION), { path: "/a.md", decision: DECISION }],
+    ["cancel_try", (api) => api.lovmCancelTry(), {}],
     ["signals", (api) => api.lovmSignals(), {}],
     ["validate", (api) => api.lovmValidate(), {}],
     ["cancel_validation", (api) => api.lovmCancelValidation(), {}],

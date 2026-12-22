@@ -175,9 +175,10 @@ impl Explainer {
         let item = JudgedText {
             places: vec![written.chars().count()],
             text: written,
+            shared: Vec::new(),
         };
-        let answers = (self.format.holds.to_string(), self.format.fails.to_string());
-        let odds = self.reader.judgements(vec![item], answers, cancel)?;
+        let (holds, fails) = (self.format.holds, self.format.fails);
+        let odds = self.reader.odds(vec![item], holds, fails, cancel)?;
         let holds = odds
             .first()
             .and_then(|places| places.first())
@@ -248,11 +249,11 @@ mod tests {
                     }
                 }
                 ReadOperation::Judgements { items, answers } => {
-                    assert_eq!(answers, ("YES".to_string(), "NO".to_string()));
+                    assert_eq!(answers, ["YES", "NO"]);
                     assert_eq!(items[0].places, [items[0].text.chars().count()]);
                     self.asked.lock().unwrap().push(items[0].text.clone());
                     ReadResult::Judgements {
-                        items: vec![vec![self.odds]],
+                        items: vec![vec![vec![self.odds, 0.0]]],
                     }
                 }
                 other => anyhow::bail!("not asked here: {other:?}"),

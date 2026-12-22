@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::decisions::{Decision, DecisionMark};
 use crate::read::engines::remote::ReaderAddress;
 use crate::types::SelectedEmbedder;
 
@@ -48,6 +49,8 @@ pub struct Brief {
     pub tone: String,
     pub outline: Vec<String>,
     pub notes: Vec<String>,
+    /// Terms the draft has to explain to whom it is for.
+    pub terms: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -67,6 +70,11 @@ pub struct LovmSettings {
     /// beside the reader as well. Without one, the language model explains
     /// those marks as it does the others.
     pub explainer: Option<ReaderAddress>,
+    /// The model that answers the decisions, beside the reader as well.
+    pub decider: Option<ReaderAddress>,
+    /// The writer's own decisions, and those LOVM comes with that the writer
+    /// changed. See [`super::decisions::listed`].
+    pub decisions: Vec<Decision>,
     /// The feature dictionary in use, by catalogue id.
     pub dictionary: Option<String>,
     /// The writer's earlier documents.
@@ -132,11 +140,12 @@ pub enum EventKind {
     Unsound,
     UncoveredClaim,
     UnusedNote,
-    MissedOutline,
     DependedOn,
     ThesisJump,
     EndingOffTopic,
     EndingDisagrees,
+    /// A decision came out as one of the answers that make a mark.
+    Decided,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -162,6 +171,7 @@ pub enum Badge {
     VoiceShift,
     HangingClaim,
     Unsound,
+    Decision,
     Great,
     Brilliant,
     TurningPoint,
@@ -181,6 +191,7 @@ pub enum Source {
     Attribution,
     Generator,
     Verifier,
+    Decider,
 }
 
 /// One signal's part in an event.
@@ -216,6 +227,9 @@ pub struct ReaderEvent {
     /// The other end of it: the passage repeated, the promise delivered.
     pub related: Option<Span>,
     pub detail: Option<String>,
+    /// For [`EventKind::Decided`]: which decision, and how it was answered.
+    #[serde(default)]
+    pub decision: Option<DecisionMark>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +257,9 @@ pub struct Dismissal {
 pub struct SavedDismissal {
     pub text: String,
     pub badge: Badge,
+    /// Which one, of a sentence several decisions can mark.
+    #[serde(default)]
+    pub decision: Option<String>,
     pub reason: String,
 }
 
@@ -250,6 +267,9 @@ pub struct SavedDismissal {
 pub struct Verdict {
     pub sentence: u64,
     pub badge: Badge,
+    /// The decision the badge was given for, by id.
+    #[serde(default)]
+    pub decision: Option<String>,
     pub tentative: bool,
     pub provisional: bool,
     /// Every event of the sentence; the badge's own come first.
@@ -402,6 +422,9 @@ pub struct LovmStatus {
     pub style_embedder: bool,
     pub generator: bool,
     pub verifier: bool,
+    pub decider: bool,
+    /// The drafts open in an editor, which a decision can be tried on.
+    pub open_drafts: Vec<PathBuf>,
 }
 
 /// How a signal is scored in validation.

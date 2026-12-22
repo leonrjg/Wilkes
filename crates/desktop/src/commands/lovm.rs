@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use wilkes_api::context::{AppContext, TriedDecision};
+use wilkes_core::lovm::decisions::{Decision, ListedDecision};
 use wilkes_core::lovm::types::{
     Badge, Brief, DictionaryStatus, Draft, DraftComparison, Lens, LensSpan, LovmStatus,
     OpenedSession, ReaderState, SignalReport,
@@ -111,11 +113,12 @@ pub(crate) async fn lovm_dismiss(
     path: PathBuf,
     sentence: u64,
     badge: Badge,
+    decision: Option<String>,
     reason: String,
     window: tauri::Window,
 ) -> Result<(), String> {
     window_context(&window)
-        .lovm_dismiss(path, sentence, badge, Some(reason))
+        .lovm_dismiss(path, sentence, badge, decision, Some(reason))
         .await
 }
 
@@ -124,10 +127,11 @@ pub(crate) async fn lovm_restore(
     path: PathBuf,
     sentence: u64,
     badge: Badge,
+    decision: Option<String>,
     window: tauri::Window,
 ) -> Result<(), String> {
     window_context(&window)
-        .lovm_dismiss(path, sentence, badge, None)
+        .lovm_dismiss(path, sentence, badge, decision, None)
         .await
 }
 
@@ -230,4 +234,30 @@ pub(crate) async fn lovm_install_dictionary(
     window: tauri::Window,
 ) -> Result<(), String> {
     window_context(&window).lovm_install_dictionary(&id).await
+}
+
+#[tauri::command]
+pub(crate) async fn lovm_decisions(window: tauri::Window) -> Result<Vec<ListedDecision>, String> {
+    Ok(window_context(&window).lovm_decisions().await)
+}
+
+#[tauri::command]
+pub(crate) fn lovm_check_decision(decision: Decision) -> Result<(), String> {
+    AppContext::lovm_check_decision(&decision)
+}
+
+#[tauri::command]
+pub(crate) async fn lovm_try_decision(
+    path: PathBuf,
+    decision: Decision,
+    window: tauri::Window,
+) -> Result<Vec<TriedDecision>, String> {
+    window_context(&window)
+        .lovm_try_decision(path, decision)
+        .await
+}
+
+#[tauri::command]
+pub(crate) fn lovm_cancel_try(window: tauri::Window) {
+    window_context(&window).lovm_cancel_try();
 }

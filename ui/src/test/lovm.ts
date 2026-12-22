@@ -43,12 +43,14 @@ export function analysisOf(
       support: [{ signal: "spike", source: "probabilities", agrees: true, tier: "established", score: 0.91, rank: 0.97, baseline: 2.14 }],
       related: null,
       detail: null,
+      decision: null,
       ...flag.event,
     };
     events.push(event);
     verdicts.push({
       sentence: id,
       badge: flag.badge,
+      decision: event.decision?.id ?? null,
       tentative: event.tentative,
       provisional: event.provisional,
       events: [event.id],

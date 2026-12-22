@@ -385,9 +385,8 @@ pub struct AppContext {
     /// The second reader slot: what judges a draft step by step, in the same
     /// worker as the reader. Its loads are serialised and dated as the
     /// reader's are.
-    pub(super) verifier: PLMutex<Option<wilkes_core::read::verify::Verifier>>,
-    pub(super) verifier_load_lock: tokio::sync::Mutex<()>,
-    pub(super) verifier_epoch: AtomicU64,
+    pub(super) verifier: super::reading::BesideReader<wilkes_core::read::verify::Verifier>,
+    pub(super) decider: super::reading::BesideReader<wilkes_core::read::decide::Decider>,
     /// The second embedder slot: what voice is measured with. Never the index's.
     pub(super) style_embedder: PLMutex<Option<Arc<dyn Embedder>>>,
     pub(super) lovm: super::lovm::LovmRuntime,

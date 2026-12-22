@@ -11,7 +11,7 @@ import { sentenceAt, visibleVerdicts } from "./analysis";
 import { LovmSession, regradeResult } from "./session";
 
 const PATH = "/library/draft.md";
-const BRIEF: Brief = { thesis: "T", audience: "", tone: "", outline: [], notes: [] };
+const BRIEF: Brief = { thesis: "T", audience: "", tone: "", outline: [], notes: [], terms: [] };
 const SENTENCES = ["😀 One thing.", "Two things.", "Three."];
 const TEXT = SENTENCES.join(" ");
 
@@ -284,10 +284,10 @@ describe("LovmSession", () => {
     session.attach(doc, 0);
     await flush();
     receive(analysisOf(TEXT, SENTENCES, { 1: { badge: "stumble" } }));
-    await session.dismiss(1, "stumble", "On purpose");
-    expect(api.lovmDismiss).toHaveBeenCalledWith(PATH, 1, "stumble", "On purpose");
+    await session.dismiss(1, "stumble", null, "On purpose");
+    expect(api.lovmDismiss).toHaveBeenCalledWith(PATH, 1, "stumble", null, "On purpose");
     expect(visibleVerdicts(session.getSnapshot()!.analysis!, true)).toEqual([]);
-    await session.restore(1, "stumble");
+    await session.restore(1, "stumble", null);
     expect(visibleVerdicts(session.getSnapshot()!.analysis!, true)).toHaveLength(1);
   });
 

@@ -11,11 +11,13 @@ mod reading;
 mod states;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+use super::decisions::Decision;
 use super::reference::{Axis, StatementKind};
 use super::segment::{content_key, Document};
 use super::events::{Calibration, Calibrations};
@@ -23,6 +25,7 @@ use super::types::{Brief, Cadence, EventKind, LensAvailability, SignalUnit, Span
 use super::windows::{budget_characters, local_windows};
 use crate::embed::Embedder;
 use crate::generate::Generator;
+use crate::read::decide::Decider;
 use crate::read::verify::Verifier;
 use crate::read::{
     BoundFeatures, LinearReadout, ReadCancelled, Reader, ReaderOperation, TokenLogprob,
@@ -80,7 +83,6 @@ pub enum Need {
     Binding(Concept),
     Thesis,
     Notes,
-    Outline,
     /// Passages of the writer's library to compare with.
     Library,
 }
@@ -89,7 +91,7 @@ impl Need {
     /// Whether it depends on the document rather than on the configuration.
     /// A signal that only lacks one of these is available, just not here.
     pub fn is_from_the_writer(&self) -> bool {
-        matches!(self, Need::Thesis | Need::Notes | Need::Outline)
+        matches!(self, Need::Thesis | Need::Notes)
     }
 
     /// Whether measuring the signals is what provides it.
@@ -110,7 +112,6 @@ impl Need {
             }
             Need::Thesis => "the thesis in the brief".into(),
             Need::Notes => "notes in the brief".into(),
-            Need::Outline => "an outline in the brief".into(),
             Need::Library => "an indexed library".into(),
         }
     }
@@ -121,6 +122,9 @@ impl Need {
 pub struct Near {
     pub similarity: f32,
     pub text: String,
+    /// The document it is in, and the page where that has pages.
+    pub path: PathBuf,
+    pub page: Option<u32>,
 }
 
 /// What the writer's library holds. Implemented by the host, which is what has
@@ -147,6 +151,9 @@ pub struct Dependencies {
     pub reader: Option<Arc<dyn Reader>>,
     pub generator: Option<Arc<dyn Generator>>,
     pub verifier: Option<Verifier>,
+    pub decider: Option<Decider>,
+    /// What the decider is asked: only those in use.
+    pub decisions: Vec<Decision>,
     pub library: Option<Arc<dyn Library>>,
     pub fitted: Fitted,
 }
@@ -188,7 +195,7 @@ impl Dependencies {
                 self.reader.is_some() && self.fitted.bindings.contains_key(concept)
             }
             Need::Library => self.library.is_some(),
-            Need::Thesis | Need::Notes | Need::Outline => true,
+            Need::Thesis | Need::Notes => true,
         }
     }
 }
@@ -202,6 +209,8 @@ pub enum Unit {
     Note(usize),
     /// A point of the brief's outline.
     Outline(usize),
+    /// A term the brief lists.
+    Term(usize),
     Document,
 }
 
@@ -251,6 +260,7 @@ pub struct Cache {
     tokens: Mutex<HashMap<String, Arc<Vec<TokenLogprob>>>>,
     numbers: Mutex<HashMap<String, f64>>,
     texts: Mutex<HashMap<String, String>>,
+    choices: Mutex<HashMap<String, Vec<f64>>>,
 }
 
 /// Entries a kind of result may hold before it is emptied. A draft is some
@@ -357,6 +367,22 @@ impl Pass<'_> {
         self.embed(embedder, texts)
     }
 
+    /// The passages of the library nearest to each text, nearest first.
+    pub(super) fn library_near(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<Near>>> {
+        let vectors = self.embed_with_main(texts)?;
+        let near = self
+            .dependencies
+            .library
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No library is attached"))?
+            .nearest(&vectors)?;
+        anyhow::ensure!(
+            near.len() == texts.len(),
+            "The library did not answer for every sentence"
+        );
+        Ok(near)
+    }
+
     /// The log-probability of every token of the draft, placed in it. Read in
     /// windows when it is longer than the reader holds.
     pub fn tokens(&self) -> anyhow::Result<Arc<Vec<TokenLogprob>>> {
@@ -433,6 +459,15 @@ impl Pass<'_> {
         compute: impl FnOnce(&[usize]) -> anyhow::Result<Vec<f64>>,
     ) -> anyhow::Result<Vec<f64>> {
         self.once(&self.cache.numbers, keys, compute)
+    }
+
+    /// As [`Self::numbers`], of the chances of a question's answers.
+    pub(super) fn choices(
+        &self,
+        keys: &[String],
+        compute: impl FnOnce(&[usize]) -> anyhow::Result<Vec<Vec<f64>>>,
+    ) -> anyhow::Result<Vec<Vec<f64>>> {
+        self.once(&self.cache.choices, keys, compute)
     }
 
     /// A text that depends only on `key`, written once. `compute` answers
@@ -615,7 +650,6 @@ impl Signal {
         self.needs.iter().all(|need| match need {
             Need::Thesis => !brief.thesis.trim().is_empty(),
             Need::Notes => brief.notes.iter().any(|note| !note.trim().is_empty()),
-            Need::Outline => brief.outline.iter().any(|point| !point.trim().is_empty()),
             other => dependencies.has(other),
         })
     }

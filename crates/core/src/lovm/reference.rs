@@ -166,8 +166,6 @@ pub enum LabelledSet {
     ThesisStatements,
     /// Announcements followed by everything announced, and by only the first.
     Promises,
-    /// Sentences checked against their own note, and against others'.
-    Claims,
     /// Sentence pairs with a written connective that fits or conflicts.
     RelationsWrong,
     /// Sentence pairs with no connective, contrast against the rest.

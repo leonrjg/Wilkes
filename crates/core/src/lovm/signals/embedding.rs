@@ -67,18 +67,6 @@ pub(super) const SIGNALS: &[Signal] = &[
         compute: unused_notes,
     },
     Signal {
-        id: "coverage.outline",
-        claim: "Nothing in the draft covers this outline point",
-        unit: SignalUnit::Document,
-        cadence: Cadence::Pause,
-        needs: &[Need::Embedder, Need::Outline],
-        source: Source::Embedder,
-        event: Some(EventKind::MissedOutline),
-        floor: ALWAYS,
-        trial: Trial::Labelled(LabelledSet::Notes),
-        compute: missed_outline,
-    },
-    Signal {
         id: "coverage.claim",
         claim: "Nothing in the library or the notes is near this sentence",
         unit: SignalUnit::Sentence,
@@ -227,11 +215,7 @@ fn filler(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
         .collect())
 }
 
-fn unused_items(
-    pass: &Pass<'_>,
-    items: &[String],
-    unit: fn(usize) -> Unit,
-) -> anyhow::Result<Vec<Scored>> {
+fn unused_notes(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     let sentences: Vec<&str> = pass
         .document
         .sentences
@@ -241,7 +225,9 @@ fn unused_items(
     if sentences.is_empty() {
         return Ok(Vec::new());
     }
-    let kept: Vec<(usize, &str)> = items
+    let kept: Vec<(usize, &str)> = pass
+        .brief
+        .notes
         .iter()
         .enumerate()
         .map(|(i, item)| (i, item.trim()))
@@ -260,17 +246,9 @@ fn unused_items(
                 .iter()
                 .map(|v| cosine(v, item_vec))
                 .fold(f64::MIN, f64::max);
-            Scored::new(unit(*index), -nearest).detail(*text)
+            Scored::new(Unit::Note(*index), -nearest).detail(*text)
         })
         .collect())
-}
-
-fn unused_notes(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    unused_items(pass, &pass.brief.notes, Unit::Note)
-}
-
-fn missed_outline(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    unused_items(pass, &pass.brief.outline, Unit::Outline)
 }
 
 /// How far each vector is from anything the writer has: the library's nearest
@@ -302,16 +280,7 @@ fn uncovered_claims(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
         .map(|s| s.text.as_str())
         .collect();
     let vectors = pass.embed_with_main(&texts)?;
-    let library = pass
-        .dependencies
-        .library
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("No library is attached"))?
-        .nearest(&vectors)?;
-    anyhow::ensure!(
-        library.len() == vectors.len(),
-        "The library did not answer for every sentence"
-    );
+    let library = pass.library_near(&texts)?;
     let notes: Vec<&str> = pass
         .brief
         .notes

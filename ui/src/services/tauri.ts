@@ -113,16 +113,19 @@ import type {
   Analysis,
   Badge,
   Brief,
+  Decision,
   DictionaryStatus,
   Draft,
   DraftComparison,
   Lens,
   LensSpan,
+  ListedDecision,
   LovmStatus,
   OpenedSession,
   ReaderCatalogue,
   ReaderState,
   SignalReport,
+  TriedDecision,
   ValidationProgress,
 } from "../lib/lovm";
 import { randomId } from "../lib/types";
@@ -868,12 +871,12 @@ export class TauriSearchApi implements SearchApi {
     await invoke("lovm_set_brief", { path, brief });
   }
 
-  async lovmDismiss(path: string, sentence: number, badge: Badge, reason: string): Promise<void> {
-    await invoke("lovm_dismiss", { path, sentence, badge, reason });
+  async lovmDismiss(path: string, sentence: number, badge: Badge, decision: string | null, reason: string): Promise<void> {
+    await invoke("lovm_dismiss", { path, sentence, badge, decision, reason });
   }
 
-  async lovmRestore(path: string, sentence: number, badge: Badge): Promise<void> {
-    await invoke("lovm_restore", { path, sentence, badge });
+  async lovmRestore(path: string, sentence: number, badge: Badge, decision: string | null): Promise<void> {
+    await invoke("lovm_restore", { path, sentence, badge, decision });
   }
 
   async lovmSaveDraft(path: string, name: string): Promise<Draft> {
@@ -898,6 +901,22 @@ export class TauriSearchApi implements SearchApi {
 
   async lovmRetry(requestId: string, path: string, sentence: number): Promise<void> {
     await invoke("lovm_retry", { requestId, path, sentence });
+  }
+
+  async lovmDecisions(): Promise<ListedDecision[]> {
+    return invoke<ListedDecision[]>("lovm_decisions");
+  }
+
+  async lovmCheckDecision(decision: Decision): Promise<void> {
+    await invoke("lovm_check_decision", { decision });
+  }
+
+  async lovmTryDecision(path: string, decision: Decision): Promise<TriedDecision[]> {
+    return invoke<TriedDecision[]>("lovm_try_decision", { path, decision });
+  }
+
+  async lovmCancelTry(): Promise<void> {
+    await invoke("lovm_cancel_try");
   }
 
   async lovmSignals(): Promise<SignalReport> {

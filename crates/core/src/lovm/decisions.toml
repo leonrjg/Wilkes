@@ -1,0 +1,92 @@
+# The decisions LOVM comes with. Each is what a writer can make in the settings:
+# one or two questions, put to the decision model about each thing `about` names.
+# A mark is made when the likeliest answer to every question is one that `marks`.
+#
+# A question asks one thing. "Needs a source and does not name one", asked at
+# once, did no better than chance on the drafts this was tried on, and asked as
+# the two questions below it did well (docs/lovm-addendum-4.md).
+#
+# {audience} and {thesis} stand for what the brief says. A decision that names
+# one waits for the writer to have said it. {subject} stands for what is asked
+# about, which otherwise follows the question.
+
+[[decision]]
+id = "outline"
+name = "Outline point not covered"
+about = "outline"
+enabled = true
+[[decision.questions]]
+ask = "Does the text cover this point of its outline?"
+answers = [{ name = "Yes" }, { name = "No", marks = true }]
+
+[[decision]]
+id = "term"
+name = "Term not explained"
+about = "term"
+enabled = true
+[[decision.questions]]
+ask = "The reader is {audience}. Does the text explain what \"{subject}\" means?"
+answers = [{ name = "Yes" }, { name = "No", marks = true }]
+
+[[decision]]
+id = "source"
+name = "Needs a source"
+about = "sentence"
+enabled = true
+[[decision.questions]]
+ask = "Does this sentence report something the writer must have learned from someone else's work?"
+answers = [{ name = "Yes", marks = true }, { name = "No" }]
+[[decision.questions]]
+ask = "Does this sentence itself name the source it relies on, such as an author and a year?"
+answers = [{ name = "Yes" }, { name = "No", marks = true }]
+
+[[decision]]
+id = "library"
+name = "At odds with your library"
+about = "library"
+enabled = true
+[[decision.questions]]
+ask = "What does this page do to the claim?"
+answers = [
+    { name = "Supports", meaning = "The page says the same or gives evidence for it" },
+    { name = "Contradicts", meaning = "The page says something that cannot be true if the claim is", marks = true },
+    { name = "Unrelated", meaning = "The page neither supports nor contradicts it" },
+]
+
+[[decision]]
+id = "wrong"
+name = "Looks factually wrong"
+about = "sentence"
+enabled = false
+[[decision.questions]]
+ask = "Is this sentence wrong, going by what is generally known about its subject?"
+answers = [{ name = "Yes", marks = true }, { name = "No" }]
+
+[[decision]]
+id = "role"
+name = "What this sentence does"
+about = "sentence"
+enabled = false
+[[decision.questions]]
+ask = "What does this sentence do in the text?"
+answers = [
+    { name = "Claim", meaning = "The writer's own claim or conclusion", marks = true },
+    { name = "Evidence", meaning = "A fact, finding or example given in support", marks = true },
+    { name = "Definition", meaning = "Explains what a term means", marks = true },
+    { name = "Plan", meaning = "Says what the writer will do or has chosen", marks = true },
+    { name = "Objection", meaning = "States a view or a problem the writer goes on to answer", marks = true },
+    { name = "Background", meaning = "Sets the scene", marks = true },
+]
+
+[[decision]]
+id = "stance"
+name = "Against your thesis"
+about = "sentence"
+enabled = false
+[[decision.questions]]
+ask = "The thesis of the text is: {thesis}\nWhat does this sentence do to the thesis?"
+answers = [
+    { name = "Supports", meaning = "Gives a reason for it" },
+    { name = "Against", meaning = "Gives a reason against it", marks = true },
+    { name = "Neither", meaning = "Does neither" },
+]

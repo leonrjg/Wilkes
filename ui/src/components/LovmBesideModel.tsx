@@ -7,9 +7,31 @@ import ModelDownloadBar, { downloadLabel } from "./ModelDownloadBar";
 
 const BUTTON = "rounded border border-[var(--border-main)] px-2.5 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--bg-active)] disabled:opacity-50";
 
-/** The second reading model, which checks whether each sentence holds. Got the
- *  way the reader is: saving the choice is what downloads and loads it. */
-export default function LovmVerifier({ settings, engine, remote, ready, catalogue, install, onChange }: {
+const ROLES = {
+  verifier: {
+    title: "Reasoning checker",
+    models: (catalogue: ReaderCatalogue) => catalogue.verifiers,
+    does: "Marks sentences that do not seem to hold, or to follow from the ones before. It is often wrong.",
+    empty: "No reasoning checkers found",
+    ready: "Ready. It reads a draft a few seconds after you stop typing.",
+    use: "Check with this model",
+    get: "Download and check with it",
+  },
+  decider: {
+    title: "Decision model",
+    models: (catalogue: ReaderCatalogue) => catalogue.deciders,
+    does: "Picks an answer to each question below, and marks the draft where it is one you chose. It writes nothing, and can be wrong.",
+    empty: "No decision models found",
+    ready: "Ready. It starts a few seconds after you stop typing.",
+    use: "Decide with this model",
+    get: "Download and decide with it",
+  },
+} as const;
+
+/** A reading model beside the reader. Got the way the reader is: saving the
+ *  choice is what downloads and loads it. */
+export default function LovmBesideModel({ role, settings, engine, remote, ready, catalogue, install, onChange }: {
+  role: keyof typeof ROLES;
   settings: LovmSettings;
   /** The reader's: the two share a process, so they have to share this. */
   engine: ReaderEngine;
@@ -20,37 +42,38 @@ export default function LovmVerifier({ settings, engine, remote, ready, catalogu
   install: ReaderInstall;
   onChange: (patch: Partial<LovmSettings>) => Promise<void>;
 }) {
-  const selected = settings.verifier;
+  const words = ROLES[role];
+  const selected = settings[role];
   const [filter, setFilter] = useState("");
   const [draftId, setDraftId] = useState(selected?.model ?? null);
   useEffect(() => setDraftId(selected?.model ?? null), [selected?.model]);
 
-  const offered = (catalogue?.verifiers ?? []).filter((model) => model.engine === engine);
+  const offered = (catalogue ? words.models(catalogue) : []).filter((model) => model.engine === engine);
   const draft = offered.find((model) => model.model_id === draftId) ?? null;
   const elsewhere = selected !== null && selected.engine !== engine;
   const current = draft !== null && !elsewhere && selected?.model === draft.model_id;
-  const installing = install.busy && install.subject === "verifier";
+  const installing = install.busy && install.subject === role;
 
-  const choose = (verifier: Verifier | null) => {
-    if (verifier && settings.enabled) void install.begin("verifier", () => onChange({ verifier }));
+  const choose = (model: Verifier | null) => {
+    if (model && settings.enabled) void install.begin(role, () => onChange({ [role]: model }));
     // Nothing loads for either, so there is no end to wait for.
-    else onChange({ verifier }).catch(install.fail);
+    else onChange({ [role]: model }).catch(install.fail);
   };
 
   return (
     <section className="flex flex-col gap-2">
       <p className="px-1 text-[10px] text-[var(--text-dim)]">
-        Marks sentences that do not seem to hold, or to follow from the ones before. It is often wrong.
+        {words.does}
       </p>
       <ModelCatalog
-        title="Reasoning checker"
-        catalogKey={`verifier:${engine}`}
+        title={words.title}
+        catalogKey={`${role}:${engine}`}
         models={offered}
         filter={filter}
         selectedModelId={draftId}
         activeModelId={elsewhere ? null : selected?.model ?? null}
         disabled={install.busy}
-        emptyMessage="No reasoning checkers found"
+        emptyMessage={words.empty}
         onFilterChange={setFilter}
         onSelect={(model) => setDraftId(model.model_id)}
         note={(model) => (
@@ -67,7 +90,7 @@ export default function LovmVerifier({ settings, engine, remote, ready, catalogu
         <p className="px-1 text-[10px] text-[var(--text-dim)]">
           {!settings.enabled
             ? "Loads once drafts are read."
-            : ready ? "Ready. It reads a draft a few seconds after you stop typing." : "Not ready."}
+            : ready ? words.ready : "Not ready."}
         </p>
       )}
       {selected && !settings.show_tentative && (
@@ -97,7 +120,7 @@ export default function LovmVerifier({ settings, engine, remote, ready, catalogu
           onClick={() => draft && choose({ engine: draft.engine, model: draft.model_id })}
           className={BUTTON}
         >
-          {installing ? "Preparing…" : draft && !draft.is_cached ? "Download and check with it" : "Check with this model"}
+          {installing ? "Preparing…" : draft && !draft.is_cached ? words.get : words.use}
         </button>
         {selected && (
           <button

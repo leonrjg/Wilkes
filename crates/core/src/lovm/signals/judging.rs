@@ -108,11 +108,11 @@ mod tests {
             let ReadOperation::Judgements { mut items, answers } = operation else {
                 anyhow::bail!("only judges here");
             };
-            assert_eq!(answers, ("incorrect".to_string(), "correct".to_string()));
+            assert_eq!(answers, ["incorrect", "correct"]);
             let item = items.remove(0);
             self.1.lock().unwrap().push((item.text, item.places.len()));
             Ok(ReadResult::Judgements {
-                items: vec![item.places.iter().map(|&place| place as f64).collect()],
+                items: vec![item.places.iter().map(|&place| vec![place as f64, 0.0]).collect()],
             })
         }
         fn model_id(&self) -> &str {

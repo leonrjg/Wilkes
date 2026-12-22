@@ -53,7 +53,7 @@ const mocked = vi.mocked(api);
 const PATH = "/library/draft.md";
 const SENTENCES = ["😀 One thing.", "Two things.", "Three things."];
 const TEXT = SENTENCES.join(" ");
-const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, verifier: null, explainer: null, dictionary: null, baseline: [] };
+const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, verifier: null, explainer: null, decider: null, decisions: [], dictionary: null, baseline: [] };
 const FLAGS = {
   0: { badge: "filler" as const },
   1: { badge: "stumble" as const, kind: "surprisal_spike" as const },
@@ -121,7 +121,7 @@ describe("the draft reader in the document editor", () => {
       return () => streams.delete(handler);
     });
     mocked.lovmOpen.mockResolvedValue({
-      brief: { thesis: "Old thesis", audience: "", tone: "", outline: ["a"], notes: [] },
+      brief: { thesis: "Old thesis", audience: "", tone: "", outline: ["a"], notes: [], terms: [] },
       drafts: [{ id: "d1", name: "First", saved_at: "2026-12-01T10:00:00Z" }],
       analysis: null,
     } satisfies OpenedSession);
@@ -290,14 +290,14 @@ describe("the draft reader in the document editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dismiss…" }));
     fireEvent.change(screen.getByLabelText("Another reason"), { target: { value: " They know it " } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Dismiss" })));
-    expect(mocked.lovmDismiss).toHaveBeenCalledWith(PATH, 1, "stumble", "They know it");
+    expect(mocked.lovmDismiss).toHaveBeenCalledWith(PATH, 1, "stumble", null, "They know it");
     expect(badges()).toEqual(["Filler", "Great (tentative)"]);
 
     expect(panel()).toHaveTextContent("You dismissed “Stumble” on the sentence at the caret.");
     fireEvent.click(screen.getByRole("button", { name: "Dismissed (1)" }));
     expect(screen.getByText("They know it")).toBeInTheDocument();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Restore Stumble" })));
-    expect(mocked.lovmRestore).toHaveBeenCalledWith(PATH, 1, "stumble");
+    expect(mocked.lovmRestore).toHaveBeenCalledWith(PATH, 1, "stumble", null);
     expect(badges()).toHaveLength(3);
   });
 
@@ -307,7 +307,26 @@ describe("the draft reader in the document editor", () => {
     await clickBadge(0);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss…" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "I meant it" })));
-    expect(mocked.lovmDismiss).toHaveBeenCalledWith(PATH, 0, "filler", "I meant it");
+    expect(mocked.lovmDismiss).toHaveBeenCalledWith(PATH, 0, "filler", null, "I meant it");
+  });
+
+  it("shows how a decision was answered, with the page it was made with, and dismisses that one", async () => {
+    await mount({ generation: false });
+    await analyse(analysisOf(TEXT, SENTENCES, { 1: { badge: "decision", kind: "decided", tentative: true, event: { decision: {
+      id: "library",
+      title: "At odds with your library",
+      answered: [{ ask: "What does this page do to the claim?", chances: [["Supports", 0.08], ["Contradicts", 0.84], ["Unrelated", 0.08]] }],
+      page: { path: "/library/frost.pdf", page: 190, text: "It is the other way round." },
+    } } } }));
+    await clickBadge(0);
+    expect(panel()).toHaveTextContent("At odds with your library");
+    expect(panel()).toHaveTextContent("Contradicts 84% · Supports 8% · Unrelated 8%");
+    expect(panel()).toHaveTextContent("It is the other way round.frost.pdf, page 190");
+    expect(screen.queryByRole("button", { name: "Why: At odds with your library" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss…" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "I meant it" })));
+    expect(mocked.lovmDismiss).toHaveBeenCalledWith(PATH, 1, "decision", "library", "I meant it");
+    expect(badges()).toEqual([]);
   });
 
   it("lists the marks in order and opens the one at the caret where it stands", async () => {
@@ -469,6 +488,7 @@ describe("the draft reader in the document editor", () => {
       expect(thesis).toHaveValue("Old thesis");
       fireEvent.change(thesis, { target: { value: "New thesis" } });
       fireEvent.change(screen.getByLabelText(/^Outline/), { target: { value: "One\n\n Two " } });
+      fireEvent.change(screen.getByLabelText(/^Terms to explain/), { target: { value: " covariates\n\np-value" } });
       fireEvent.change(screen.getByLabelText(/^Source notes/), { target: { value: "A note\nover two lines\n\nAnother" } });
       expect(mocked.lovmSetBrief).not.toHaveBeenCalled();
       await act(async () => vi.advanceTimersByTimeAsync(1000));
@@ -477,6 +497,7 @@ describe("the draft reader in the document editor", () => {
     }
     expect(mocked.lovmSetBrief.mock.calls).toEqual([[PATH, {
       thesis: "New thesis", audience: "", tone: "", outline: ["One", "Two"], notes: ["A note\nover two lines", "Another"],
+      terms: ["covariates", "p-value"],
     }]]);
     expect(screen.getByRole("status")).toHaveTextContent("Saved");
   });
@@ -566,6 +587,7 @@ describe("the draft reader in the document editor", () => {
           support: [{ signal: "coverage.note", source: "embedder", agrees: true, tier: "established", score: -0.2, rank: 0.9, baseline: null }],
           related: null,
           detail: "Port authority timetable from 2024.",
+          decision: null,
         },
       ],
     }));

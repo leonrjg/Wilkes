@@ -1530,6 +1530,7 @@ mod tests {
             dismissals: vec![SavedDismissal {
                 text: "It might.".into(),
                 badge: Badge::Hedged,
+                decision: None,
                 reason: "on purpose".into(),
             }],
             drafts: Vec::new(),

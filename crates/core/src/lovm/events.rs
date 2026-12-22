@@ -99,9 +99,9 @@ pub(super) fn place(document: &Document, unit: Unit, within: Option<Span>) -> Op
             sentence: None,
             paragraph: Some(p.id),
         }),
-        // A note or outline point has no place in the draft. Its event stands
+        // A note, a point or a term has no place in the draft. Its event stands
         // at the end, where something could still be written about it.
-        Unit::Note(_) | Unit::Outline(_) | Unit::Document => Some(Place {
+        Unit::Note(_) | Unit::Outline(_) | Unit::Term(_) | Unit::Document => Some(Place {
             span: Span::new(document.len(), document.len()),
             sentence: None,
             paragraph: None,
@@ -111,7 +111,7 @@ pub(super) fn place(document: &Document, unit: Unit, within: Option<Span>) -> Op
 
 /// Stable across passes: the same thing at the same place is one event, revised
 /// rather than withdrawn and raised again.
-fn event_id(kind: EventKind, place: &Place, detail: &str) -> String {
+pub(super) fn event_id(kind: EventKind, place: &Place, detail: &str) -> String {
     let at = place
         .sentence
         .map(|id| format!("s{id}"))
@@ -136,7 +136,6 @@ fn is_provisional(kind: EventKind) -> bool {
             | EventKind::UnusedParagraph
             | EventKind::DependedOn
             | EventKind::UnusedNote
-            | EventKind::MissedOutline
             | EventKind::EndingOffTopic
             | EventKind::EndingDisagrees
     )
@@ -148,7 +147,6 @@ fn is_per_detail(kind: EventKind) -> bool {
         kind,
         EventKind::AmbiguousReference
             | EventKind::UnusedNote
-            | EventKind::MissedOutline
             | EventKind::ToneMismatch
     )
 }
@@ -267,6 +265,7 @@ pub fn raise_with_brief(
             support: witnesses.iter().map(Placed::support).collect(),
             related: lead.scored.related,
             detail: lead.scored.detail.clone(),
+            decision: None,
         });
     }
     raise_tone_mismatches(document, results, calibrations, &tone_targets, &mut events);
@@ -383,6 +382,7 @@ fn raise_tone_mismatches(
                     .collect(),
                 related: None,
                 detail: Some(detail.clone()),
+                decision: None,
             });
         }
     }

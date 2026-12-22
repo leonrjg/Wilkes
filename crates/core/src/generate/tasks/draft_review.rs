@@ -1,5 +1,5 @@
 //! What a generator adds to a reading of a draft: saying an event in words, the
-//! reader's remark in the margin, a rewrite to try, and two judgements that are
+//! reader's remark in the margin, a rewrite to try, and a judgement that is
 //! answered from a closed set.
 
 use std::ops::ControlFlow;
@@ -151,14 +151,6 @@ pub enum Stance {
     Unrelated,
 }
 
-/// Whether a claim is borne out by what the writer has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Support {
-    Supported,
-    Contradicted,
-    NotCovered,
-}
-
 /// Ask for one of `answers`. The decode cannot leave the set, so an answer
 /// outside it is a broken generator and an error.
 fn choose<T: Copy>(
@@ -203,36 +195,6 @@ pub fn check_stance(
             ("agrees", Stance::Agrees),
             ("disagrees", Stance::Disagrees),
             ("unrelated", Stance::Unrelated),
-        ],
-    )
-}
-
-pub fn check_claim(
-    generator: &dyn Generator,
-    claim: &str,
-    passages: &[String],
-) -> anyhow::Result<Support> {
-    anyhow::ensure!(
-        !passages.is_empty(),
-        "no passage to check the claim against"
-    );
-    let sources = passages
-        .iter()
-        .map(|p| format!("- {}", truncate_chars(p.trim(), MAX_PASSAGE_CHARS)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    choose(
-        generator,
-        format!(
-            "Judge a claim only by the sources given. Is it supported by them, contradicted by \
-             them, or not covered?\n\nSources:\n{sources}\n\nClaim: {}\n\nAnswer with supported, \
-             contradicted or uncovered:",
-            claim.trim()
-        ),
-        &[
-            ("supported", Support::Supported),
-            ("contradicted", Support::Contradicted),
-            ("uncovered", Support::NotCovered),
         ],
     )
 }
@@ -288,18 +250,12 @@ mod tests {
 
     #[test]
     fn judgements_come_from_the_closed_set() {
-        let generator = MockGenerator::scripted(["disagrees", "uncovered", "perhaps"]);
+        let generator = MockGenerator::scripted(["disagrees", "perhaps"]);
         assert_eq!(
             check_stance(&generator, "Trams pay.", "Trams never pay.").unwrap(),
             Stance::Disagrees
         );
-        let passages = vec!["Nothing on it.".to_string()];
-        assert_eq!(
-            check_claim(&generator, "Trams pay.", &passages).unwrap(),
-            Support::NotCovered
-        );
         assert!(check_stance(&generator, "a", "b").is_err());
-        assert!(check_claim(&generator, "Trams pay.", &[]).is_err());
         assert!(matches!(
             &generator.requests()[0].constraint,
             Constraint::OneOf(answers) if answers.len() == 3

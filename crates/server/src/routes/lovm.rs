@@ -1,3 +1,4 @@
+use wilkes_core::lovm::decisions::Decision;
 use wilkes_core::lovm::types::{Badge, Brief, Lens};
 use wilkes_core::read::engines::remote::{HostRead, ReaderAddress};
 use wilkes_core::read::ReaderCatalogue;
@@ -139,12 +140,14 @@ pub(crate) enum LovmCommand {
         path: String,
         sentence: u64,
         badge: Badge,
+        decision: Option<String>,
         reason: String,
     },
     Restore {
         path: String,
         sentence: u64,
         badge: Badge,
+        decision: Option<String>,
     },
     SaveDraft {
         path: String,
@@ -173,6 +176,15 @@ pub(crate) enum LovmCommand {
         path: String,
         sentence: u64,
     },
+    Decisions {},
+    CheckDecision {
+        decision: Decision,
+    },
+    TryDecision {
+        path: String,
+        decision: Decision,
+    },
+    CancelTry {},
     Signals {},
     Validate {},
     CancelValidation {},
@@ -234,17 +246,19 @@ pub(crate) async fn lovm_handler(
             path,
             sentence,
             badge,
+            decision,
             reason,
         } => done(
-            ctx.lovm_dismiss(draft(&path)?, sentence, badge, Some(reason))
+            ctx.lovm_dismiss(draft(&path)?, sentence, badge, decision, Some(reason))
                 .await,
         ),
         LovmCommand::Restore {
             path,
             sentence,
             badge,
+            decision,
         } => done(
-            ctx.lovm_dismiss(draft(&path)?, sentence, badge, None)
+            ctx.lovm_dismiss(draft(&path)?, sentence, badge, decision, None)
                 .await,
         ),
         LovmCommand::SaveDraft { path, name } => {
@@ -271,6 +285,17 @@ pub(crate) async fn lovm_handler(
             path,
             sentence,
         } => done(ctx.lovm_retry(request_id, draft(&path)?, sentence).await),
+        LovmCommand::Decisions {} => reply(Ok(ctx.lovm_decisions().await)),
+        LovmCommand::CheckDecision { decision } => {
+            done(wilkes_api::context::AppContext::lovm_check_decision(&decision))
+        }
+        LovmCommand::TryDecision { path, decision } => {
+            reply(ctx.lovm_try_decision(draft(&path)?, decision).await)
+        }
+        LovmCommand::CancelTry {} => {
+            ctx.lovm_cancel_try();
+            done(Ok(()))
+        }
         LovmCommand::Signals {} => reply(ctx.lovm_signals().await.map_err(text)),
         LovmCommand::Validate {} => done(ctx.lovm_validate().await),
         LovmCommand::CancelValidation {} => {

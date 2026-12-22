@@ -22,7 +22,6 @@ use super::statistics::{
     is_hopeless, mean_and_spread, pooled, quantile, share, tier, within_documents, Estimate,
 };
 use super::types::{Brief, Metric, SignalReport, SignalStatus, SignalUnit, Tier};
-use crate::generate::tasks::draft_review::{check_claim, Support};
 use crate::read::is_cancelled;
 use crate::read::store::{read_json, write_json};
 
@@ -752,41 +751,6 @@ impl Validator<'_> {
         Ok(items)
     }
 
-    /// Each noted paragraph put to the generator with its own note, and with
-    /// another paragraph's.
-    fn claims(&self, items: &mut Vec<(f64, bool)>) -> anyhow::Result<()> {
-        let generator = self
-            .dependencies
-            .generator
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("no generator"))?;
-        for essay in &self.sets.essays {
-            for (index, note) in essay.notes.iter().enumerate() {
-                if self.cancel.is_cancelled() {
-                    return Err(crate::read::ReadCancelled.into());
-                }
-                let other = essay
-                    .notes
-                    .iter()
-                    .cycle()
-                    .skip(index + 1)
-                    .take(essay.notes.len())
-                    .find(|other| other.paragraph != note.paragraph);
-                let claim = &essay.paragraphs[note.paragraph];
-                for (source, unsupported) in [(Some(note), false), (other, true)] {
-                    let Some(source) = source else { continue };
-                    let verdict =
-                        check_claim(generator, claim, std::slice::from_ref(&source.text))?;
-                    items.push((
-                        f64::from(u8::from(verdict != Support::Supported)),
-                        unsupported,
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// The texts of a labelled set a signal is run on, none for those whose
     /// trial is not a run of the signal.
     fn labelled_texts(&self, set: LabelledSet) -> Vec<(Subject, Label)> {
@@ -803,7 +767,7 @@ impl Validator<'_> {
         };
         let essays = self.sets.essays.iter();
         match set {
-            LabelledSet::Coverage | LabelledSet::Claims => Vec::new(),
+            LabelledSet::Coverage => Vec::new(),
             LabelledSet::References => self
                 .sets
                 .references
@@ -866,7 +830,6 @@ impl Validator<'_> {
                         .map(|n| n.text.clone())
                         .chain(host.unused_notes.iter().cloned())
                         .collect();
-                    subject.brief.outline = all.clone();
                     subject.brief.notes = all;
                     let used = host.notes.len();
                     (subject, Label::Notes { used })
@@ -949,10 +912,8 @@ impl Validator<'_> {
         set: LabelledSet,
     ) -> anyhow::Result<Vec<(f64, bool)>> {
         let mut items = Vec::new();
-        match set {
-            LabelledSet::Coverage => self.coverage(&mut items)?,
-            LabelledSet::Claims => self.claims(&mut items)?,
-            _ => {}
+        if set == LabelledSet::Coverage {
+            self.coverage(&mut items)?;
         }
         for (subject, label) in self.labelled_texts(set) {
             let scores = self.scores(signal, &subject)?;
@@ -963,7 +924,7 @@ impl Validator<'_> {
                 }
                 Label::Notes { used } => {
                     items.extend(scores.iter().filter_map(|(unit, score)| match unit {
-                        Unit::Note(index) | Unit::Outline(index) => Some((*score, *index >= used)),
+                        Unit::Note(index) => Some((*score, *index >= used)),
                         _ => None,
                     }))
                 }

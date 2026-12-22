@@ -122,6 +122,7 @@ pub use self::exports::*;
 use self::files::*;
 pub use self::generation::*;
 pub use self::indexing::*;
+pub use self::lovm::TriedDecision;
 pub(crate) use self::managed::*;
 use self::metadata::*;
 pub use self::search::*;
@@ -272,9 +273,8 @@ impl AppContext {
             reader: PLMutex::new(None),
             reader_load_lock: tokio::sync::Mutex::new(()),
             reader_epoch: AtomicU64::new(0),
-            verifier: PLMutex::new(None),
-            verifier_load_lock: tokio::sync::Mutex::new(()),
-            verifier_epoch: AtomicU64::new(0),
+            verifier: Default::default(),
+            decider: Default::default(),
             style_embedder: PLMutex::new(None),
             lovm: lovm::LovmRuntime::default(),
             generator: PLMutex::new(None),

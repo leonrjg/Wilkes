@@ -10,6 +10,7 @@ rolled back. Where `mlx-lm` is installed the same tests run on the MLX engine.
 
 import importlib.util
 import json
+import math
 import os
 import queue
 import subprocess
@@ -333,16 +334,26 @@ class SharedReaderTests:
         parts = text.split()
         return [len(" ".join(parts[:count])) for count in words]
 
-    def test_a_judgement_is_the_odds_between_two_answers_where_it_is_asked(self):
+    def odds(self, reader, items):
+        """How much likelier "ice" is than "stop", per item and place."""
+        return [[ice - stop for ice, stop in places]
+                for places in reader.judgements(items, ["ice", "stop"])]
+
+    def test_a_judgement_weighs_the_answers_where_it_is_asked(self):
         places = self.places_of(TEXT, 3, 40, 300, 400)
         for _, reader in self.each():
             ids, _ = reader.encode(TEXT)
             rows = reader.whole(ids[1:])
             ice, stop = (reader.tokenizer(w)["input_ids"][0] for w in ("ice", "stop"))
-            (odds,) = reader.judgements([{"text": TEXT, "places": places}], ("ice", "stop"))
+            (odds,) = self.odds(reader, [{"text": TEXT, "places": places}])
             for count, value in zip((3, 40, 300, 400), odds, strict=True):
                 expected = float(rows[count - 1][ice] - rows[count - 1][stop])
                 self.assertAlmostEqual(value, expected, places=self.places)
+            (three,) = reader.judgements(
+                [{"text": TEXT, "places": places}], ["ice", "stop", "cost"])
+            for value, chances in zip(odds, three, strict=True):
+                self.assertAlmostEqual(sum(math.exp(chance) for chance in chances), 1.0)
+                self.assertAlmostEqual(chances[0] - chances[1], value, places=self.places)
 
     def test_a_text_judged_before_is_read_on_from_where_it_differs(self):
         head = " ".join(TEXT.split()[:300])
@@ -352,20 +363,39 @@ class SharedReaderTests:
             for text, count in texts:
                 reader.checkpoints.clear()
                 item = {"text": text, "places": self.places_of(text, count)}
-                alone += reader.judgements([item], ("ice", "stop"))
+                alone += self.odds(reader, [item])
             reader.checkpoints.clear()
-            reader.judgements([{"text": TEXT, "places": self.places_of(TEXT, 400)}], ("ice", "stop"))
+            self.odds(reader, [{"text": TEXT, "places": self.places_of(TEXT, 400)}])
             for (text, count), before in zip(texts[1:], alone[1:], strict=True):
                 item = {"text": text, "places": self.places_of(text, count)}
                 with mock.patch.object(reader, "step_at", wraps=reader.step_at) as step:
-                    (after,) = reader.judgements([item], ("ice", "stop"))
+                    (after,) = self.odds(reader, [item])
                 self.assertLess(sum(len(call.args[0]) for call in step.call_args_list), 100)
                 self.assertAlmostEqual(after[0], before[0], places=self.places)
 
+    def test_texts_that_share_a_start_are_read_on_from_the_point_they_name(self):
+        head = " ".join(TEXT.split()[:300])
+        texts = [f"{head} {end}" for end in ("ice stop", "cost ice", "stop cost")]
+        for _, reader in self.each():
+            alone = []
+            for text in texts:
+                reader.checkpoints.clear()
+                alone += self.odds(reader, [{"text": text, "places": [len(text)]}])
+            reader.checkpoints.clear()
+            items = [{"text": text, "places": [len(text)], "shared": [len(head)]} for text in texts]
+            with mock.patch.object(reader, "step_at", wraps=reader.step_at) as step:
+                together = self.odds(reader, items)
+            # The shared start once, and two words of each text.
+            ids, _ = reader.encode(texts[0])
+            self.assertEqual(
+                sum(len(call.args[0]) for call in step.call_args_list), len(ids) - 1 + 2 * 2)
+            for a, b in zip(sum(alone, []), sum(together, []), strict=True):
+                self.assertAlmostEqual(a, b, places=self.places)
+
     def test_a_judgement_that_cannot_be_read_off_is_an_error(self):
         for _, reader in self.each():
-            for places, answers in (([4], ("ice", "stop")), ([], ("ice", "stop")),
-                                    ([19, 11], ("ice", "stop")), ([11], ("ice", "ice stop"))):
+            for places, answers in (([4], ["ice", "stop"]), ([], ["ice", "stop"]), ([11], ["ice"]),
+                                    ([19, 11], ["ice", "stop"]), ([11], ["ice", "ice stop"])):
                 with self.assertRaises(ValueError):
                     reader.judgements(
                         [{"text": "the harbour freezes", "places": places}], answers)
@@ -386,7 +416,7 @@ class SharedReaderTests:
             with mock.patch.object(reader, "step_at", side_effect=stop) as step:
                 with self.assertRaises(self.reading.Cancelled):
                     reader.judgements(
-                        [{"text": TEXT, "places": self.places_of(TEXT, 400)}], ("ice", "stop"))
+                        [{"text": TEXT, "places": self.places_of(TEXT, 400)}], ["ice", "stop"])
             self.assertEqual(step.call_count, 1)
             token.end()
 
