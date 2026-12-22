@@ -134,6 +134,44 @@ rerun the failed jobs for the same tag. Do not move an existing version tag to a
 different commit. Rerun manual builds through **Build**, rather than inventing an
 independent Docker publication path.
 
+## Checking the upgrade from the previous release
+
+Before tagging, see what the new version does to data the last release wrote:
+
+```sh
+just upgrade-check
+```
+
+It needs `uv` and the Rust toolchain. It builds the servers of the last release and of `HEAD` (uncommitted changes are not
+seen; `--old` and `--new` name other versions) and keeps them, so each version is
+built once. The last release then creates two workspaces with documents, tags, a
+smart collection, bookmarks, searches and a semantic index, and gives each setting
+it can a value that is not its default. The check reads that data out
+through the API and from the databases, opens the same folder with the new version,
+and reads it out again. Restarting the last release on its own data first shows what
+any restart changes, and that is left out. Finally the last release opens the
+upgraded folder, to tell whether a user can go back.
+
+`just upgrade-check --state DIR` starts from a copy of a real data folder, which it
+only reads: the servers can write only to the run's own folder and reach no network.
+The report then leaves values out. Give the folder's own version as `--old` if it is
+not the last release. macOS only.
+
+The report lists findings; it never fails the release. It is written to the run's
+folder, named on the last line. Evaluate each finding that is not an addition in
+`docs/upgrades/<new version>.toml`, and run the check again to see it there:
+
+```toml
+[[finding]]
+id = "settings: body.example removed"
+verdict = "document"  # expected, document (tell users in CHANGELOG.md) or fix
+reason = "What a user notices, and why that is acceptable or not."
+```
+
+It does not cover the desktop window's own storage, Python environments, downloaded
+models or catalogues, nor features that need a language model. The check itself
+failing to run (exit status 2) says nothing about the new version.
+
 ## Local checks
 
 ```sh

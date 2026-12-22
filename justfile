@@ -60,6 +60,11 @@ server-build:
 ui-build: ui-install
     npm --prefix ui run build
 
+# Open the last release's data with this version and report what changed (docs/releasing.md).
+# `just upgrade-check --state DIR` starts from a copy of a real data folder instead.
+upgrade-check *args:
+    uv run --no-project --python '>=3.11' scripts/release_upgrade_check.py {{args}}
+
 # Build the Docker image
 docker-build:
     docker build -t wilkes-server .

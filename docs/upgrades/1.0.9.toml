@@ -1,0 +1,16 @@
+# What scripts/release_upgrade_check.py finds from 1.0.1 to 1.0.9, evaluated.
+
+[[finding]]
+id = "settings: body.bookmarks_dock removed"
+verdict = "document"
+reason = "Removed on purpose (fbdd2e8): bookmarks, topics and citations always dock on the right. Older settings files still load; a bookmarks pane kept on the left moves."
+
+[[finding]]
+id = "databases: workspaces/*/file_metadata.db.meta.schema_version changed"
+verdict = "expected"
+reason = "The metadata cache's own migration, 6 to 9. Its rows are kept."
+
+[[finding]]
+id = "rollback: fails: research database schema # is newer than this app supports"
+verdict = "document"
+reason = "1.0.1 refuses the upgraded research.db rather than damage it, and cannot list files, tags or bookmarks, or search, until 1.0.9 or a backup of the data folder is back."
