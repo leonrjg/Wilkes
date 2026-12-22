@@ -8,6 +8,7 @@ vi.mock("../services", () => ({
   api: {
     summarizeDocument: vi.fn().mockResolvedValue(undefined),
     onGenerationStream: vi.fn(),
+    cancelGenerationStream: vi.fn(async () => {}),
     writeClipboard: vi.fn().mockResolvedValue(undefined),
   },
 }));

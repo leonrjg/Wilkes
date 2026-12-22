@@ -70,20 +70,27 @@ export function Finding({ assistant, event, signals, leading = false }: {
   /** The one the mark was given for, which the card already names. */
   leading?: boolean;
 }) {
-  const { session, snapshot, canWrite } = assistant;
+  const { session, snapshot, settings, canWrite } = assistant;
   const [open, setOpen] = useState(false);
+  const [asked, setAsked] = useState(false);
+  const reviewed = event.kind === "unsound" && settings.explainer !== null;
   const start = useCallback(
     (requestId: string) => session.inOrder(() => api.lovmExplain(requestId, session.path, event.id)),
     [session, event.id],
   );
   const { phase, retry } = useGenerationStream({
-    enabled: open && canWrite,
+    enabled: asked && (canWrite || reviewed),
     requestKey: event.id,
     task: "event_explanation",
     start,
   });
   const detail = detailOf(event);
   const finding = findingOf(event, snapshot.doc.sliceString(event.span.start, event.span.end));
+  const toggle = () => {
+    // Folded away unfinished, it is stopped; finished, it is kept to unfold.
+    setAsked(!open || phase.kind === "done");
+    setOpen(!open);
+  };
 
   return (
     <li className="space-y-1">
@@ -99,7 +106,7 @@ export function Finding({ assistant, event, signals, leading = false }: {
         type="button"
         aria-expanded={open}
         aria-label={`Why: ${finding}`}
-        onClick={() => setOpen((shown) => !shown)}
+        onClick={toggle}
         className="inline-flex items-center gap-1 text-[var(--text-dim)] hover:text-[var(--text-main)]"
       >
         <ChevronRight size={10} aria-hidden="true" className={open ? "rotate-90" : ""} />
@@ -107,7 +114,15 @@ export function Finding({ assistant, event, signals, leading = false }: {
       </button>
       {open && (
         <div className="space-y-1.5 border-l border-[var(--border-strong)] pl-2">
-          <Streamed phase={phase} retry={retry} waiting="Putting it into words…" failed="No explanation" />
+          <Streamed
+            phase={phase}
+            retry={retry}
+            waiting={reviewed ? "Reading it against the rest of the text…" : "Putting it into words…"}
+            failed="No explanation"
+          />
+          {reviewed && phase.kind !== "absent" && phase.kind !== "failed" && (
+            <p className="text-[10px] text-[var(--text-dim)]">A step is a sentence, counted from the start of the draft.</p>
+          )}
           <Evidence event={event} signals={signals} />
         </div>
       )}

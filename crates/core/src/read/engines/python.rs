@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use super::dispatch::readers_dir;
 use crate::models::hf_hub::is_model_cached;
 use crate::models::progress::ProgressTx;
+use crate::read::explain::ReviewFormat;
 use crate::read::verify::StepFormat;
 use crate::read::worker::{submit, ReadTarget, WorkerReader};
 use crate::read::{
@@ -267,12 +268,75 @@ pub(super) fn step_format(model_id: &str) -> Option<&'static StepFormat> {
         .map(|verifier| &verifier.format)
 }
 
+struct ExplainerInfo {
+    model: ModelInfo,
+    /// See [`crate::read::ReadRequest::quantise`].
+    quantise: Option<u8>,
+    format: ReviewFormat,
+}
+
+/// GPRM's authors describe the format (arXiv 2611.20755) and have not published
+/// the wording, which is ours but for the names of the parts and the verdicts.
+/// Their fourth part, on whether the step serves the problem, is asked for and
+/// not waited for: a text sets no problem to serve.
+const GPRM_FORMAT: ReviewFormat = ReviewFormat {
+    opening: "<|im_start|>user\n\
+You are a process reward model. Evaluate whether the current step is correct, using the problem, \
+the earlier steps with their judgments, and the later steps.\n\n\
+Problem:\n\
+Is every statement in this text true, and does each one follow from the ones before it?\n\n\
+History:\n",
+    after_earlier: " → [CORRECT]",
+    before_current: "\n\nCurrent step:\n",
+    before_later: "\n\nFuture steps:\n",
+    none: "None",
+    closing: "\n\n\
+Analyze the current step along four dimensions: Look-back (consistency with the earlier steps), \
+Look-ahead (whether the later steps support it), Self-check (its own logical and computational \
+validity), and Problem-alignment (whether it serves the problem). End with your final judgment: \
+[CORRECT] or [INCORRECT].<|im_end|>\n\
+<|im_start|>assistant\n",
+    parts: &["[Look-back]", "[Look-ahead]", "[Self-check]"],
+    before_verdict: "\n\nFinal judgment: [",
+    holds: "CORRECT",
+    fails: "INCORRECT",
+};
+
+/// Models that say why a step does not hold, see [`crate::read::explain`].
+const EXPLAINERS: &[ExplainerInfo] = &[ExplainerInfo {
+    model: ModelInfo {
+        engine: ReaderEngine::Mlx,
+        model_id: "skylenage-ai/GPRM-4B",
+        display_name: "GPRM 4B, 4-bit",
+        description: "Says in a paragraph what is wrong with a sentence",
+        layers: 36,
+        attention: Attention::Unread,
+        context_length: 262_144,
+        size_bytes: 8_061_134_110,
+        weight_bytes: 2_262_920_192,
+        quantised_from: None,
+        is_recommended: false,
+    },
+    // Half the wait of 8 bits, and no worse on 14 known errors in six texts.
+    quantise: Some(4),
+    format: GPRM_FORMAT,
+}];
+
+pub(super) fn review_format(model_id: &str) -> Option<&'static ReviewFormat> {
+    EXPLAINERS
+        .iter()
+        .find(|explainer| explainer.model.model_id == model_id)
+        .map(|explainer| &explainer.format)
+}
+
 /// What `model_id` is quantised to as `engine` loads it.
 fn quantised_to(engine: ReaderEngine, model_id: &str) -> Option<u8> {
-    VERIFIERS
-        .iter()
-        .find(|v| v.model.engine == engine && v.model.model_id == model_id)
-        .and_then(|verifier| verifier.quantise)
+    let verifiers = VERIFIERS.iter().map(|v| (&v.model, v.quantise));
+    let explainers = EXPLAINERS.iter().map(|e| (&e.model, e.quantise));
+    verifiers
+        .chain(explainers)
+        .find(|(model, _)| model.engine == engine && model.model_id == model_id)
+        .and_then(|(_, quantise)| quantise)
 }
 
 impl ModelInfo {
@@ -345,6 +409,13 @@ pub(super) fn list_verifiers(
     paths: &WorkerPaths,
 ) -> anyhow::Result<Vec<ReaderCapability>> {
     list(engine, paths, VERIFIERS.iter().map(|verifier| &verifier.model))
+}
+
+pub(super) fn list_explainers(
+    engine: ReaderEngine,
+    paths: &WorkerPaths,
+) -> anyhow::Result<Vec<ReaderCapability>> {
+    list(engine, paths, EXPLAINERS.iter().map(|explainer| &explainer.model))
 }
 
 fn list(
@@ -528,6 +599,26 @@ mod tests {
                     .all(|v| v.format == *format));
             }
             assert!(readers.iter().all(|r| step_format(&r.model_id).is_none()));
+        }
+    }
+
+    #[test]
+    fn an_explainer_is_neither_a_reader_nor_a_verifier() {
+        let dir = tempdir().unwrap();
+        let paths = paths(dir.path());
+        let explainers = list_explainers(ReaderEngine::Mlx, &paths).unwrap();
+        assert!(!explainers.is_empty());
+        let mut others = list_models(ReaderEngine::Mlx, &paths).unwrap();
+        others.extend(list_verifiers(ReaderEngine::Mlx, &paths).unwrap());
+        assert!(others.iter().all(|r| review_format(&r.model_id).is_none()));
+        for explainer in &explainers {
+            assert!(others.iter().all(|r| r.model_id != explainer.model_id));
+            assert!(explainer.resident_bytes.is_some_and(|bytes| bytes > 0));
+            assert!(explainer.resident_bytes <= explainer.size_bytes);
+            // Its verdicts are told apart by their first token, which a
+            // shared bracket would make one.
+            let format = review_format(&explainer.model_id).unwrap();
+            assert_ne!(format.holds.chars().next(), format.fails.chars().next());
         }
     }
 

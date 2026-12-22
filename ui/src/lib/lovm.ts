@@ -55,6 +55,8 @@ export interface ReaderCatalogue {
   models: ReaderCapability[];
   /** The models that check a text step by step, on every one of them too. */
   verifiers: ReaderCapability[];
+  /** The models that say why a sentence does not hold. */
+  explainers: ReaderCapability[];
   /** The feature dictionaries whose files are there, by id. */
   dictionaries: string[];
 }
@@ -83,7 +85,8 @@ export interface StyleEmbedder {
   dimension: number;
 }
 
-/** A model that checks a draft step by step. */
+/** A model beside the reader that checks a draft step by step, or explains
+ *  what that finds. */
 export interface Verifier {
   engine: ReaderEngine;
   model: string;
@@ -97,6 +100,8 @@ export interface LovmSettings {
   style_embedder: StyleEmbedder | null;
   /** The second reader slot. Runs on the reader's engine. */
   verifier: Verifier | null;
+  /** The model that says why a sentence the verifier doubts does not hold. */
+  explainer: Verifier | null;
   /** The feature dictionary in use, by id. */
   dictionary: string | null;
   /** The writer's earlier documents. */

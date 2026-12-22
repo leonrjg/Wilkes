@@ -422,6 +422,10 @@ pub fn api_router(state: Arc<AppState>, token: ApiToken) -> Router {
             post(summarize_search_results_handler),
         )
         .route(
+            "/api/generation/stream/{request_id}",
+            delete(cancel_generation_stream_handler),
+        )
+        .route(
             "/api/completion/{completion_id}",
             post(request_completion_handler).delete(cancel_completion_handler),
         )

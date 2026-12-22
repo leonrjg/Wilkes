@@ -63,6 +63,10 @@ pub struct LovmSettings {
     /// The second reader slot: the model that judges a draft step by step. It
     /// loads beside the reader, so it runs on the same engine.
     pub verifier: Option<ReaderAddress>,
+    /// The model that says why a sentence the verifier doubts does not hold,
+    /// beside the reader as well. Without one, the language model explains
+    /// those marks as it does the others.
+    pub explainer: Option<ReaderAddress>,
     /// The feature dictionary in use, by catalogue id.
     pub dictionary: Option<String>,
     /// The writer's earlier documents.

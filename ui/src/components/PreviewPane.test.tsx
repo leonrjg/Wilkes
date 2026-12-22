@@ -80,6 +80,7 @@ vi.mock("../services", () => ({
     explainRelatedDocument: vi.fn(() => Promise.resolve()),
     summarizeDocument: vi.fn(() => Promise.resolve()),
     onGenerationStream: vi.fn(() => Promise.resolve(vi.fn())),
+    cancelGenerationStream: vi.fn(async () => {}),
     listFiles: vi.fn(() => Promise.resolve({ files: [], omitted: [] })),
     preview: vi.fn(() => Promise.resolve({
       Text: {

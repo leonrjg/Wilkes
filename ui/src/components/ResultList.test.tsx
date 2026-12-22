@@ -75,6 +75,7 @@ vi.mock("../services", () => ({
     updateSettings: mockUpdateSettings,
     summarizeSearchResults: mockSummarizeSearchResults,
     onGenerationStream: mockOnGenerationStream,
+    cancelGenerationStream: vi.fn(async () => {}),
     readingOrder: mockReadingOrder,
   },
   source: {

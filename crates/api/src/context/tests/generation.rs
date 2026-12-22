@@ -215,3 +215,41 @@ async fn unloading_supersedes_a_generation_load_already_in_flight() {
     assert_eq!(load.await.unwrap().unwrap(), GeneratorLoad::Superseded);
     assert!(ctx.generator.lock().is_none());
 }
+
+/// A stream nobody reads any more ends, says nothing further, and leaves the
+/// next one alone.
+#[tokio::test]
+async fn a_cancelled_stream_stops_the_decode_and_goes_quiet() {
+    let dir = tempdir().unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let ctx = generation_ctx(dir.path(), Arc::clone(&events));
+    enable_generation(&ctx, "mock-generator").await;
+    let run = |id: &str, stopped_after: usize| {
+        *ctx.generator.lock() = Some(Arc::new(MockGenerator::scripted(["One two three."])));
+        let (own, stopping) = (id.to_string(), Arc::clone(&ctx));
+        let task = GenerationTask::EventExplanation;
+        Arc::clone(&ctx).run_generation_stream(id.to_string(), task, move |_, generator, sink| {
+            let request = wilkes_core::generate::GenerationRequest {
+                system: None,
+                prompt: "p".into(),
+                max_tokens: None,
+                constraint: wilkes_core::generate::Constraint::Text { stop: vec![] },
+                sampling: Default::default(),
+            };
+            let mut said = 0;
+            let generated = generator.generate_stream(request, &mut |delta| {
+                if said == stopped_after {
+                    stopping.cancel_generation_stream(&own);
+                }
+                said += 1;
+                sink(delta)
+            })?;
+            anyhow::ensure!(generated.is_complete(), "stopped at {said}");
+            Ok(generated)
+        })
+    };
+    assert_eq!(run("one", 1).await.unwrap_err(), "stopped at 2");
+    assert_eq!(events.lock().unwrap().len(), 1, "only what came before the cancel");
+    assert!(ctx.generation_streams.lock().is_empty());
+    run("one", usize::MAX).await.unwrap();
+}

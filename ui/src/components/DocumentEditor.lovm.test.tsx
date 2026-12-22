@@ -25,6 +25,7 @@ vi.mock("../services", () => ({
     updateSettings: vi.fn(),
     resolveAssetUrl: vi.fn((path: string) => path),
     onGenerationStream: vi.fn(),
+    cancelGenerationStream: vi.fn(),
     onLovmAnalysis: vi.fn(),
     lovmOpen: vi.fn(),
     lovmEdit: vi.fn(),
@@ -52,7 +53,7 @@ const mocked = vi.mocked(api);
 const PATH = "/library/draft.md";
 const SENTENCES = ["😀 One thing.", "Two things.", "Three things."];
 const TEXT = SENTENCES.join(" ");
-const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, verifier: null, dictionary: null, baseline: [] };
+const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, verifier: null, explainer: null, dictionary: null, baseline: [] };
 const FLAGS = {
   0: { badge: "filler" as const },
   1: { badge: "stumble" as const, kind: "surprisal_spike" as const },
@@ -210,6 +211,34 @@ describe("the draft reader in the document editor", () => {
     expect(panel()).toHaveTextContent("Nobody told▍");
     await emit({ phase: "completed", request_id: id, task: "event_explanation", text: "Nobody told me what it is." });
     expect(panel()).toHaveTextContent("Nobody told me what it is.");
+  });
+
+  it("has a doubted sentence explained without a language model, and keeps the answer", async () => {
+    await mount({ settings: { ...LOVM, explainer: { engine: "mlx", model: "org/explainer" } }, generation: false });
+    await analyse(analysisOf(TEXT, SENTENCES, { 1: { badge: "unsound", kind: "unsound", tentative: true } }));
+    await clickBadge(0);
+    const why = () => within(panel()).getByRole("button", { name: /^Why: / });
+    await act(async () => fireEvent.click(why()));
+    expect(panel()).toHaveTextContent("Reading it against the rest of the text…");
+    // Folded away before it is done, it is stopped.
+    await act(async () => fireEvent.click(why()));
+    expect(mocked.cancelGenerationStream).toHaveBeenCalledExactlyOnceWith(mocked.lovmExplain.mock.calls[0][0]);
+
+    await act(async () => fireEvent.click(why()));
+    const [id] = mocked.lovmExplain.mock.calls[1];
+    await emit({ phase: "completed", request_id: id, task: "event_explanation", text: "It is the other way round." });
+    await act(async () => fireEvent.click(why()));
+    await act(async () => fireEvent.click(why()));
+    expect(panel()).toHaveTextContent("It is the other way round.");
+    expect(mocked.lovmExplain).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks nothing to explain the other marks without a language model", async () => {
+    await mount({ settings: { ...LOVM, explainer: { engine: "mlx", model: "org/explainer" } }, generation: false });
+    await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
+    await clickBadge(1);
+    await act(async () => fireEvent.click(within(panel()).getByRole("button", { name: /^Why: / })));
+    expect(mocked.lovmExplain).not.toHaveBeenCalled();
   });
 
   it("says what the reader holds at the caret only once asked", async () => {

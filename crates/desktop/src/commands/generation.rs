@@ -84,6 +84,11 @@ pub(crate) async fn request_completion(
 }
 
 #[tauri::command]
+pub(crate) fn cancel_generation_stream(request_id: String, window: tauri::Window) {
+    window_context(&window).cancel_generation_stream(&request_id);
+}
+
+#[tauri::command]
 pub(crate) fn cancel_completion(completion_id: String, window: tauri::Window) {
     window_context(&window).cancel_completion(&completion_id);
 }

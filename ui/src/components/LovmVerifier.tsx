@@ -40,7 +40,7 @@ export default function LovmVerifier({ settings, engine, remote, ready, catalogu
   return (
     <section className="flex flex-col gap-2">
       <p className="px-1 text-[10px] text-[var(--text-dim)]">
-        Marks sentences that do not seem to hold, or to follow from the ones before. It cannot say why, and is often wrong.
+        Marks sentences that do not seem to hold, or to follow from the ones before. It is often wrong.
       </p>
       <ModelCatalog
         title="Reasoning checker"

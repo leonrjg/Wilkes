@@ -688,6 +688,7 @@ pub fn run() {
             summarize_search_results,
             request_completion,
             cancel_completion,
+            cancel_generation_stream,
             completion_feedback,
             get_session_steering,
             reset_session_steering,

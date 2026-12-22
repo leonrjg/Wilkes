@@ -20,8 +20,9 @@ from .protocol import (
 from .reading import Cancelled, Reader, cancel_token, load_reader, span_tokens
 
 
-#: The reader, and the verifier beside it: a draft is put to one after the other.
-@lru_cache(maxsize=2)
+#: The reader, the verifier a draft is put to after it, and the model that
+#: explains what the verifier doubts.
+@lru_cache(maxsize=3)
 def get_reader(
     engine: str, model_id: str, device: str, ignore_repo_code: bool, quantise: Optional[int]
 ) -> Reader:

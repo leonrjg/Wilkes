@@ -26,6 +26,14 @@ pub struct Sentence {
     pub key: String,
 }
 
+impl Sentence {
+    /// The sentence as a model is given it as one step of an argument: where
+    /// the draft is wrapped says nothing about it.
+    pub fn on_one_line(&self) -> String {
+        self.text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paragraph {
     pub id: u64,

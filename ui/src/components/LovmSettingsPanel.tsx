@@ -9,6 +9,7 @@ import { useReaderStore } from "../stores/useReaderStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { fileName } from "./DocumentEntryRow";
 import { Disclosure } from "./LovmDisclosure";
+import LovmExplainer from "./LovmExplainer";
 import LovmReader, { useReaderInstall, type ReaderInstall } from "./LovmReader";
 import LovmSignals, { LovmMeasure } from "./LovmSignals";
 import LovmStyleEmbedder from "./LovmStyleEmbedder";
@@ -77,7 +78,7 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
   // What is available depends on every model chosen here, so any of them
   // changing reads it all again.
   const configuration = JSON.stringify([
-    lovm.enabled, reader.enabled, reader.engine, reader.model, lovm.style_embedder, lovm.verifier, lovm.dictionary,
+    lovm.enabled, reader.enabled, reader.engine, reader.model, lovm.style_embedder, lovm.verifier, lovm.explainer, lovm.dictionary,
   ]);
   useEffect(() => {
     if (!visible) return;
@@ -199,6 +200,16 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
             install={install}
             onChange={patchLovm}
           />
+          {lovm.verifier && (
+            <LovmExplainer
+              settings={lovm}
+              engine={reader.engine}
+              remote={settings.remote_reading?.enabled ?? false}
+              catalogue={catalogue}
+              install={install}
+              onChange={patchLovm}
+            />
+          )}
         </Disclosure>
         <Disclosure title="Voice" summary={lovm.style_embedder?.model ?? "Off"}>
           <LovmStyleEmbedder api={api} selected={lovm.style_embedder} revision={shownAs} onChange={patchLovm} />

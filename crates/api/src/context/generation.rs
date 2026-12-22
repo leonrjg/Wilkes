@@ -526,8 +526,7 @@ impl AppContext {
         *self.generator.lock() = None;
         self.kill_generation_worker();
     }
-    /// One lifecycle and event contract for every user-facing token stream.
-    /// Task closures own input preparation, prompts, and verification.
+    /// Stream a task to the interface from the language model.
     pub(super) async fn run_generation_stream<F>(
         self: Arc<Self>,
         request_id: String,
@@ -543,24 +542,59 @@ impl AppContext {
             + Send
             + 'static,
     {
+        let ctx = Arc::clone(&self);
+        let generator = async move {
+            if !ctx.is_generation_ready().await {
+                return Err("Generation is not available".to_string());
+            }
+            let generator = ctx.generator.lock().clone();
+            generator.ok_or_else(|| "Generation model unavailable".to_string())
+        };
+        let ctx = Arc::clone(&self);
+        self.stream_text(request_id, task, generator, move |generator, say, cancel| {
+            let generated = generate(ctx, generator, &mut |delta| {
+                if cancel.is_cancelled() {
+                    return std::ops::ControlFlow::Break(());
+                }
+                say(delta);
+                std::ops::ControlFlow::Continue(())
+            })?;
+            Ok(generated.text)
+        })
+        .await
+    }
+    /// One lifecycle and event contract for every user-facing token stream,
+    /// whichever model writes it. `model` is made ready first; `write` then has
+    /// it write, saying each piece as it comes, and returns the whole. Task
+    /// closures own input preparation, prompts, and verification.
+    pub(super) async fn stream_text<M, F>(
+        self: Arc<Self>,
+        request_id: String,
+        task: GenerationTask,
+        model: impl std::future::Future<Output = Result<M, String>>,
+        write: F,
+    ) -> Result<(), String>
+    where
+        M: Send + 'static,
+        F: FnOnce(M, &mut dyn FnMut(&str), &CancellationToken) -> anyhow::Result<String>
+            + Send
+            + 'static,
+    {
+        let cancel = CancellationToken::new();
         let result: Result<String, String> = async {
             if request_id.trim().is_empty() || request_id.len() > 128 {
                 return Err("Invalid generation request id".to_string());
             }
-            if !self.is_generation_ready().await {
-                return Err("Generation is not available".to_string());
-            }
-            let generator = self
-                .generator
+            self.generation_streams
                 .lock()
-                .clone()
-                .ok_or_else(|| "Generation model unavailable".to_string())?;
+                .insert(request_id.clone(), cancel.clone());
+            let model = model.await?;
 
             let events = Arc::clone(&self.events);
             let delta_request_id = request_id.clone();
-            let ctx = Arc::clone(&self);
-            let generated = tokio::task::spawn_blocking(move || {
-                generate(ctx, generator, &mut |delta| {
+            let cancel = cancel.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut say = |delta: &str| {
                     events.emit(
                         "generation-stream",
                         serde_json::to_value(GenerationStreamEvent::Delta {
@@ -570,15 +604,16 @@ impl AppContext {
                         })
                         .unwrap_or_default(),
                     );
-                    std::ops::ControlFlow::Continue(())
-                })
+                };
+                write(model, &mut say, &cancel)
             })
             .await
             .map_err(|e| format!("Generation task panicked: {e}"))?
-            .map_err(|e| format!("{e:#}"))?;
-            Ok(generated.text)
+            .map_err(|e| format!("{e:#}"))
         }
         .await;
+        // Ids are the interface's, and unique to a request.
+        self.generation_streams.lock().remove(&request_id);
 
         match result {
             Ok(text) => {
@@ -593,6 +628,10 @@ impl AppContext {
                 );
                 Ok(())
             }
+            Err(error) if cancel.is_cancelled() => {
+                info!("Generation stream {request_id} was cancelled: {error}");
+                Err(error)
+            }
             Err(error) => {
                 warn!("Generation stream {request_id} failed: {error}");
                 self.events.emit(
@@ -606,6 +645,13 @@ impl AppContext {
                 );
                 Err(error)
             }
+        }
+    }
+    /// Stop a stream nobody is reading any more. What writes it ends at its
+    /// next token, and nothing more is said of the request.
+    pub fn cancel_generation_stream(&self, request_id: &str) {
+        if let Some(cancel) = self.generation_streams.lock().remove(request_id) {
+            cancel.cancel();
         }
     }
     /// Stream a one-sentence explanation of why `related_path` is related to

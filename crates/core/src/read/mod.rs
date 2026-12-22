@@ -8,6 +8,7 @@
 
 pub mod dictionaries;
 pub mod engines;
+pub mod explain;
 pub(crate) mod store;
 pub mod verify;
 pub mod worker;
@@ -118,6 +119,10 @@ pub struct ReaderCatalogue {
     /// host whose Wilkes is older than they are.
     #[serde(default)]
     pub verifiers: Vec<ReaderCapability>,
+    /// The models that say why a step does not hold, see [`explain`]. As the
+    /// verifiers, there may be none.
+    #[serde(default)]
+    pub explainers: Vec<ReaderCapability>,
     /// The feature dictionaries whose files are there, by catalogue id.
     pub dictionaries: Vec<String>,
 }

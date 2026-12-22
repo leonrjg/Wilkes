@@ -36,4 +36,35 @@ At 4 bits it lost a sound doubt and gained two unsound ones; at 8 bits it agreed
 ## 4. Known faults
 
 - It doubts fragments, and sometimes what follows them. "Dear Scott," is a sentence to the splitter, and "He et al." is cut off from the rest of its sentence. These are not patched with rules about wording.
-- It cannot say why. Explaining a mark is the language model's part, on request.
+- It cannot say why. Section 5 describes what does.
+
+## 5. Why a sentence does not hold
+
+"Why" on a "Doesn't hold" mark is answered by a third model, where one is chosen. Without one, the language model answers, as for every other mark.
+
+- **Model**: `skylenage-ai/GPRM-4B` (MIT), a process reward model that writes. It is on MLX only, where its weights are quantised on loading.
+- **Slot**: `lovm.explainer`, an engine and a model, chosen under Settings › LOVM › Reasoning once a checker is. It shares the reading worker, so it has to be on the reader's engine. It is downloaded when chosen, and takes memory only from the first question until the worker is idle long enough to end.
+- **Operations**: no new ones. It goes on with a text to the end of a line (`expectations`), and its verdict is read off as odds (`judgements`). See `crates/core/src/read/explain.rs`.
+- **Catalogue entry** (`EXPLAINERS` in `crates/core/src/read/engines/python.rs`): the prompt format, the parts it writes, and its two verdicts.
+
+It is given up to 6,000 characters of the draft around the sentence. It first compares the sentence with what comes before and after it, and then says what it makes of the sentence itself. Only the last is shown. Asked for that alone, it passed an error it otherwise finds.
+
+It is not told of the mark, so its verdict is a second opinion. When it finds that the sentence holds, the answer ends by saying so. The mark stays.
+
+Folding "Why" away before it is done stops it, as it now does for everything a model writes to the interface.
+
+Its authors describe the prompt format and have not published the wording, so the wording here is a reconstruction. "Step 5" in an answer is the fifth sentence of the draft.
+
+Measured on an M4 with 24 GB, in the worker, on 14 sentences known to be wrong (13 written into six texts, and one a writer had made), the 4 others the checker marked, and 10 it did not:
+
+| | Wrong ones found | Marked ones doubted too | Unmarked ones doubted |
+|---|---|---|---|
+| 4 bits, all parts | 8 | 1 | 2 |
+| 4 bits, without the comparison with what follows | 7 | 1 | 1 |
+| 8 bits, all parts | 6 | 0 | 0 |
+
+These differences are small for so few sentences. 4 bits was taken for its speed.
+
+In the app, on the 8 marks in four of the texts, the first words came after 9 to 11 seconds and the whole answer after 12 to 21. It found that 4 of the 8 sentences hold, a salutation the checker doubts among them. It passes the same errors the checker does: the p-value, the average treatment effect and the accepted null.
+
+The text generation worker was tried first. It wrote about 10 tokens a second with this model, where MLX writes 23 at the same precision and 40 at 4 bits.

@@ -42,13 +42,9 @@ fn unsound(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
                 window.span.start <= span.start && span.end <= window.span.end
             })
             .collect();
-        // On one line each: where a draft is wrapped says nothing about it.
         let steps: Vec<String> = read
             .iter()
-            .map(|&i| {
-                let words = document.sentences[i].text.split_whitespace();
-                words.collect::<Vec<_>>().join(" ")
-            })
+            .map(|&i| document.sentences[i].on_one_line())
             .collect();
         let mut so_far = model.clone();
         let keys: Vec<String> = steps

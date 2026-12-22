@@ -434,6 +434,9 @@ pub struct AppContext {
     /// The search compositions in flight, by request id, each with the flag
     /// that stops its decode.
     pub(super) compose_operations: PLMutex<HashMap<String, Arc<AtomicBool>>>,
+    /// The token streams the interface is reading, by request id, each with
+    /// what stops it.
+    pub(super) generation_streams: PLMutex<HashMap<String, CancellationToken>>,
     pub(super) events: Arc<dyn EventEmitter>,
     pub(super) settings_lock: tokio::sync::Mutex<()>,
     pub(super) managed_runtime_lock: tokio::sync::Mutex<()>,

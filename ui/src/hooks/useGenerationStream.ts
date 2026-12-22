@@ -32,7 +32,8 @@ function messageFor(error: unknown): string {
 /**
  * Owns the complete lifecycle shared by every user-facing generation stream:
  * subscribe before starting, correlate by opaque request id and task, assemble
- * deltas, accept one terminal event, and reject stale events after cleanup.
+ * deltas, accept one terminal event, and reject stale events after cleanup,
+ * which also stops what is still being written.
  */
 export function useGenerationStream({
   enabled,
@@ -58,6 +59,7 @@ export function useGenerationStream({
     const requestId = nextRequestId(task);
     let cancelled = false;
     let terminal = false;
+    let started = false;
     let unlisten: (() => void) | undefined;
     setStream({ requestKey, phase: { kind: "queued" } });
 
@@ -97,6 +99,7 @@ export function useGenerationStream({
           return;
         }
         unlisten = stopListening;
+        started = true;
         return start(requestId);
       })
       .catch((error) => {
@@ -111,6 +114,11 @@ export function useGenerationStream({
     return () => {
       cancelled = true;
       unlisten?.();
+      if (started && !terminal) {
+        api.cancelGenerationStream(requestId).catch((error) => {
+          console.error("Could not stop a generation:", error);
+        });
+      }
     };
   }, [attempt, enabled, requestKey, start, task]);
 

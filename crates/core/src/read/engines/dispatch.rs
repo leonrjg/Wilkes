@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::models::progress::ProgressTx;
 use crate::read::dictionaries::DICTIONARIES;
+use crate::read::explain::ReviewFormat;
 use crate::read::verify::StepFormat;
 use crate::read::{Reader, ReaderCapability, ReaderCatalogue, ReaderEngine};
 use crate::remote::{RemoteHost, RemoteSeal};
@@ -52,11 +53,13 @@ fn local_catalogue(paths: &WorkerPaths) -> anyhow::Result<ReaderCatalogue> {
     };
     let models = listed(super::python::list_models)?;
     let verifiers = listed(super::python::list_verifiers)?;
+    let explainers = listed(super::python::list_explainers)?;
     Ok(ReaderCatalogue {
         engines,
         memory_bytes: crate::memory::total_bytes()?,
         models,
         verifiers,
+        explainers,
         dictionaries: DICTIONARIES
             .iter()
             .filter(|dictionary| dictionary.is_installed(paths))
@@ -112,6 +115,12 @@ pub fn full_precision(model_id: &str) -> &str {
 /// How `model_id` is asked to judge the steps of a text, if it can be.
 pub fn step_format(model_id: &str) -> Option<&'static StepFormat> {
     super::python::step_format(model_id)
+}
+
+/// How `model_id` is asked to say why a step of a text does not hold, if it
+/// can be.
+pub fn review_format(model_id: &str) -> Option<&'static ReviewFormat> {
+    super::python::review_format(model_id)
 }
 
 /// Where per-reader records live, under the installation's data directory.

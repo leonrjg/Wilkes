@@ -398,6 +398,25 @@ class SharedReaderTests:
                     [{"context": TEXT, "candidates": [" " + expected["text"]]}])
                 self.assertAlmostEqual(scored[0][0]["logprob"], expected["logprob"], places=self.places - 1)
 
+    def test_what_a_token_has_before_the_end_of_the_line_is_kept(self):
+        words = {1: " Fine", 2: ".\n\n", 3: "\n", 4: " more"}
+
+        class Scripted:
+            anchor, context_length, prefix_reuse = 0, 100, True
+            tokenizer = type("Tokenizer", (), {
+                "eos_token_id": 0, "decode": lambda _, ids: "".join(words[i] for i in ids)})()
+            token_text = lambda _, token: words[token]
+            likeliest = lambda _, rows: [(row[0], -1.0) for row in rows]
+            step_each = lambda _, tokens, cache: ([row[1:] for row in cache], [row[1:] for row in cache])
+
+        def go_on(*rows, count=5):
+            rows = [[*row, 4, 4, 4, 4, 4, 4] for row in rows]
+            found = self.reading.Reader._go_on(Scripted(), [[9]] * len(rows), rows, rows, count)
+            return [f and (f["text"], f["tokens"]) for f in found]
+
+        self.assertEqual(go_on([1, 2], [1, 3], [2], [3], [0]), [(" Fine.", 1), (" Fine", 1), (".", 0), None, None])
+        self.assertEqual(go_on([1, 2], count=1), [(" Fine", 1)])
+
     def test_padding_beside_a_longer_text_changes_no_state(self):
         item = {"text": "the ice", "spans": [(4, 7)]}
         for _, reader in self.each():

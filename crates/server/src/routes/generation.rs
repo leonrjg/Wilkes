@@ -190,6 +190,14 @@ pub(crate) async fn request_completion_handler(
         .map_err(server_err)
 }
 
+pub(crate) async fn cancel_generation_stream_handler(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(request_id): axum::extract::Path<String>,
+) -> StatusCode {
+    state.context().cancel_generation_stream(&request_id);
+    StatusCode::NO_CONTENT
+}
+
 pub(crate) async fn cancel_completion_handler(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(completion_id): axum::extract::Path<String>,

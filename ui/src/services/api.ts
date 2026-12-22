@@ -651,6 +651,8 @@ export interface SearchApi {
   ): Promise<void>;
   requestCompletion(completionId: string, request: CompletionRequest): Promise<void>;
   cancelCompletion(completionId: string): Promise<void>;
+  /** Stop a generation stream nobody is reading any more. */
+  cancelGenerationStream(requestId: string): Promise<void>;
   completionFeedback(completionId: string, feedback: CompletionFeedback): Promise<void>;
   getSessionSteering(): Promise<SessionSteering>;
   resetSessionSteering(): Promise<void>;

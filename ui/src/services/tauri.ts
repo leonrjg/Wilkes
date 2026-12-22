@@ -1113,6 +1113,10 @@ export class TauriSearchApi implements SearchApi {
     await invoke("request_completion", { completionId, request });
   }
 
+  async cancelGenerationStream(requestId: string): Promise<void> {
+    await invoke("cancel_generation_stream", { requestId });
+  }
+
   async cancelCompletion(completionId: string): Promise<void> {
     await invoke("cancel_completion", { completionId });
   }

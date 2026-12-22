@@ -636,17 +636,25 @@ class Reader:
         self, texts: List[List[int]], cache: Any, rows: Any, count: int
     ) -> List[Optional[dict]]:
         """The likeliest continuation of each text, up to `count` tokens or the
-        end of a line. `cache` and `rows` are where the texts end, row by row."""
+        end of a line. `cache` and `rows` are where the texts end, row by row.
+
+        A line may end inside a token, as after a full stop: what that has
+        before the break is part of the text, and not counted as a token."""
         chosen: List[List[int]] = [[] for _ in texts]
         totals = [0.0] * len(texts)
+        ends = [""] * len(texts)
         going = [True] * len(texts)
         stops = {self.anchor, getattr(self.tokenizer, "eos_token_id", None)}
         while True:
             cancel_token.check()
             found = self.likeliest(rows)
             for row, (token, value) in enumerate(found):
-                if not going[row] or token in stops or "\n" in self.token_text(token):
+                if not going[row]:
+                    continue
+                if token in stops or "\n" in self.token_text(token):
                     going[row] = False
+                    if token not in stops:
+                        ends[row] = self.token_text(token).split("\n")[0]
                     continue
                 chosen[row].append(token)
                 totals[row] += value
@@ -662,9 +670,9 @@ class Reader:
             else:
                 rows = self.stack([self._read_whole([*texts[0], *chosen[0]], len(texts[0]))[1]])
         return [
-            {"text": self.tokenizer.decode(ids), "logprob": total, "tokens": len(ids)}
-            if ids else None
-            for ids, total in zip(chosen, totals)
+            {"text": self.tokenizer.decode(ids) + end, "logprob": total, "tokens": len(ids)}
+            if ids or end else None
+            for ids, total, end in zip(chosen, totals, ends)
         ]
 
     def share_context(self, encoded, shared, cuts, count):

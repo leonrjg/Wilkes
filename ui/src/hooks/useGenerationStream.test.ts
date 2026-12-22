@@ -7,6 +7,7 @@ import { useGenerationStream } from "./useGenerationStream";
 vi.mock("../services", () => ({
   api: {
     onGenerationStream: vi.fn(),
+    cancelGenerationStream: vi.fn(),
   },
 }));
 
@@ -16,12 +17,28 @@ describe("useGenerationStream", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.cancelGenerationStream).mockResolvedValue(undefined);
     (api.onGenerationStream as any).mockImplementation(
       (next: (event: GenerationStreamEvent) => void) => {
         handler = next;
         return Promise.resolve(unlisten);
       },
     );
+  });
+
+  it("stops what is still being written once it is not wanted, and nothing else", async () => {
+    const start = vi.fn().mockResolvedValue(undefined);
+    const options = { requestKey: "e1", task: "event_explanation" as const, start };
+    const { rerender } = renderHook((enabled: boolean) => useGenerationStream({ ...options, enabled }), { initialProps: true });
+    await waitFor(() => expect(start).toHaveBeenCalledOnce());
+    rerender(false);
+    expect(api.cancelGenerationStream).toHaveBeenCalledExactlyOnceWith(start.mock.calls[0][0]);
+
+    rerender(true);
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    act(() => handler({ phase: "completed", request_id: start.mock.calls[1][0], task: "event_explanation", text: "Done." }));
+    rerender(false);
+    expect(api.cancelGenerationStream).toHaveBeenCalledOnce();
   });
 
   it("subscribes before starting and assembles only its correlated stream", async () => {

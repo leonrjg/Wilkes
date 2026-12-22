@@ -289,6 +289,7 @@ impl AppContext {
             completion_session: PLMutex::new(CompletionSession::default()),
             completion_operations: PLMutex::new(HashMap::new()),
             compose_operations: PLMutex::new(HashMap::new()),
+            generation_streams: PLMutex::new(HashMap::new()),
             events,
             settings_lock: tokio::sync::Mutex::new(()),
             managed_runtime_lock: tokio::sync::Mutex::new(()),

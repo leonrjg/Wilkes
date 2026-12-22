@@ -1511,6 +1511,13 @@ export class HttpSearchApi implements SearchApi {
     if (!res.ok) throw await responseError(res, "requestCompletion");
   }
 
+  async cancelGenerationStream(requestId: string): Promise<void> {
+    const res = await fetch(`/api/generation/stream/${encodeURIComponent(requestId)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) throw await responseError(res, "cancelGenerationStream");
+  }
+
   async cancelCompletion(completionId: string): Promise<void> {
     const res = await fetch(`/api/completion/${encodeURIComponent(completionId)}`, {
       method: "DELETE",
