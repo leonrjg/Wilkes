@@ -32,6 +32,6 @@ A tone in a saved brief is left out when it is next saved. Dismissals of the mar
 
 The configuration that tiers are stored under no longer names a dictionary, so the signals have to be measured again.
 
-## 3. Still there, and also ungraded or uninformative
+## 3. Still there, and also uninformative
 
-These read the output, not the inside, and are left as they were: `dependency.removal`, `unused.removal`, `thesis.drop.*`, `thesis.likelihood`, `reference.continuation` and `promise.delivered` were uninformative on the same reader. A signal with that grade marks nothing.
+These read the output, not the inside, and are left as they were: `dependency.removal`, `unused.removal`, `thesis.drop.sentences`, `thesis.likelihood`, `reference.continuation`, `promise.delivered`, `paragraph_break.unexpected` and `predictability.confident_miss`. All were uninformative when measured again on the same reader after this change. A signal with that grade marks nothing.
