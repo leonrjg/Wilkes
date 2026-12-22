@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use wilkes_api::context::{AppContext, TriedDecision};
 use wilkes_core::lovm::decisions::{Decision, ListedDecision};
 use wilkes_core::lovm::types::{
-    Badge, Brief, DictionaryStatus, Draft, DraftComparison, Lens, LensSpan, LovmStatus,
+    Badge, Brief, Draft, DraftComparison, Lens, LensSpan, LovmStatus,
     OpenedSession, ReaderState, SignalReport,
 };
 use wilkes_core::read::ReaderCatalogue;
@@ -216,24 +216,6 @@ pub(crate) async fn lovm_validate(window: tauri::Window) -> Result<(), String> {
 #[tauri::command]
 pub(crate) fn lovm_cancel_validation(window: tauri::Window) {
     window_context(&window).lovm_cancel_validation();
-}
-
-#[tauri::command]
-pub(crate) async fn lovm_dictionaries(
-    window: tauri::Window,
-) -> Result<Vec<DictionaryStatus>, String> {
-    window_context(&window)
-        .lovm_dictionaries()
-        .await
-        .map_err(|e| format!("{e:#}"))
-}
-
-#[tauri::command]
-pub(crate) async fn lovm_install_dictionary(
-    id: String,
-    window: tauri::Window,
-) -> Result<(), String> {
-    window_context(&window).lovm_install_dictionary(&id).await
 }
 
 #[tauri::command]

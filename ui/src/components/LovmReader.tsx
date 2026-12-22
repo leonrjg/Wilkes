@@ -10,11 +10,11 @@ import ModelCatalog, { formatModelBytes } from "./ModelCatalog";
 import ModelDownloadBar, { downloadLabel, type DownloadProgress } from "./ModelDownloadBar";
 import { PaneError } from "./PaneError";
 
-/** An install on the reader's stream, which its model and the feature
- *  dictionaries share. The events do not name what they are about, so what was
+/** An install on the reader's stream, which every model that reads shares.
+ *  The events do not name what they are about, so what was
  *  asked for here is kept beside them. */
 export interface ReaderInstall {
-  /** A dictionary's id, "reader", or null for one this window did not start. */
+  /** "reader", another model's role, or null for one this window did not start. */
   subject: string | null;
   busy: boolean;
   progress: DownloadProgress | null;

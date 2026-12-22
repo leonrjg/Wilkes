@@ -6,7 +6,6 @@
 
 pub mod decisions;
 pub mod events;
-pub mod fitting;
 pub mod planters;
 pub mod reference;
 pub mod segment;

@@ -21,14 +21,13 @@ export function stateChanges(before: ReaderState | null, after: ReaderState): st
     const fresh = spans.filter((span) => !others.some((other) => overlaps(span, other))).length;
     if (fresh > 0) changes.push(`${change} ${fresh} ${fresh === 1 ? one : many}`);
   };
-  const earlier: Pick<ReaderState, "open_promises" | "unresolved" | "audience" | "tone"> =
-    before ?? { open_promises: [], unresolved: [], audience: null, tone: null };
+  const earlier: Pick<ReaderState, "open_promises" | "unresolved" | "audience"> =
+    before ?? { open_promises: [], unresolved: [], audience: null };
   count("Waiting for", after.open_promises, earlier.open_promises, "more promise", "more promises");
   count("Got", earlier.open_promises, after.open_promises, "promise delivered", "promises delivered");
   count("Unsure of", after.unresolved, earlier.unresolved, "more reference", "more references");
   count("Worked out", earlier.unresolved, after.unresolved, "reference", "references");
   if (after.audience && after.audience !== earlier.audience) changes.push(`Reads as written for: ${after.audience}`);
-  if (after.tone && after.tone !== earlier.tone) changes.push(`Tone reads as: ${after.tone}`);
   return changes;
 }
 
@@ -44,7 +43,6 @@ function Held({ label, children }: { label: string; children: ReactNode }) {
 function StateHeld({ assistant, state }: { assistant: LovmAssistant; state: ReaderState }) {
   const { brief } = assistant.snapshot;
   const meant = brief?.audience.trim();
-  const meantTone = brief?.tone.trim();
   return (
     <dl className="space-y-1.5">
       {state.summary?.trim() && (
@@ -63,11 +61,6 @@ function StateHeld({ assistant, state }: { assistant: LovmAssistant; state: Read
       {state.audience && (
         <Held label="Reads as written for">
           {state.audience}{meant && <span className="text-[var(--text-muted)]"> (you meant: {meant})</span>}
-        </Held>
-      )}
-      {state.tone && (
-        <Held label="Tone reads as">
-          {state.tone}{meantTone && <span className="text-[var(--text-muted)]"> (you meant: {meantTone})</span>}
         </Held>
       )}
       {state.open_promises.length > 0 && (

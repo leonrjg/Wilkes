@@ -13,16 +13,15 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use super::decisions::{self, About, Decided, Decision};
-use super::events::{changes, failure, raise_with_brief, ranks, Calibrations, Results};
-use super::reference::Axis;
+use super::events::{changes, failure, raise, ranks, Calibrations, Results};
 use super::segment::{Document, IdSource};
 use super::signals::{
-    registry, signal, summaries_at, Cache, Dependencies, Pass, Scored, Signal, Unit, AUDIENCE,
+    registry, signal, summaries_at, Cache, Dependencies, Pass, Scored, Unit, AUDIENCE,
     CONTEXT_GAIN, PREDICTABLE, STANCE, THESIS,
 };
 use super::types::{
     Analysis, Badge, Brief, Cadence, Draft, DraftComparison, Expected, Lens, LensAvailability,
-    LensSpan, Lenses, ReaderEvent, ReaderState, SavedDismissal, SignalFailure, Span, Tier, Verdict,
+    LensSpan, Lenses, ReaderEvent, ReaderState, SavedDismissal, SignalFailure, Span, Verdict,
     VerdictChange,
 };
 use super::verdicts::{line, state_at, verdicts, Dismissals, Progress};
@@ -283,52 +282,6 @@ impl Session {
                 progress.summaries.insert(index, summary.clone());
             }
         }
-        // Perceived tone per paragraph from already-scored tone axes.
-        const TONE_CLARITY: f64 = 0.25;
-        let axis_scores: Vec<(Axis, HashMap<usize, f64>)> = Axis::ALL
-            .into_iter()
-            .filter_map(|axis| {
-                let readout = format!("tone.{}.readout", axis.id());
-                let features = format!("tone.{}.features", axis.id());
-                let scores = self
-                    .results
-                    .get(readout.as_str())
-                    .or_else(|| self.results.get(features.as_str()))?;
-                let by_sentence: HashMap<usize, f64> = scores
-                    .iter()
-                    .filter_map(|s| match s.unit {
-                        Unit::Sentence(i) => Some((i, s.score)),
-                        _ => None,
-                    })
-                    .collect();
-                (!by_sentence.is_empty()).then_some((axis, by_sentence))
-            })
-            .collect();
-        if !axis_scores.is_empty() {
-            for (p_index, paragraph) in self.document.paragraphs.iter().enumerate() {
-                let mut labels: Vec<&str> = Vec::new();
-                for (axis, by_sentence) in &axis_scores {
-                    let values: Vec<f64> = paragraph
-                        .sentences
-                        .clone()
-                        .filter_map(|s| by_sentence.get(&s).copied())
-                        .collect();
-                    if values.is_empty() {
-                        continue;
-                    }
-                    let mean = values.iter().sum::<f64>() / values.len() as f64;
-                    let (high, low) = axis.poles();
-                    if mean >= TONE_CLARITY {
-                        labels.push(high);
-                    } else if mean <= -TONE_CLARITY {
-                        labels.push(low);
-                    }
-                }
-                if !labels.is_empty() {
-                    progress.tone.insert(p_index, labels.join(", "));
-                }
-            }
-        }
         progress
     }
 
@@ -408,13 +361,7 @@ impl Session {
 
     fn events(&self, calibrations: &Calibrations) -> Vec<ReaderEvent> {
         let complete = self.complete();
-        let mut events = raise_with_brief(
-            &self.document,
-            &self.results,
-            calibrations,
-            &self.brief,
-            complete,
-        );
+        let mut events = raise(&self.document, &self.results, calibrations, complete);
         for (decision, decided) in &self.decided {
             events.extend(decisions::raise(&self.document, decision, decided, complete));
         }
@@ -483,38 +430,17 @@ impl Session {
         )
     }
 
-    /// A lens that shows what a signal measured: the best graded of the signals
-    /// behind it. `None` while the reading that measures them is still to come.
-    /// What a sentence rests on is asked of the reader: see [`dependency_lens`].
-    pub fn lens(
-        &self,
-        lens: &Lens,
-        calibrations: &Calibrations,
-        dependencies: &Dependencies,
-    ) -> anyhow::Result<Option<Vec<LensSpan>>> {
+    /// A lens that shows what a signal measured. `None` while the reading that
+    /// measures it is still to come.
+    pub fn lens(&self, lens: &Lens) -> anyhow::Result<Option<Vec<LensSpan>>> {
         if self.document.is_empty() {
             return Ok(Some(Vec::new()));
         }
-        let able: Vec<&Signal> = lens_signals(lens)?
-            .into_iter()
-            .filter(|signal| signal.applies(dependencies, &self.brief))
-            .collect();
-        let measured = able
-            .iter()
-            .filter_map(|signal| Some((signal.id, self.results.get(signal.id)?)))
-            .max_by_key(|(id, _)| {
-                calibrations
-                    .get(*id)
-                    .map_or(Tier::Uninformative, |c| c.tier)
-            });
-        if let Some((_, scores)) = measured {
+        let id = lens_signal(lens);
+        if let Some(scores) = self.results.get(id) {
             return Ok(Some(tint(&self.document, scores)));
         }
-        let failures: Vec<&SignalFailure> = able
-            .iter()
-            .filter_map(|signal| self.failures.get(signal.id))
-            .collect();
-        if let Some(failure) = failures.first().filter(|_| failures.len() == able.len()) {
+        if let Some(failure) = self.failures.get(id) {
             anyhow::bail!("{} failed: {}", failure.signal, failure.message);
         }
         Ok(None)
@@ -529,69 +455,30 @@ fn failure_id(decision: &Decision) -> String {
 
 const DECISION_FAILED: &str = "Decision: ";
 
-/// The signals whose scores a lens can show.
-fn lens_signals(lens: &Lens) -> anyhow::Result<Vec<&'static Signal>> {
+/// The signal whose scores a lens shows.
+fn lens_signal(lens: &Lens) -> &'static str {
     match lens {
-        Lens::Predictability => Ok(signal(PREDICTABLE).into_iter().collect()),
-        Lens::Tone { axis } => {
-            let axis = Axis::parse(axis).ok_or_else(|| anyhow::anyhow!("No tone axis '{axis}'"))?;
-            Ok(tone_signals(axis))
-        }
-        Lens::Dependency { .. } => anyhow::bail!("What a sentence rests on is not a signal"),
+        Lens::Predictability => PREDICTABLE,
     }
 }
 
-fn tone_signals(axis: Axis) -> Vec<&'static Signal> {
-    let prefix = format!("tone.{}.", axis.id());
-    registry().filter(|s| s.id.starts_with(&prefix)).collect()
+fn lens_availability(lens: &Lens, dependencies: &Dependencies) -> LensAvailability {
+    signal(lens_signal(lens)).map_or(LensAvailability::Unsupported, |signal| {
+        signal.availability(dependencies)
+    })
 }
 
 /// What each lens can do with these models.
 pub fn lenses(dependencies: &Dependencies) -> Lenses {
-    let of = |signals: Vec<&'static Signal>| {
-        let each: Vec<_> = signals
-            .iter()
-            .map(|s| s.availability(dependencies))
-            .collect();
-        [LensAvailability::Ready, LensAvailability::Unmeasured]
-            .into_iter()
-            .find(|availability| each.contains(availability))
-            .unwrap_or(LensAvailability::Unsupported)
-    };
-    let attends = dependencies
-        .reader
-        .as_ref()
-        .is_some_and(|reader| reader.supports(ReaderOperation::Attention));
     Lenses {
-        predictability: of(signal(PREDICTABLE).into_iter().collect()),
-        tone: Axis::ALL
-            .into_iter()
-            .map(|axis| (axis.id().to_string(), of(tone_signals(axis))))
-            .collect(),
-        dependency: if attends {
-            LensAvailability::Ready
-        } else {
-            LensAvailability::Unsupported
-        },
+        predictability: lens_availability(&Lens::Predictability, dependencies),
     }
 }
 
 /// Refuse a lens these models cannot show, saying what would make it work.
 pub fn check_lens(lens: &Lens, dependencies: &Dependencies) -> anyhow::Result<()> {
-    let lenses = lenses(dependencies);
-    let availability = match lens {
-        Lens::Predictability => lenses.predictability,
-        Lens::Tone { axis } => *lenses
-            .tone
-            .get(axis)
-            .ok_or_else(|| anyhow::anyhow!("No tone axis '{axis}'"))?,
-        Lens::Dependency { .. } => lenses.dependency,
-    };
-    match availability {
+    match lens_availability(lens, dependencies) {
         LensAvailability::Ready => Ok(()),
-        LensAvailability::Unmeasured => anyhow::bail!(
-            "The signals have not been measured on this reader yet. Measure them in Settings › LOVM"
-        ),
         LensAvailability::Unsupported => {
             anyhow::bail!("The reader in use does not provide what this lens shows")
         }
@@ -824,56 +711,6 @@ fn expected(
         }))
 }
 
-/// What a sentence depends on: where the reader looks back to from it.
-pub fn dependency_lens(
-    snapshot: &Snapshot,
-    dependencies: &Dependencies,
-    sentence: u64,
-    cancel: &CancellationToken,
-) -> anyhow::Result<Vec<LensSpan>> {
-    let reader = dependencies
-        .reader
-        .as_deref()
-        .ok_or_else(|| anyhow::anyhow!("No reader is attached"))?;
-    let document = &snapshot.document;
-    let index = document
-        .sentence_index(sentence)
-        .ok_or_else(|| anyhow::anyhow!("The sentence is no longer in the draft"))?;
-    let end = document.sentences[index].span.end;
-    let budget = budget_characters(reader.report());
-    let first = document
-        .sentences
-        .iter()
-        .position(|s| end - s.span.start <= budget)
-        .unwrap_or(index);
-    if first >= index {
-        return Ok(Vec::new());
-    }
-    let from = document.sentences[first].span.start;
-    let local = |span: Span| (span.start - from, span.end - from);
-    let earlier = &document.sentences[first..index];
-    let weights = reader.attention(
-        document.slice(Span::new(from, end)),
-        vec![local(document.sentences[index].span)],
-        earlier.iter().map(|s| local(s.span)).collect(),
-        cancel,
-    )?;
-    // Per character: a long sentence draws more attention by being long.
-    let density: Vec<f64> = weights[0]
-        .iter()
-        .zip(earlier)
-        .map(|(weight, s)| weight / s.span.len().max(1) as f64)
-        .collect();
-    Ok(earlier
-        .iter()
-        .zip(ranks(&density))
-        .map(|(s, value)| LensSpan {
-            span: s.span,
-            value,
-        })
-        .collect())
-}
-
 /// A draft put aside: its sentences and the badge each one had.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedDraft {
@@ -885,6 +722,7 @@ pub struct SavedDraft {
 pub struct SavedSentence {
     pub id: u64,
     pub text: String,
+    #[serde(default, deserialize_with = "super::types::kept_badge")]
     pub badge: Option<Badge>,
 }
 
@@ -983,11 +821,11 @@ pub fn compare_draft(
 #[cfg(test)]
 mod tests {
     use super::super::events::Calibration;
-    use super::super::signals::Concept;
+    use super::super::types::Tier;
     use super::*;
     use crate::models::progress::ProgressTx;
     use crate::read::{
-        LinearReadout, ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity,
+        ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity,
         ReaderReport,
     };
 
@@ -1018,8 +856,6 @@ mod tests {
         ReaderReport {
             operations,
             layers: 1,
-            attention_layers: vec![],
-            hidden_size: 1,
             context_length: 4096,
             precision: "4-bit".into(),
             revision: "r1".into(),
@@ -1146,57 +982,45 @@ mod tests {
         assert_eq!(after.cleared[0].span, None);
     }
 
-    fn tone(score: f64) -> Finding {
-        Finding::Scored("tone.warmth.readout", vec![Scored::new(Unit::Sentence(0), score)])
-    }
-
     #[test]
     fn a_lens_waits_for_its_reading_and_says_when_that_failed() {
-        let warmth = Lens::Tone {
-            axis: "warmth".into(),
-        };
-        let none = Calibrations::new();
-        let mut dependencies = Dependencies {
+        let dependencies = Dependencies {
             reader: Some(Arc::new(Silent(report(vec![
                 ReaderOperation::TokenLogprobs,
-                ReaderOperation::HiddenStates,
             ])))),
             ..Dependencies::default()
         };
-        let before = lenses(&dependencies);
-        assert_eq!(before.predictability, LensAvailability::Ready);
-        assert_eq!(before.tone["warmth"], LensAvailability::Unmeasured);
-        assert_eq!(before.dependency, LensAvailability::Unsupported);
-        let refused = check_lens(&warmth, &dependencies).unwrap_err().to_string();
-        assert!(refused.contains("Settings › LOVM"), "{refused}");
-        assert!(check_lens(&Lens::Dependency { sentence: 0 }, &dependencies).is_err());
-
-        dependencies.fitted.readouts.insert(
-            Concept::Tone(Axis::Warmth),
-            LinearReadout {
-                layer: 0,
-                weights: vec![1.0],
-                bias: 0.0,
-            },
-        );
-        assert_eq!(lenses(&dependencies).tone["warmth"], LensAvailability::Ready);
-        assert_eq!(lenses(&dependencies).tone["hedging"], LensAvailability::Unmeasured);
-        check_lens(&warmth, &dependencies).unwrap();
+        let able = lenses(&dependencies).predictability;
+        assert_eq!(able, LensAvailability::Ready);
+        check_lens(&Lens::Predictability, &dependencies).unwrap();
+        let refused = check_lens(&Lens::Predictability, &Dependencies::default());
+        assert!(refused.unwrap_err().to_string().contains("does not provide"));
 
         let mut session = session();
-        assert_eq!(session.lens(&warmth, &none, &dependencies).unwrap(), None);
-        session.commit(0, tone(0.4));
-        let spans = session.lens(&warmth, &none, &dependencies).unwrap().unwrap();
+        assert_eq!(session.lens(&Lens::Predictability).unwrap(), None);
+        let scored = vec![Scored::new(Unit::Sentence(0), 0.4)];
+        session.commit(0, Finding::Scored(PREDICTABLE, scored));
+        let spans = session.lens(&Lens::Predictability).unwrap().unwrap();
         assert_eq!(spans[0].span, session.document().sentences[0].span);
         session.commit(
             0,
             Finding::Failed(SignalFailure {
-                signal: "tone.warmth.readout".into(),
+                signal: PREDICTABLE.into(),
                 message: "out of memory".into(),
             }),
         );
-        let failed = session.lens(&warmth, &none, &dependencies).unwrap_err();
+        let failed = session.lens(&Lens::Predictability).unwrap_err();
         assert!(failed.to_string().contains("out of memory"));
+    }
+
+    #[test]
+    fn a_kept_draft_with_a_badge_no_longer_given_is_still_read() {
+        let kept = |badge: &str| format!(r#"{{"id":1,"text":"A.","badge":{badge}}}"#);
+        let read = |badge: &str| serde_json::from_str::<SavedSentence>(&kept(badge));
+        assert_eq!(read("\"brilliant\"").unwrap().badge, None);
+        assert_eq!(read("\"great\"").unwrap().badge, Some(Badge::Great));
+        assert_eq!(read("null").unwrap().badge, None);
+        assert!(read("\"nonsense\"").is_err());
     }
 
     #[test]

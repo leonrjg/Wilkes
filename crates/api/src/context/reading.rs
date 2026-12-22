@@ -187,11 +187,10 @@ impl AppContext {
     /// Perform `read` on this machine for another instance. The events end
     /// with `Answer` or `Error`; dropping the receiver withdraws the read.
     ///
-    /// Nothing is downloaded on the way but what the read itself is for, a
-    /// feature dictionary: a model this machine does not have is refused with
-    /// `MODEL_NOT_INSTALLED`, and one that is no longer the reader the caller
-    /// was given with `READER_CHANGED`. Always this machine's own worker, for
-    /// the reason [`Self::embed_texts_with_model`] gives.
+    /// Nothing is downloaded on the way: a model this machine does not have is
+    /// refused with `MODEL_NOT_INSTALLED`, and one that is no longer the reader
+    /// the caller was given with `READER_CHANGED`. Always this machine's own
+    /// worker, for the reason [`Self::embed_texts_with_model`] gives.
     pub async fn read_with_model(
         &self,
         read: HostRead,

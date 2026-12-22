@@ -720,8 +720,6 @@ pub fn run() {
             lovm_signals,
             lovm_validate,
             lovm_cancel_validation,
-            lovm_dictionaries,
-            lovm_install_dictionary,
             get_worker_status,
             get_worker_statuses,
             kill_worker,

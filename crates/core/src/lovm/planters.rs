@@ -20,8 +20,6 @@ pub enum Plant {
     Tangent,
     /// Two neighbouring words swapped.
     SwappedWords,
-    /// A sentence replaced by its hedged version.
-    Hedged,
     /// A promise of several things, of which only the first is delivered.
     TruncatedEnumeration,
     /// The last paragraph replaced by one of another essay.
@@ -41,11 +39,10 @@ pub enum Plant {
 }
 
 impl Plant {
-    pub const ALL: [Plant; 12] = [
+    pub const ALL: [Plant; 11] = [
         Plant::Unrelated,
         Plant::Tangent,
         Plant::SwappedWords,
-        Plant::Hedged,
         Plant::TruncatedEnumeration,
         Plant::UnrelatedEnding,
         Plant::Paraphrase,
@@ -89,7 +86,6 @@ pub fn brief_of(essay: &Essay) -> Brief {
     Brief {
         thesis: essay.thesis.clone(),
         audience: essay.audience.clone(),
-        tone: essay.tone.clone(),
         ..Brief::default()
     }
 }
@@ -152,19 +148,6 @@ impl Plant {
                 };
                 paragraphs[last] = other.paragraphs[other.paragraphs.len() - 1].clone();
                 Unit::Paragraph(last)
-            }
-            Plant::Hedged => {
-                let Some(pair) = essay.hedges.get(variant) else {
-                    return Ok(None);
-                };
-                let holder = paragraphs
-                    .iter()
-                    .position(|p| p.contains(&pair.direct))
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("{} does not hold {:?}", essay.id, pair.direct)
-                    })?;
-                paragraphs[holder] = paragraphs[holder].replacen(&pair.direct, &pair.hedged, 1);
-                return located(essay, paragraphs, holder, &pair.hedged);
             }
             Plant::TruncatedEnumeration => {
                 let Some(enumeration) = essay.enumerations.get(variant) else {

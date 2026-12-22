@@ -3,14 +3,14 @@
 //! The host is a Wilkes reached over its HTTP API. It reads with the model
 //! this instance names, in its own worker, and answers with what the read
 //! found. Only what is read crosses, and the answer: drafts, and everything
-//! fitted or measured against the reader, stay here. The host stores none of
+//! measured against the reader, stay here. The host stores none of
 //! it, and its worker's log has the size of each request but not its text.
 //!
 //! Attaching is one call, [`RemoteHost::prepare_reader`]: the host downloads
 //! and measures the model if it has to, and answers with its report.
 //! [`RemoteReader`] then is the [`Reader`]. Every read names the reader it was
 //! prepared as, so that a host whose model has since changed refuses it
-//! rather than apply to one set of weights what was fitted on another.
+//! rather than judge one set of weights by what was measured on another.
 //!
 //! A read withdrawn here closes its connection, which withdraws it there. A
 //! [`RemoteSeal`] ends all of them at once, in place of the kill a local
@@ -223,7 +223,7 @@ impl Reader for RemoteReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::read::{is_cancelled, ReaderOperation, TokenLogprob, TokenLogprobs};
+    use crate::read::{is_cancelled, ContinuationItem, ReaderOperation, TokenLogprob, TokenLogprobs};
     use crate::remote::HostEvent;
     use crate::worker::fault::{fault_of, Fault};
 
@@ -238,8 +238,6 @@ mod tests {
         ReaderReport {
             operations: vec![ReaderOperation::TokenLogprobs],
             layers: 2,
-            attention_layers: vec![],
-            hidden_size: 4,
             context_length: 2048,
             precision: "4-bit".into(),
             revision: "c0ffee".into(),
@@ -356,12 +354,16 @@ mod tests {
         let server = host(String::new()).await;
         let reader = attach(&server.url(), &RemoteSeal::new()).await.unwrap();
         let error = tokio::task::spawn_blocking(move || {
-            reader.attention("a b", vec![(0, 1)], vec![(2, 3)], &CancellationToken::new())
+            let items = vec![ContinuationItem {
+                context: "a".into(),
+                candidates: vec![" b".into()],
+            }];
+            reader.continuations(items, &CancellationToken::new())
         })
         .await
         .unwrap()
         .unwrap_err();
-        assert!(error.to_string().contains("attention weights"), "{error}");
+        assert!(error.to_string().contains("continuation scoring"), "{error}");
     }
 
     #[tokio::test(flavor = "multi_thread")]

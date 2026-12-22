@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { HttpSearchApi, HttpSourceApi } from "./http";
 import type { Brief, Decision } from "../lib/lovm";
 
-const BRIEF: Brief = { thesis: "T", audience: "A", tone: "", outline: ["One"], notes: [], terms: [] };
+const BRIEF: Brief = { thesis: "T", audience: "A", outline: ["One"], notes: [], terms: [] };
 const DECISION: Decision = {
   id: "mine", name: "Mine", about: "sentence", enabled: true,
   questions: [{ ask: "Is it?", answers: [{ name: "Yes", meaning: "", marks: true }, { name: "No", meaning: "", marks: false }] }],
@@ -772,7 +772,7 @@ describe("HttpSearchApi", () => {
     ["edit", (api) => api.lovmEdit("/a.md", "Text", 2, 3), { path: "/a.md", text: "Text", cursor: 2, revision: 3 }, false],
     ["close", (api) => api.lovmClose("/a.md"), { path: "/a.md" }, false],
     ["run_idle", (api) => api.lovmRunIdle("/a.md"), { path: "/a.md" }, false],
-    ["lens", (api) => api.lovmLens("/a.md", { kind: "tone", axis: "warmth" }), { path: "/a.md", lens: { kind: "tone", axis: "warmth" } }, true],
+    ["lens", (api) => api.lovmLens("/a.md", { kind: "predictability" }), { path: "/a.md", lens: { kind: "predictability" } }, true],
     ["state_at", (api) => api.lovmStateAt("/a.md", 4), { path: "/a.md", offset: 4 }, true],
     ["set_brief", (api) => api.lovmSetBrief("/a.md", BRIEF), { path: "/a.md", brief: BRIEF }, false],
     ["dismiss", (api) => api.lovmDismiss("/a.md", 5, "filler", null, "Meant"), { path: "/a.md", sentence: 5, badge: "filler", decision: null, reason: "Meant" }, false],
@@ -790,8 +790,6 @@ describe("HttpSearchApi", () => {
     ["signals", (api) => api.lovmSignals(), {}, true],
     ["validate", (api) => api.lovmValidate(), {}, false],
     ["cancel_validation", (api) => api.lovmCancelValidation(), {}, false],
-    ["dictionaries", (api) => api.lovmDictionaries(), {}, true],
-    ["install_dictionary", (api) => api.lovmInstallDictionary("dict"), { id: "dict" }, false],
   ])("posts lovm %s with its arguments in snake case", async (command, call, body, answers) => {
     const json = vi.fn().mockResolvedValue({ from: "server" });
     (fetch as any).mockResolvedValue(answers ? { ok: true, status: 200, json } : { ok: true, status: 204 });

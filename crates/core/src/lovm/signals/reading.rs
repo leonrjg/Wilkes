@@ -5,14 +5,14 @@ use super::super::planters::Plant;
 use super::super::reference::LabelledSet;
 use super::super::segment::{content_key, Document};
 use super::super::types::{Cadence, EventKind, SignalUnit, Span};
-use super::super::windows::{pack, sections};
+use super::super::windows::sections;
 use super::super::wording::{self, fill, Choice};
 use super::{
     cosine, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS, AUDIENCE, CONTEXT_GAIN,
     PREDICTABLE, STANCE, THESIS,
 };
 use crate::generate::tasks::draft_review::rival_thesis;
-use crate::read::{AttentionItem, ContinuationItem, ReaderOperation, TokenLogprob};
+use crate::read::{ContinuationItem, ReaderOperation, TokenLogprob};
 
 const READS: Need = Need::Reader(ReaderOperation::TokenLogprobs);
 const CONTINUES: Need = Need::Reader(ReaderOperation::Continuations);
@@ -28,7 +28,7 @@ pub(super) const SIGNALS: &[Signal] = &[
         cadence: Cadence::Keystroke,
         needs: &[READS],
         source: Source::Probabilities,
-        // Feeds the Predictability lens, the Surprise profile, and Great/Brilliant
+        // Feeds the Predictability lens, the Surprise profile, and Great
         // surprise ranking rather than emitting noisy inline `Book` badges.
         event: None,
         floor: ALWAYS,
@@ -194,18 +194,6 @@ pub(super) const SIGNALS: &[Signal] = &[
         compute: ambiguous,
     },
     Signal {
-        id: "reference.attention",
-        claim: "The reader looks back to more than one thing from this pronoun",
-        unit: SignalUnit::Sentence,
-        cadence: Cadence::Idle,
-        needs: &[Need::Reader(ReaderOperation::Attention)],
-        source: Source::Attention,
-        event: Some(EventKind::AmbiguousReference),
-        floor: ALWAYS,
-        trial: Trial::Labelled(LabelledSet::References),
-        compute: divided_attention,
-    },
-    Signal {
         id: AUDIENCE,
         claim: "The text reads as written for experts",
         unit: SignalUnit::Paragraph,
@@ -280,18 +268,6 @@ pub(super) const SIGNALS: &[Signal] = &[
         compute: dropped_in_summary,
     },
     Signal {
-        id: "unused.attention",
-        claim: "The conclusion does not look back to this paragraph",
-        unit: SignalUnit::Paragraph,
-        cadence: Cadence::Idle,
-        needs: &[Need::Reader(ReaderOperation::Attention)],
-        source: Source::Attention,
-        event: Some(EventKind::UnusedParagraph),
-        floor: ALWAYS,
-        trial: Trial::Planted(&[Plant::Unrelated, Plant::Tangent]),
-        compute: |pass| Ok(negated(attended(pass)?)),
-    },
-    Signal {
         id: "unused.removal",
         claim: "The conclusion follows as well without this paragraph",
         unit: SignalUnit::Paragraph,
@@ -304,18 +280,6 @@ pub(super) const SIGNALS: &[Signal] = &[
         compute: |pass| Ok(negated(removed(pass)?)),
     },
     Signal {
-        id: "dependency.attention",
-        claim: "The conclusion looks back to this paragraph",
-        unit: SignalUnit::Paragraph,
-        cadence: Cadence::Idle,
-        needs: &[Need::Reader(ReaderOperation::Attention)],
-        source: Source::Attention,
-        event: Some(EventKind::DependedOn),
-        floor: ALWAYS,
-        trial: Trial::Shuns(&[Plant::Unrelated, Plant::Tangent]),
-        compute: attended,
-    },
-    Signal {
         id: "dependency.removal",
         claim: "The conclusion is harder to reach without this paragraph",
         unit: SignalUnit::Paragraph,
@@ -326,18 +290,6 @@ pub(super) const SIGNALS: &[Signal] = &[
         floor: 0.0,
         trial: Trial::Shuns(&[Plant::Unrelated, Plant::Tangent]),
         compute: removed,
-    },
-    Signal {
-        id: "dependency.attribution",
-        claim: "This paragraph makes the conclusion likelier",
-        unit: SignalUnit::Paragraph,
-        cadence: Cadence::Idle,
-        needs: &[Need::Reader(ReaderOperation::Attribution)],
-        source: Source::Attribution,
-        event: Some(EventKind::DependedOn),
-        floor: 0.0,
-        trial: Trial::Shuns(&[Plant::Unrelated, Plant::Tangent]),
-        compute: attributed,
     },
 ];
 
@@ -1508,95 +1460,6 @@ fn ambiguous(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
     Ok(scores)
 }
 
-fn divided_attention(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    let reader = pass.reader()?;
-    let document = pass.document;
-    let mut scores = Vec::new();
-    for batch in pronouns(document).chunks(CONTEXTS_PER_REQUEST) {
-        pass.check()?;
-        let items = batch
-            .iter()
-            .map(|pronoun| {
-                let from = pronoun
-                    .rivals
-                    .iter()
-                    .filter_map(|rival| document.sentence_at(rival.start))
-                    .map(|i| document.sentences[i].span.start)
-                    .min()
-                    .unwrap_or(pronoun.span.start);
-                let end = document.sentences[pronoun.sentence].span.end;
-                let local = |span: Span| (span.start - from, span.end - from);
-                AttentionItem {
-                    text: document.slice(Span::new(from, end)).to_owned(),
-                    queries: vec![local(pronoun.span)],
-                    keys: pronoun.rivals.iter().map(|r| local(*r)).collect(),
-                }
-            })
-            .collect();
-        for (pronoun, weights) in batch
-            .iter()
-            .zip(reader.attention_batch(items, pass.cancel)?)
-        {
-            scores.extend(between(document, pronoun, &weights[0]));
-        }
-    }
-    Ok(scores)
-}
-
-/// Attention from the conclusion to each body paragraph, per character and
-/// against the mean of its window: how many times its share each one gets.
-fn attended(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    let reader = pass.reader()?;
-    let document = pass.document;
-    let mut scores = Vec::new();
-    for batch in sections(document, pass.budget()?).chunks(CONTEXTS_PER_REQUEST) {
-        pass.check()?;
-        let mut items = Vec::new();
-        let mut spans = Vec::new();
-        for section in batch {
-            let packed = pack(document, section);
-            let place = |paragraph: usize| {
-                packed
-                    .span_of(paragraph)
-                    .map(|span| (span.start, span.end))
-                    .ok_or_else(|| anyhow::anyhow!("A packed paragraph has no place"))
-            };
-            let keys = section
-                .iter()
-                .map(|p| place(*p))
-                .collect::<anyhow::Result<Vec<_>>>()?;
-            spans.push(keys.clone());
-            items.push(AttentionItem {
-                queries: vec![place(document.paragraphs.len() - 1)?],
-                keys,
-                text: packed.text,
-            });
-        }
-        for ((section, keys), weights) in batch
-            .iter()
-            .zip(spans)
-            .zip(reader.attention_batch(items, pass.cancel)?)
-        {
-            let density: Vec<f64> = weights[0]
-                .iter()
-                .zip(&keys)
-                .map(|(weight, (start, end))| weight / (end - start).max(1) as f64)
-                .collect();
-            let mean = density.iter().sum::<f64>() / density.len().max(1) as f64;
-            if mean <= 0.0 {
-                continue;
-            }
-            scores.extend(
-                section
-                    .iter()
-                    .zip(density)
-                    .map(|(p, d)| Scored::new(Unit::Paragraph(*p), d / mean)),
-            );
-        }
-    }
-    Ok(scores)
-}
-
 /// What the conclusion loses, per token, when each body paragraph is taken out.
 ///
 /// Measured per section first: one the conclusion is no likelier for having
@@ -1648,42 +1511,6 @@ fn removed(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
                 scores.push(Scored::new(Unit::Paragraph(paragraph), whole - without));
             }
         }
-    }
-    Ok(scores)
-}
-
-fn attributed(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    let reader = pass.reader()?;
-    let document = pass.document;
-    let mut scores = Vec::new();
-    for section in sections(document, pass.budget()?) {
-        pass.check()?;
-        let packed = pack(document, &section);
-        let place = |paragraph: usize| {
-            packed
-                .span_of(paragraph)
-                .map(|span| (span.start, span.end))
-                .ok_or_else(|| anyhow::anyhow!("A packed paragraph has no place"))
-        };
-        let sources = section
-            .iter()
-            .map(|p| place(*p))
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        let given = reader.attribution(
-            &packed.text,
-            place(document.paragraphs.len() - 1)?,
-            sources.clone(),
-            pass.cancel,
-        )?;
-        scores.extend(
-            section
-                .iter()
-                .zip(given)
-                .zip(&sources)
-                .map(|((p, given), (start, end))| {
-                    Scored::new(Unit::Paragraph(*p), given / (end - start).max(1) as f64)
-                }),
-        );
     }
     Ok(scores)
 }
@@ -1805,16 +1632,9 @@ mod thesis_tests {
                 ReadOperation::Expectations { contexts, .. } => {
                     Some(("expectations", contexts.len()))
                 }
-                ReadOperation::AttentionBatch { items, .. } => Some(("attention", items.len())),
                 _ => None,
             });
             Ok(match operation {
-                ReadOperation::AttentionBatch { items, .. } => ReadResult::AttentionBatch {
-                    items: items
-                        .iter()
-                        .map(|item| vec![vec![1.0; item.keys.len()]; item.queries.len()])
-                        .collect(),
-                },
                 ReadOperation::Continuations { items } => ReadResult::Continuations {
                     items: items
                         .iter()
@@ -1899,8 +1719,6 @@ mod thesis_tests {
                     ReaderOperation::Continuations,
                 ],
                 layers: 1,
-                attention_layers: Vec::new(),
-                hidden_size: 1,
                 context_length: 4096,
                 precision: "4-bit".into(),
                 revision: "1".into(),
@@ -1929,17 +1747,14 @@ mod thesis_tests {
             cancel: &CancellationToken::new(),
             reading: None,
         };
-        let attention = divided_attention(&pass).unwrap();
         let reference = ambiguous(&pass).unwrap();
-        assert_eq!(attention.len(), 2);
         assert_eq!(reference.len(), 2);
         let openings = opened(&pass).unwrap();
         assert_eq!(openings.iter().filter(|s| s.score > 0.0).count(), 2);
         let calls = reader.1.lock().unwrap();
-        assert_eq!(calls.len(), 3);
-        assert_eq!(calls[0], ("attention", 2));
-        assert_eq!(calls[1].0, "continuations");
-        assert_eq!(calls[2], ("continuations", 4));
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, "continuations");
+        assert_eq!(calls[1], ("continuations", 4));
     }
 
     #[test]

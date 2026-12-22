@@ -9,7 +9,7 @@ const Z: f64 = 1.959_964;
 const RESAMPLES: usize = 1000;
 
 /// Planted documents, or labelled items, a score has to rest on before it sets
-/// a tier. No more than the held-out items of a tone, the smallest set there is.
+/// a tier.
 pub const MIN_DOCUMENTS: usize = 24;
 
 /// Documents of one planted flaw after which a signal may be given up on. It

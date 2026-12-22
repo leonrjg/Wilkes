@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { Brief, Decision } from "../lib/lovm";
 
-const BRIEF: Brief = { thesis: "T", audience: "A", tone: "", outline: ["One"], notes: [], terms: [] };
+const BRIEF: Brief = { thesis: "T", audience: "A", outline: ["One"], notes: [], terms: [] };
 const DECISION: Decision = {
   id: "mine", name: "Mine", about: "sentence", enabled: true,
   questions: [{ ask: "Is it?", answers: [{ name: "Yes", meaning: "", marks: true }, { name: "No", meaning: "", marks: false }] }],
@@ -658,7 +658,7 @@ describe("TauriSearchApi", () => {
     ["edit", (api) => api.lovmEdit("/a.md", "Text", 2, 3), { path: "/a.md", text: "Text", cursor: 2, revision: 3 }],
     ["close", (api) => api.lovmClose("/a.md"), { path: "/a.md" }],
     ["run_idle", (api) => api.lovmRunIdle("/a.md"), { path: "/a.md" }],
-    ["lens", (api) => api.lovmLens("/a.md", { kind: "tone", axis: "warmth" }), { path: "/a.md", lens: { kind: "tone", axis: "warmth" } }],
+    ["lens", (api) => api.lovmLens("/a.md", { kind: "predictability" }), { path: "/a.md", lens: { kind: "predictability" } }],
     ["state_at", (api) => api.lovmStateAt("/a.md", 4), { path: "/a.md", offset: 4 }],
     ["set_brief", (api) => api.lovmSetBrief("/a.md", BRIEF), { path: "/a.md", brief: BRIEF }],
     ["dismiss", (api) => api.lovmDismiss("/a.md", 5, "filler", null, "Meant"), { path: "/a.md", sentence: 5, badge: "filler", decision: null, reason: "Meant" }],
@@ -676,8 +676,6 @@ describe("TauriSearchApi", () => {
     ["signals", (api) => api.lovmSignals(), {}],
     ["validate", (api) => api.lovmValidate(), {}],
     ["cancel_validation", (api) => api.lovmCancelValidation(), {}],
-    ["dictionaries", (api) => api.lovmDictionaries(), {}],
-    ["install_dictionary", (api) => api.lovmInstallDictionary("dict"), { id: "dict" }],
   ])("invokes lovm_%s with its arguments in camel case", async (command, call, args) => {
     (invoke as any).mockResolvedValue("answer");
     await call(api);

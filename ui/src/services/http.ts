@@ -95,7 +95,6 @@ import type {
   Badge,
   Brief,
   Decision,
-  DictionaryStatus,
   Draft,
   DraftComparison,
   Lens,
@@ -1179,15 +1178,6 @@ export class HttpSearchApi implements SearchApi {
 
   async lovmCancelValidation(): Promise<void> {
     await this.lovm("cancel_validation");
-  }
-
-  async lovmDictionaries(): Promise<DictionaryStatus[]> {
-    const res = await this.lovm("dictionaries");
-    return res.json() as Promise<DictionaryStatus[]>;
-  }
-
-  async lovmInstallDictionary(id: string): Promise<void> {
-    await this.lovm("install_dictionary", { id });
   }
 
   async onLovmAnalysis(handler: (event: Analysis) => void): Promise<() => void> {

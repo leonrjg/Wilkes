@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, X } from "react-feather";
 import type { Lens, LensAvailability } from "../lib/lovm";
-import { LENS_OBSTACLES, LINE_PROFILES, TONE_AXES } from "../lib/lovm/labels";
+import { LENS_OBSTACLES, LINE_PROFILES } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
 import type { LovmAssistant } from "../hooks/useLovm";
 import LovmLine from "./LovmLine";
@@ -11,13 +11,7 @@ import { PaneError } from "./PaneError";
 const BUTTON = "inline-flex items-center gap-1 rounded border border-[var(--border-main)] px-1.5 py-0.5 text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-40 aria-pressed:bg-[var(--bg-active)] aria-pressed:text-[var(--text-main)]";
 const STEP = "rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] disabled:opacity-40";
 
-const DEPENDENCY_LABEL = "What this sentence rests on";
-
-function lensName(lens: Lens): string {
-  if (lens.kind === "predictability") return "Predictability";
-  if (lens.kind === "dependency") return DEPENDENCY_LABEL;
-  return TONE_AXES.find(({ axis }) => axis === lens.axis)?.label ?? lens.axis;
-}
+const LENS_NAMES: Record<Lens["kind"], string> = { predictability: "Predictability" };
 
 /** What the reader is doing, when that is not waiting for the writer. */
 function activity({ snapshot }: LovmAssistant): string | null {
@@ -167,7 +161,7 @@ export default function LovmBar({ assistant }: { assistant: LovmAssistant }) {
             <span className="inline-flex items-center gap-1.5 rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-1.5 py-0.5 text-[var(--text-main)]">
               <span aria-hidden="true" className="lovm-lens-scale h-2 w-6 rounded-sm" />
               <span title="The stronger the tint, the more of it, compared with the rest of the document">
-                {lensName(lens)}
+                {LENS_NAMES[lens.kind]}
                 {snapshot.lensWaiting && <span className="text-[var(--text-dim)]"> · with the next reading</span>}
               </span>
               <button
@@ -207,7 +201,7 @@ export default function LovmBar({ assistant }: { assistant: LovmAssistant }) {
 
 /** What is drawn in the text besides the marks themselves. */
 function ViewMenu({ assistant, onReadClosely }: { assistant: LovmAssistant; onReadClosely(): void }) {
-  const { session, snapshot, settings, remarks, current } = assistant;
+  const { session, snapshot, settings, remarks } = assistant;
   const { analysis, lens } = snapshot;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -222,8 +216,9 @@ function ViewMenu({ assistant, onReadClosely }: { assistant: LovmAssistant; onRe
     return () => document.removeEventListener("pointerdown", close);
   }, [open]);
 
-  const tint = (label: string, choice: Lens | null, availability: LensAvailability = "ready", needsSentence = false) => {
-    const obstacle = LENS_OBSTACLES[availability] ?? (needsSentence && !current ? "Put the caret in a sentence" : null);
+  const tint = (choice: Lens | null, availability: LensAvailability = "ready") => {
+    const label = choice ? LENS_NAMES[choice.kind] : "Nothing";
+    const obstacle = LENS_OBSTACLES[availability];
     return (
       <label
         key={label}
@@ -233,7 +228,7 @@ function ViewMenu({ assistant, onReadClosely }: { assistant: LovmAssistant; onRe
           type="radio"
           name="lovm-tint"
           aria-label={label}
-          checked={choice === null ? lens === null : lens !== null && lensName(lens) === label}
+          checked={choice?.kind === lens?.kind}
           disabled={obstacle !== null}
           onChange={() => session.setLens(choice)}
           className="h-3 w-3 shrink-0 translate-y-0.5 accent-[var(--accent-blue)]"
@@ -307,15 +302,8 @@ function ViewMenu({ assistant, onReadClosely }: { assistant: LovmAssistant; onRe
           {analysis && (
             <fieldset className="space-y-1.5">
               <legend className={`mb-1 ${LOVM_HEADING}`}>Tint the text by</legend>
-              {tint("Nothing", null)}
-              {tint("Predictability", { kind: "predictability" }, analysis.lenses.predictability)}
-              {TONE_AXES.map(({ axis, label }) => tint(label, { kind: "tone", axis }, analysis.lenses.tone[axis]))}
-              {tint(
-                DEPENDENCY_LABEL,
-                { kind: "dependency", sentence: current?.id ?? -1 },
-                analysis.lenses.dependency,
-                lens?.kind !== "dependency",
-              )}
+              {tint(null)}
+              {tint({ kind: "predictability" }, analysis.lenses.predictability)}
             </fieldset>
           )}
           <div className="space-y-1.5 border-t border-[var(--border-main)] pt-2">

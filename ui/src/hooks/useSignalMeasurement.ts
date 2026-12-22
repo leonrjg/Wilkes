@@ -111,7 +111,7 @@ export function useSignalMeasurement(api: Pick<
 
   const start = async () => {
     setError(null);
-    setProgress({ phase: "readouts", item: null, done: 0, total: 0, error: null });
+    setProgress({ phase: "signals", item: null, done: 0, total: 0, error: null });
     try {
       await api.lovmValidate();
     } catch (cause) {

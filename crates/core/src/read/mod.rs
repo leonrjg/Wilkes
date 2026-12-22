@@ -3,11 +3,9 @@
 //! [`Generator`](crate::generate::Generator).
 //!
 //! A reader is asked what happens to it while it reads a text — how expected
-//! each token is, what it would say next, what its layers hold — and never to
-//! write one. See `docs/lovm.md`, section 3.1.
+//! each token is, what it would say next — and never to write one. See `docs/lovm.md`, section 3.1.
 
 pub mod decide;
-pub mod dictionaries;
 pub mod engines;
 pub mod explain;
 pub(crate) mod store;
@@ -33,7 +31,7 @@ pub enum ReaderEngine {
     #[default]
     Transformers,
     /// The Python worker, through MLX: quantised models on Apple silicon, in a
-    /// fraction of the memory, without attention or input attribution.
+    /// fraction of the memory.
     Mlx,
 }
 
@@ -62,9 +60,6 @@ impl ReaderEngine {
 pub enum ReaderOperation {
     TokenLogprobs,
     Continuations,
-    HiddenStates,
-    Attention,
-    Attribution,
     PrefixReuse,
 }
 
@@ -74,12 +69,27 @@ impl ReaderOperation {
         match self {
             ReaderOperation::TokenLogprobs => "token probabilities",
             ReaderOperation::Continuations => "continuation scoring",
-            ReaderOperation::HiddenStates => "hidden states",
-            ReaderOperation::Attention => "attention weights",
-            ReaderOperation::Attribution => "input attribution",
             ReaderOperation::PrefixReuse => "prefix reuse",
         }
     }
+}
+
+/// The operations that are known here. One that is not was recorded, or is
+/// offered by a host, of another version of Wilkes, and nothing here asks for it.
+fn known_operations<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ReaderOperation>, D::Error> {
+    let named = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(named
+        .into_iter()
+        .filter_map(|name| match ReaderOperation::deserialize(&name) {
+            Ok(operation) => Some(operation),
+            Err(error) => {
+                tracing::debug!("a reader's operation is left out: {error}");
+                None
+            }
+        })
+        .collect())
 }
 
 /// What a model on an engine provides, known without loading it: the reading
@@ -90,11 +100,9 @@ pub struct ReaderCapability {
     pub model_id: String,
     pub display_name: String,
     pub description: String,
+    #[serde(deserialize_with = "known_operations")]
     pub operations: Vec<ReaderOperation>,
     pub layers: usize,
-    /// The layers whose attention weights can be read. A linear-attention
-    /// layer has none.
-    pub attention_layers: Vec<usize>,
     pub context_length: usize,
     pub is_cached: bool,
     pub is_default: bool,
@@ -128,17 +136,14 @@ pub struct ReaderCatalogue {
     /// [`decide`]. As the verifiers, there may be none.
     #[serde(default)]
     pub deciders: Vec<ReaderCapability>,
-    /// The feature dictionaries whose files are there, by catalogue id.
-    pub dictionaries: Vec<String>,
 }
 
 /// What an installed reader turned out to be, measured by loading it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReaderReport {
+    #[serde(deserialize_with = "known_operations")]
     pub operations: Vec<ReaderOperation>,
     pub layers: usize,
-    pub attention_layers: Vec<usize>,
-    pub hidden_size: usize,
     pub context_length: usize,
     /// The precision the weights are in, such as `bfloat16`.
     pub precision: String,
@@ -177,9 +182,9 @@ impl ReaderReport {
     }
 }
 
-/// Exactly which reader something was measured on. Everything fitted or
-/// measured against a reader is stored under [`Self::id`], as an embedding
-/// index is under its space.
+/// Exactly which reader something was measured on. Everything measured
+/// against a reader is stored under [`Self::id`], as an embedding index is
+/// under its space.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReaderIdentity {
     pub engine: ReaderEngine,
@@ -200,24 +205,14 @@ impl ReaderIdentity {
         }
     }
 
-    /// Unlike an embedding space's id this covers the artifacts: a readout is
-    /// a direction in one set of weights and means nothing in another.
+    /// Unlike an embedding space's id this covers the artifacts: a
+    /// tier earned with one set of weights says nothing of another.
     pub fn id(&self) -> String {
         let canonical = serde_json::to_vec(self).expect("a reader identity serializes");
         let digest = Sha256::digest(&canonical);
         let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
         format!("reader-{hex}")
     }
-}
-
-/// `[start, end)` in Unicode code points, as the worker counts them.
-pub type CharSpan = (usize, usize);
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AttentionItem {
-    pub text: String,
-    pub queries: Vec<CharSpan>,
-    pub keys: Vec<CharSpan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -237,64 +232,6 @@ pub struct JudgedText {
     /// read on from it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<usize>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SpannedText {
-    pub text: String,
-    pub spans: Vec<CharSpan>,
-}
-
-/// An item of a fitting set. Items sharing a `group` are never split between
-/// fitting and scoring.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LabelledSpan {
-    pub text: String,
-    pub span: CharSpan,
-    pub label: bool,
-    pub group: String,
-}
-
-/// A linear readout over one layer's states, pooled over a span.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LinearReadout {
-    pub layer: usize,
-    pub weights: Vec<f32>,
-    pub bias: f64,
-}
-
-/// Which files of a feature dictionary to read, as the worker needs them.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DictionaryFiles {
-    pub repository: String,
-    /// File name by layer. The layer is written out, as a JSON key is.
-    pub files: std::collections::BTreeMap<String, String>,
-    pub top_k: usize,
-    pub layout: DictionaryLayout,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DictionaryLayout {
-    /// Qwen-Scope's: `W_enc`, `W_dec`, `b_enc`, `b_dec` in a `.pt` per layer.
-    QwenTopk,
-}
-
-/// A concept as a weighted sum of dictionary features.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct BoundFeatures {
-    pub dictionary: DictionaryFiles,
-    pub layer: usize,
-    pub features: Vec<(usize, f64)>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReadoutKind {
-    /// The difference of class means over a contrast set.
-    Direction,
-    /// A logistic classifier over a labelled set.
-    Probe,
 }
 
 /// What is asked of a reader. Mirrored by `read_handlers.OPERATIONS` in the
@@ -330,73 +267,17 @@ pub enum ReadOperation {
         contexts: Vec<String>,
         tokens: usize,
     },
-    HiddenStates {
-        items: Vec<SpannedText>,
-        layers: Vec<usize>,
-        pooled: bool,
-    },
-    AttentionBatch {
-        items: Vec<AttentionItem>,
-        layers: Option<Vec<usize>>,
-    },
-    Attention {
-        text: String,
-        queries: Vec<CharSpan>,
-        keys: Vec<CharSpan>,
-        layers: Option<Vec<usize>>,
-    },
-    Attribution {
-        text: String,
-        target: CharSpan,
-        sources: Vec<CharSpan>,
-    },
-    /// Apply readouts and feature bindings beside the model, so that what
-    /// leaves the worker is one number per span.
-    Measure {
-        items: Vec<SpannedText>,
-        readouts: Vec<LinearReadout>,
-        bindings: Vec<BoundFeatures>,
-    },
-    FitReadout {
-        probe: ReadoutKind,
-        items: Vec<LabelledSpan>,
-        layers: Vec<usize>,
-    },
-    FitFeatures {
-        dictionary: DictionaryFiles,
-        items: Vec<LabelledSpan>,
-        layers: Vec<usize>,
-        count: usize,
-    },
-    DictionaryInstall {
-        dictionary: DictionaryFiles,
-        layers: Vec<usize>,
-    },
-    DictionaryFit {
-        dictionary: DictionaryFiles,
-        texts: Vec<String>,
-        layers: Vec<usize>,
-    },
 }
 
 impl ReadOperation {
     /// The model ability this needs, where it needs one a model may lack.
     pub fn requires(&self) -> Option<ReaderOperation> {
         match self {
-            ReadOperation::Capability | ReadOperation::DictionaryInstall { .. } => None,
+            ReadOperation::Capability => None,
             ReadOperation::TokenLogprobs { .. }
             | ReadOperation::Expectations { .. }
             | ReadOperation::Judgements { .. } => Some(ReaderOperation::TokenLogprobs),
             ReadOperation::Continuations { .. } => Some(ReaderOperation::Continuations),
-            ReadOperation::HiddenStates { .. }
-            | ReadOperation::Measure { .. }
-            | ReadOperation::FitReadout { .. }
-            | ReadOperation::FitFeatures { .. }
-            | ReadOperation::DictionaryFit { .. } => Some(ReaderOperation::HiddenStates),
-            ReadOperation::Attention { .. } | ReadOperation::AttentionBatch { .. } => {
-                Some(ReaderOperation::Attention)
-            }
-            ReadOperation::Attribution { .. } => Some(ReaderOperation::Attribution),
         }
     }
 }
@@ -428,16 +309,6 @@ impl ReadRequest {
     /// The operation and how much it carries, without the draft itself.
     pub fn redacted_for_log(&self) -> Self {
         let sized = |text: &str| format!("<{} characters>", text.chars().count());
-        let counted = |count: usize| SpannedText {
-            text: format!("<{count} text(s)>"),
-            spans: Vec::new(),
-        };
-        let labelled = |count: usize| LabelledSpan {
-            text: format!("<{count} item(s)>"),
-            span: (0, 0),
-            label: false,
-            group: String::new(),
-        };
         let operation = match &self.operation {
             ReadOperation::TokenLogprobs {
                 context,
@@ -470,75 +341,7 @@ impl ReadRequest {
                 contexts: vec![format!("<{} context(s)>", contexts.len())],
                 tokens: *tokens,
             },
-            ReadOperation::HiddenStates {
-                items,
-                layers,
-                pooled,
-            } => ReadOperation::HiddenStates {
-                items: vec![counted(items.len())],
-                layers: layers.clone(),
-                pooled: *pooled,
-            },
-            ReadOperation::AttentionBatch { items, layers } => ReadOperation::AttentionBatch {
-                items: vec![AttentionItem {
-                    text: format!("<{} text(s)>", items.len()),
-                    queries: Vec::new(),
-                    keys: Vec::new(),
-                }],
-                layers: layers.clone(),
-            },
-            ReadOperation::Attention { text, layers, .. } => ReadOperation::Attention {
-                text: sized(text),
-                queries: Vec::new(),
-                keys: Vec::new(),
-                layers: layers.clone(),
-            },
-            ReadOperation::Attribution { text, target, .. } => ReadOperation::Attribution {
-                text: sized(text),
-                target: *target,
-                sources: Vec::new(),
-            },
-            ReadOperation::Measure { items, .. } => ReadOperation::Measure {
-                items: vec![counted(items.len())],
-                readouts: Vec::new(),
-                bindings: Vec::new(),
-            },
-            ReadOperation::FitReadout {
-                probe,
-                items,
-                layers,
-            } => ReadOperation::FitReadout {
-                probe: *probe,
-                items: vec![labelled(items.len())],
-                layers: layers.clone(),
-            },
-            ReadOperation::FitFeatures {
-                dictionary,
-                items,
-                layers,
-                count,
-            } => ReadOperation::FitFeatures {
-                dictionary: dictionary.clone(),
-                items: vec![labelled(items.len())],
-                layers: layers.clone(),
-                count: *count,
-            },
-            ReadOperation::DictionaryFit {
-                dictionary,
-                texts,
-                layers,
-            } => ReadOperation::DictionaryFit {
-                dictionary: dictionary.clone(),
-                texts: vec![format!("<{} text(s)>", texts.len())],
-                layers: layers.clone(),
-            },
             ReadOperation::Capability => ReadOperation::Capability,
-            ReadOperation::DictionaryInstall { dictionary, layers } => {
-                ReadOperation::DictionaryInstall {
-                    dictionary: dictionary.clone(),
-                    layers: layers.clone(),
-                }
-            }
         };
         Self {
             id: self.id,
@@ -584,24 +387,6 @@ pub struct ScoredContinuation {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct FittedReadout {
-    #[serde(flatten)]
-    pub readout: LinearReadout,
-    /// Every item kept out of the fit: its position among them, and its score.
-    pub held_out_scores: Vec<(usize, f64)>,
-    /// Cross-validated score of every layer tried.
-    pub layer_scores: Vec<(usize, f64)>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct FoundFeatures {
-    pub layer: usize,
-    pub features: Vec<(usize, f64)>,
-    /// As in [`FittedReadout`].
-    pub held_out_scores: Vec<(usize, f64)>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReadResult {
     Capability(ReaderReport),
@@ -617,31 +402,6 @@ pub enum ReadResult {
     /// Per context: nothing for one the reader would rather end there.
     Expectations {
         items: Vec<Option<ExpectedText>>,
-    },
-    /// Per item, span, layer and, unless pooled, token.
-    HiddenStates {
-        items: Vec<Vec<Vec<Vec<Vec<f32>>>>>,
-    },
-    /// Per text, per query, per key.
-    AttentionBatch {
-        items: Vec<Vec<Vec<f64>>>,
-    },
-    Attention {
-        weights: Vec<Vec<f64>>,
-    },
-    Attribution {
-        contributions: Vec<f64>,
-    },
-    /// Per item, per span: the readouts, then the bindings, as asked.
-    Measure {
-        items: Vec<Vec<Vec<f64>>>,
-    },
-    Readout(FittedReadout),
-    Features(FoundFeatures),
-    Installed,
-    /// Layer and the share of variance reconstructed there.
-    DictionaryFit {
-        explained: Vec<(usize, f64)>,
     },
 }
 
@@ -810,124 +570,6 @@ pub trait Reader: Send + Sync {
         }
     }
 
-    fn attention_batch(
-        &self,
-        items: Vec<AttentionItem>,
-        cancel: &CancellationToken,
-    ) -> anyhow::Result<Vec<Vec<Vec<f64>>>> {
-        let expected: Vec<_> = items
-            .iter()
-            .map(|i| (i.queries.len(), i.keys.len()))
-            .collect();
-        match self.perform(
-            ReadOperation::AttentionBatch {
-                items,
-                layers: None,
-            },
-            cancel,
-        )? {
-            ReadResult::AttentionBatch { items } => {
-                anyhow::ensure!(
-                    items.len() == expected.len()
-                        && items
-                            .iter()
-                            .zip(expected)
-                            .all(|(matrix, (q, k))| matrix.len() == q
-                                && matrix.iter().all(|row| row.len() == k)),
-                    "The reader did not weigh every span in the batch"
-                );
-                Ok(items)
-            }
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    fn attention(
-        &self,
-        text: &str,
-        queries: Vec<CharSpan>,
-        keys: Vec<CharSpan>,
-        cancel: &CancellationToken,
-    ) -> anyhow::Result<Vec<Vec<f64>>> {
-        let shape = (queries.len(), keys.len());
-        match self.perform(
-            ReadOperation::Attention {
-                text: text.to_string(),
-                queries,
-                keys,
-                layers: None,
-            },
-            cancel,
-        )? {
-            ReadResult::Attention { weights } => {
-                anyhow::ensure!(
-                    weights.len() == shape.0 && weights.iter().all(|row| row.len() == shape.1),
-                    "The reader did not weigh every span"
-                );
-                Ok(weights)
-            }
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    fn attribution(
-        &self,
-        text: &str,
-        target: CharSpan,
-        sources: Vec<CharSpan>,
-        cancel: &CancellationToken,
-    ) -> anyhow::Result<Vec<f64>> {
-        let expected = sources.len();
-        match self.perform(
-            ReadOperation::Attribution {
-                text: text.to_string(),
-                target,
-                sources,
-            },
-            cancel,
-        )? {
-            ReadResult::Attribution { contributions } => {
-                anyhow::ensure!(
-                    contributions.len() == expected,
-                    "The reader did not attribute to every source"
-                );
-                Ok(contributions)
-            }
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    fn measure(
-        &self,
-        items: Vec<SpannedText>,
-        readouts: Vec<LinearReadout>,
-        bindings: Vec<BoundFeatures>,
-        cancel: &CancellationToken,
-    ) -> anyhow::Result<Vec<Vec<Vec<f64>>>> {
-        if items.is_empty() {
-            return Ok(Vec::new());
-        }
-        let expected: Vec<usize> = items.iter().map(|item| item.spans.len()).collect();
-        let width = readouts.len() + bindings.len();
-        match self.perform(
-            ReadOperation::Measure {
-                items,
-                readouts,
-                bindings,
-            },
-            cancel,
-        )? {
-            ReadResult::Measure { items } => {
-                anyhow::ensure!(
-                    items.iter().map(Vec::len).eq(expected.iter().copied())
-                        && items.iter().flatten().all(|scores| scores.len() == width),
-                    "The reader did not measure every span"
-                );
-                Ok(items)
-            }
-            other => Err(unexpected(&other)),
-        }
-    }
 }
 
 pub(crate) fn unexpected(result: &ReadResult) -> anyhow::Error {
@@ -949,8 +591,6 @@ mod tests {
         ReaderReport {
             operations: vec![ReaderOperation::TokenLogprobs],
             layers: 4,
-            attention_layers: vec![1, 3],
-            hidden_size: 32,
             context_length: 2048,
             precision: "bfloat16".into(),
             revision: "abc".into(),
@@ -977,6 +617,15 @@ mod tests {
             ..report()
         };
         assert_eq!(starved.window_tokens(), MIN_WINDOW_TOKENS);
+    }
+
+    /// A record made, or a host running, before one was taken out of Wilkes.
+    #[test]
+    fn an_operation_that_is_not_known_here_is_left_out() {
+        let mut json = serde_json::to_value(report()).unwrap();
+        json["operations"] = serde_json::json!(["token_logprobs", "hidden_states"]);
+        json["hidden_size"] = 32.into();
+        assert_eq!(serde_json::from_value::<ReaderReport>(json).unwrap(), report());
     }
 
     #[test]
@@ -1007,31 +656,20 @@ mod tests {
         let request = ReadRequest {
             id: 7,
             quantise: None,
-            operation: ReadOperation::Measure {
-                items: vec![SpannedText {
-                    text: "the ice".into(),
-                    spans: vec![(4, 7)],
-                }],
-                readouts: vec![],
-                bindings: vec![BoundFeatures {
-                    dictionary: DictionaryFiles {
-                        repository: "r".into(),
-                        files: [("3".to_string(), "layer3.sae.pt".to_string())].into(),
-                        top_k: 50,
-                        layout: DictionaryLayout::QwenTopk,
-                    },
-                    layer: 3,
-                    features: vec![(9, 0.5)],
+            operation: ReadOperation::Continuations {
+                items: vec![ContinuationItem {
+                    context: "the".into(),
+                    candidates: vec![" ice".into()],
                 }],
             },
         };
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json["id"], 7);
-        assert_eq!(json["op"], "measure");
-        assert_eq!(json["items"][0]["spans"][0], serde_json::json!([4, 7]));
-        let dictionary = &json["bindings"][0]["dictionary"];
-        assert_eq!(dictionary["files"]["3"], "layer3.sae.pt");
-        assert_eq!(dictionary["layout"], "qwen_topk");
+        assert_eq!(json["op"], "continuations");
+        assert_eq!(
+            json["items"],
+            serde_json::json!([{ "context": "the", "candidates": [" ice"] }])
+        );
         assert!(json.get("quantise").is_none());
         assert_eq!(serde_json::from_value::<ReadRequest>(json).unwrap(), request);
 

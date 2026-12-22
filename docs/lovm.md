@@ -4,7 +4,7 @@ LOVM reads a draft the way a first-time reader would and reports what happened t
 
 It is built from model-agnostic components. A model is described by what it can provide; a signal states what it needs; whatever a given model supports is measured on that model and shown accordingly.
 
-Later measurements and the changes they bring are in [addendum 1](lovm-addendum-1.md) and [addendum 2](lovm-addendum-2.md). [Addendum 3](lovm-addendum-3.md) adds the reasoning checker and [addendum 4](lovm-addendum-4.md) the decisions, which replace the claim check and the search for missed outline points.
+Later measurements and the changes they bring are in [addendum 1](lovm-addendum-1.md) and [addendum 2](lovm-addendum-2.md). [Addendum 3](lovm-addendum-3.md) adds the reasoning checker and [addendum 4](lovm-addendum-4.md) the decisions, which replace the claim check and the search for missed outline points. [Addendum 5](lovm-addendum-5.md) says why nothing here reads a model's hidden states any more.
 
 ## 1. How it fits together
 
@@ -21,7 +21,7 @@ Signal sources are the model roles: the existing `Embedder` and `Generator`, a s
 
 ## 2. Inputs from the writer
 
-- **Brief**: thesis in a sentence, intended audience, target tone; optionally an outline and source notes. Stored with the document. Signals that compare against it list the field they need.
+- **Brief**: thesis in a sentence, intended audience; optionally an outline and source notes. Stored with the document. Signals that compare against it list the field they need.
 - **Writer baseline**: the writer's earlier documents, used to express a score relative to their usual writing and as host texts for validation (3.6).
 
 ## 3. Components
@@ -36,46 +36,28 @@ Operations, each optional per engine and model:
 |---|---|
 | Token log-probabilities | For each token of a text: its log-probability, character offsets, and the top alternatives at that position |
 | Continuation scoring | The log-probability of each candidate continuation after a shared context |
-| Hidden states | Vectors at requested layers for requested token spans, pooled or per token |
-| Attention | Weight from one span to others, for the layers that expose it |
-| Input attribution | Gradient-based contribution of each input token to a continuation's probability |
 | Prefix reuse | Extends an already-read prefix without re-reading it |
 
 - **What is read and what is predicted are apart.** Only the positions that predict a token asked for go through the output head, which over a large vocabulary costs as much as the rest of the model; the tokens before them are read in the same pass. The likeliest alternatives of a token are found among the slices of the vocabulary whose highest are highest, not by a partition of all of it.
 - **Checkpoints** are points in a text that reading can go on from, and belong to the reader rather than to a text. They form a tree: texts that start alike share theirs up to where they part, so a draft with a paragraph taken out, or a question put behind it, is read from there on. One is left at each blank line, which is where such texts part. Each holds only what its tokens added to the states that grow with the text, beside a copy of those that do not. Together they take an eighth of the free memory at most, and no more than 2 GB; past that the one longest unused goes.
 - **Recorded texts** are named by the caller: how expected each token of a draft was is kept under its name, and asked of the model only where the draft has changed.
-- **What is asked together is read together.** Candidates after one context are scored from one reading of it, and short contexts that open alike read what they share once and go on side by side. Every readout of a sentence comes from one pass, which ends at the deepest layer any of them needs. The continuations of several texts are written side by side on MLX; a batch makes nothing else there faster, since the time goes by the token.
-- **`ReaderCapability`**: what a model on an engine provides, known without loading it, in the manner of `EmbedderCapability`: which operations, how many layers, which layers expose attention, context length, size.
-- **Reader identity**: engine, model, artifact revision, precision or quantisation, tokenizer. Everything fitted or measured against a reader (readouts, feature bindings, tiers) is stored under this identity, as embedding indexes are under `EmbeddingSpaceIdentity`.
+- **What is asked together is read together.** Candidates after one context are scored from one reading of it, and short contexts that open alike read what they share once and go on side by side. The continuations of several texts are written side by side on MLX; a batch makes nothing else there faster, since the time goes by the token.
+- **`ReaderCapability`**: what a model on an engine provides, known without loading it, in the manner of `EmbedderCapability`: which operations, how many layers, context length, size.
+- **Reader identity**: engine, model, artifact revision, precision or quantisation, tokenizer. Everything measured against a reader is stored under this identity, as embedding indexes are under `EmbeddingSpaceIdentity`.
 - **Worker kind**: the Reader is its own worker kind with its own residency permit, beside embed, generate and recognize.
-- **First engine**: the Python worker. Transformers returns every operation above from one forward pass for an arbitrary Hugging Face model, and a model that needs a different Transformers release gets its own environment through the existing per-model environments. Candle and Ollama can later report the subset they expose (token log-probabilities and continuation scoring from the decoder's logits).
-- **Where it runs**: this machine's worker, or another Wilkes over its HTTP API. What can be read with, the memory a model is put beside and the dictionaries that are installed are those of the machine that reads. The text of each read crosses and its answer comes back; readouts, bindings, fits and tiers are kept here under the reader identity, and a host whose reader no longer has that identity refuses the read.
+- **First engine**: the Python worker. Transformers provides every operation above for an arbitrary Hugging Face model, and a model that needs a different Transformers release gets its own environment through the existing per-model environments. Candle and Ollama can later report the subset they expose (token log-probabilities and continuation scoring from the decoder's logits).
+- **Where it runs**: this machine's worker, or another Wilkes over its HTTP API. What can be read with, and the memory a model is put beside, are those of the machine that reads. The text of each read crosses and its answer comes back; tiers are kept here under the reader identity, and a host whose reader no longer has that identity refuses the read.
 
-### 3.2 Feature dictionaries (sparse autoencoders)
+### 3.2 Feature dictionaries, 3.3 Readouts
 
-First-party support for dictionaries that decompose a reader's hidden states into sparse features.
-
-- **Catalogue entry**: the reader it was trained on, repository, layers covered, width, sparsity, hook point, tensor layout.
-- **Encode**: hidden states at a layer in, sparse feature activations out. It runs beside the reader, so only the requested features for the requested spans leave the worker.
-- **Fit check**: the share of hidden-state variance a dictionary reconstructs on the installed reader, measured at install. This covers a reader that differs from the one the dictionary was trained on, such as a quantised or fine-tuned variant.
-- **Feature finder**: dictionaries ship without labels, so a named concept (hedging, warmth) is bound to features by running a contrast set (3.4) and keeping the features that separate it on held-out items. Bindings are stored per reader identity and dictionary, with their held-out score.
-
-### 3.3 Readouts
-
-Linear readouts over hidden states, for concepts that do not need a dictionary.
-
-- **Direction**: the difference of class means over a contrast set.
-- **Probe**: a logistic classifier over a labelled set.
-- Both are fitted per reader identity from the reference sets, with the layer chosen by cross-validation, and stored with their held-out score. Applying one returns a number per span and runs beside the reader.
+Removed, see [addendum 5](lovm-addendum-5.md).
 
 ### 3.4 Reference sets
 
-Versioned data shipped with Wilkes, used to fit readouts, find features and validate signals.
+Versioned data shipped with Wilkes, used to validate signals.
 
-- **Contrast pairs**: hedged and direct, abstract and concrete, and further tone axes.
-- **Labelled sets**: true and false statements, beginner and expert explanations.
-- **Control sets**: items that separate a concept from its confounds, such as long direct sentences and sentences that mention hedge words without hedging.
-- **Planters**: procedures that plant one known flaw in a host text and record where: an unrelated paragraph, a same-subject tangent, a paraphrase of an earlier paragraph, a restating sentence, a swapped word pair, a hedged sentence, a register rewrite, a truncated enumeration, a conclusion that argues the opposite. Planters that rewrite text use the `Generator`. Host texts are bundled essays and the writer baseline.
+- **Labelled sets**: items that carry their own answer, such as beginner and expert explanations.
+- **Planters**: procedures that plant one known flaw in a host text and record where: an unrelated paragraph, a same-subject tangent, a paraphrase of an earlier paragraph, a restating sentence, a swapped word pair, a register rewrite, a truncated enumeration, a conclusion that argues the opposite. Planters that rewrite text use the `Generator`. Host texts are bundled essays and the writer baseline.
 
 ### 3.5 Signal registry
 
@@ -83,16 +65,16 @@ The one place a signal is defined. An entry holds:
 
 - its id and the claim it makes;
 - its unit (token, sentence, paragraph, pair of spans, document);
-- what it needs: an embedder role, reader operations, named readouts or feature bindings, brief fields;
+- what it needs: an embedder role, reader operations, brief fields;
 - its cadence (3.7);
 - the computation, from a document view and those dependencies to scored units;
 - the planters that test it.
 
-A signal is available on a configuration when everything it needs is present. Two signals can make the same claim by different means (reference ambiguity by continuation scoring, and by attention); they are separate entries that support the same event.
+A signal is available on a configuration when everything it needs is present. Two signals can make the same claim by different means (a repeated paragraph by the embedder, and by token log-probabilities); they are separate entries that support the same event.
 
 ### 3.6 Validation and tiers
 
-For a configuration (embedder, style embedder, reader, dictionary), each available signal is run over planted texts and scored on how well it ranks the planted unit within its document. The score sets the signal's tier on that configuration:
+For a configuration (embedder, style embedder, reader), each available signal is run over planted texts and scored on how well it ranks the planted unit within its document. The score sets the signal's tier on that configuration:
 
 - **Established**: raises an event on its own.
 - **Tentative**: raises an event marked tentative.
@@ -105,10 +87,9 @@ For a configuration (embedder, style embedder, reader, dictionary), each availab
 | Corroborating | above chance | at least 0.65 |
 | Uninformative (listed, not used) | below that | below that |
 
-- The band is read from the lower bound of the score's confidence interval, over at least 24 planted documents or labelled items per signal. The tones have the fewest, 24 held-out sentences each; they are also put to their control sets of 40 to 80.
+- The band is read from the lower bound of the score's confidence interval, over at least 24 planted documents or labelled items per signal.
 - Each planter makes three documents of an essay, 36 over the bundled twelve. Established takes 35 or more, all of them right.
 - A signal graded by how often it ranks the planted unit first is given up on, at the end of an essay, once for one of its flaws it has been tried on at least 12 documents and was right on one in twelve of them at most. Each flaw is counted on its own, since the grade is the worst flaw's: a signal that finds unrelated paragraphs but not tangents is uninformative whatever its count over both. It is listed as uninformative, with the score it had. One that is right two times in five on a flaw is given up on once in fifty; three times in ten, once in eleven; one time in five, three times in ten.
-- A signal that has a control set takes the lower of its planted-flaw score and its control score.
 - A run takes one text at a time and puts every signal to it, the texts made of one essay together, so that the reader goes on from what it has read. Scores are kept on disk as they come; a run that was stopped goes on from them, and they are dropped once the tiers are stored.
 
 A signal fires above the score that all but one in fifty units of the host essays stay under, or above its floor when that is higher.
@@ -123,14 +104,13 @@ One per open document. It owns:
 - **Caches**: signal results keyed by unit content, the context they depended on, and configuration identity.
 - **Scheduling** in three cadences:
   - *keystroke*: extend the reader's prefix; token log-probabilities and the expected continuation;
-  - *pause*: embedding, readout and feature signals for changed units and the units that depend on them;
-  - *idle or on request*: per-paragraph removal tests, attribution, explanations.
+  - *pause*: embedding and continuation signals for changed units and the units that depend on them;
+  - *idle or on request*: per-paragraph removal tests, explanations.
 - **Cancellation**: an edit cancels work it has made stale.
 - **Normalisation**: each score is expressed as a rank within the document and relative to the writer baseline.
 - **Windows** for documents longer than the reader can hold. The window size comes from memory per token, measured for the installed reader at install.
-  - *Local signals* (predictability, promises, reference, tone) read overlapping windows aligned to paragraph boundaries, each prefixed with the brief's thesis and the opening paragraph.
-  - *Document-level signals* (dependency, thesis likelihood) read a packed window: the opening, the conclusion and the candidate paragraphs. Dependency is measured per section first, then per paragraph inside the sections that carry weight.
-  - Hidden states and attention are requested for the spans and layers a signal needs.
+  - *Local signals* (predictability, promises, reference) read overlapping windows aligned to paragraph boundaries, each prefixed with the brief's thesis and the opening paragraph.
+  - *Document-level signals* (dependency, thesis likelihood) read the opening, the conclusion and the candidate paragraphs. Dependency is measured per section first, then per paragraph inside the sections that carry weight.
 
 It emits events as they are established, revised or withdrawn.
 
@@ -155,7 +135,7 @@ In the text:
 - a badge after each sentence, filled for established events and outlined for tentative ones;
 - an underline on the very words a badge is about, where its event is about words (a surprisal spike, an ambiguous reference);
 - margin remarks beside the sentences that caused them;
-- lenses that tint the text by one signal (predictability, a tone feature, what a chosen sentence depends on);
+- a lens that tints the text by predictability;
 - the expected continuation at the caret.
 
 Above the text, one row: the number of marks and the way to the next and the previous, the line across the piece with a point at each mark, linked to the text both ways, what is drawn in the text (View), and the panel (Review). When the signals have not been measured on the models in use, or none of them is reliable on these, the row says so in place of the line: a draft without marks must not pass for a good one when the reader could not have made any. A pause or idle pass is announced as it starts, so that what a quick pass found is not taken for all there is.
@@ -180,19 +160,16 @@ First-pass results are from `Qwen3.5-2B-Base` and three embedding models on smal
 |---|---|---|---|
 | Predictability | This run is what anyone would write; this token is a stumble | Token log-probabilities | Clichés lower in 17 of 17 pairs; word-order errors raised surprisal in 98% |
 | Open promise | An enumerated promise is open or delivered | Continuation scoring | 0.85 while open, 0.01 once delivered |
-| Reference (readout) | A pronoun has more than one plausible antecedent | Continuation scoring | AUC 0.89 |
-| Reference (attention) | Same | Attention | AUC 0.79, biased to the nearer noun |
-| Tone | Hedging, concreteness and further axes | Feature binding; or hidden states, direction | Planted hedge ranked first in 3 of 3; features ignore mere mentions |
+| Reference | A pronoun has more than one plausible antecedent | Continuation scoring | AUC 0.89 |
 | Audience | Who the text reads as written for | Continuation scoring | 12 of 12 on very distinct texts |
-| Unused paragraph | Nothing later rests on this | Attention; or continuation scoring per removal | Attention 6 of 6; removal 3 of 6 first, the rest second |
-| Dependency ordering | What the conclusion rests on most | Attention, removal, input attribution | Methods disagree |
-| Doubt | The reader doubts this claim | Hidden states, probe | 98% on city facts; 61–67% on general claims |
+| Unused paragraph | Nothing later rests on this | Continuation scoring per removal | 3 of 6 first, the rest second |
+| Dependency ordering | What the conclusion rests on most | Continuation scoring per removal | Disagreed with attention and attribution, since removed |
 | Thesis likelihood | How well the reader could state the thesis here | Continuation scoring, brief | Jumps when the thesis is stated; weak on tangents |
 | Flow | A rough transition between paragraphs | Embedder | 9 of 9 on unrelated and on tangent paragraphs |
 | Thesis drift | A paragraph far from the thesis | Embedder, brief | 9 of 9 and 9 of 9 |
 | Redundancy | A paragraph repeats a distant one | Embedder; token log-probabilities to corroborate | Top pair in 9 of 9 |
 | Filler | A sentence restates the one before | Embedder; token log-probabilities to corroborate | AUC 0.89–0.98 |
-| Coverage | A note is unused; a claim has nothing nearby in the library | Embedder, notes | AUC 0.91–0.96 |
+| Coverage | A note is unused | Embedder, notes | AUC 0.91–0.96 |
 | Voice | A passage does not sound like the rest | Style embedder | StyleDistance 3 of 3; general embedders 3 of 9 |
 | Ending on topic | The conclusion addresses the opening | Embedder | Detects unrelated endings only |
 | Ending stance | The conclusion agrees with the thesis | Generator (3.9) | Not yet run |
@@ -208,16 +185,15 @@ First-pass results are from `Qwen3.5-2B-Base` and three embedding models on smal
 | Off-thesis, tangent | Drift, flow break and unused paragraph together; two of the three for a tangent |
 | Said already | Redundancy |
 | Filler | Filler |
-| Hedged, voice shift | Tone, voice |
-| Hanging claim | Doubt, with no coverage nearby |
+| Voice shift | Voice |
 | Doesn't hold | Unsound step, see [addendum 3](lovm-addendum-3.md) |
 | Decision | A question the writer has asked of every draft, see [addendum 4](lovm-addendum-4.md) |
-| Great, brilliant | Surprising and depended on; provisional until the draft is complete |
+| Great | Surprising and depended on; provisional until the draft is complete |
 | Turning point | The paragraph where thesis likelihood jumps |
 
 ## 6. Implementation tasks
 
-Grouped by milestone, in build order. Each milestone leaves something usable; tasks within one are listed in dependency order.
+Grouped by milestone, in build order. Each milestone leaves something usable; tasks within one are listed in dependency order. This is the list as it was planned: what M5, M6 and M7 say of hidden states, dictionaries, attention and attribution was built and has been removed, see [addendum 5](lovm-addendum-5.md).
 
 ### M1. Reader role
 

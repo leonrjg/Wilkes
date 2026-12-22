@@ -21,14 +21,10 @@ export const BADGES: Record<Badge, { symbol: string; label: string; meaning: str
   missing_link: { symbol: "↹", label: "Missing link", meaning: "This shifts direction without a transition word.", tone: "caution" },
   said_already: { symbol: "↺", label: "Said already", meaning: "The reader has read this before, further up.", tone: "caution" },
   filler: { symbol: "≈", label: "Filler", meaning: "This restates the sentence before it.", tone: "caution" },
-  hedged: { symbol: "~", label: "Hedged", meaning: "The claim backs away from itself.", tone: "caution" },
-  tone_mismatch: { symbol: "∿", label: "Off tone", meaning: "The tone here pulls away from the tone in the brief.", tone: "caution" },
   voice_shift: { symbol: "♪", label: "Voice shift", meaning: "This does not sound like the rest.", tone: "caution" },
-  hanging_claim: { symbol: "?!", label: "Hanging claim", meaning: "The reader doubts this, and nothing nearby supports it.", tone: "problem" },
   unsound: { symbol: "✗", label: "Doesn't hold", meaning: "This does not seem to hold, or to follow from what comes before.", tone: "problem" },
   decision: { symbol: "◇", label: "Decision", meaning: "A question you have asked of your drafts came out this way.", tone: "caution" },
   great: { symbol: "!", label: "Great", meaning: "Unexpected, and later text rests on it.", tone: "good" },
-  brilliant: { symbol: "!!", label: "Brilliant", meaning: "Very unexpected, and much of the piece rests on it.", tone: "good" },
   turning_point: { symbol: "◆", label: "Turning point", meaning: "Here the reader works out what the piece is about.", tone: "good" },
 };
 
@@ -50,12 +46,8 @@ export const EVENTS: Record<EventKind, string> = {
   against_thesis: "This paragraph reads as arguing against your thesis",
   redundancy: "The reader has read this already",
   filler: "This restates the sentence before it",
-  hedged: "The claim backs away from itself",
-  tone_mismatch: "The tone pulls away from the brief",
   voice_shift: "This does not sound like the rest",
-  doubt: "The reader doubts this claim",
   unsound: "This does not seem to hold, or to follow from what comes before",
-  uncovered_claim: "Nothing in the library covers this claim",
   unused_note: "A note is not used",
   depended_on: "Later text rests on this, and it was not expected",
   thesis_jump: "Here the reader works out your thesis",
@@ -78,26 +70,22 @@ export const CADENCES: Record<Cadence, string> = {
 };
 
 export const READER_ENGINES: Record<ReaderEngine, { label: string; blurb: string }> = {
-  transformers: { label: "Transformers", blurb: "Provides everything, on any machine." },
+  transformers: { label: "Transformers", blurb: "Reads models at full precision, on any machine." },
   mlx: {
     label: "MLX",
-    blurb: "Reads quantised models on Apple silicon, in less memory. It has no attention or input attribution, so some signals stay unavailable.",
+    blurb: "Reads quantised models on Apple silicon, in less memory.",
   },
 };
 
 export const OPERATIONS: Record<ReaderOperation, string> = {
   token_logprobs: "word predictability",
   continuations: "scoring continuations",
-  hidden_states: "hidden states",
-  attention: "attention",
-  attribution: "attribution",
   prefix_reuse: "fast re-reading",
 };
 
 /** What keeps a lens from being chosen. */
 export const LENS_OBSTACLES: Record<LensAvailability, string | null> = {
   ready: null,
-  unmeasured: "Measure the signals first",
   unsupported: "Not with this reader",
 };
 
@@ -141,16 +129,6 @@ export const DECISION_ABOUT: Record<DecisionAbout, { label: string; hint: string
   term: { label: "Each term to explain", hint: "From the draft's brief. The model is given the draft." },
   library: { label: "Each sentence, with a library page", hint: "The pages nearest to the sentence, one at a time." },
 };
-
-/** The tone lenses. The contract names an axis by a plain string and lists
- *  none; these are the axes `crates/core/src/lovm/reference/contrast_pairs.json`
- *  defines, so one added there is added here. */
-export const TONE_AXES: { axis: string; label: string }[] = [
-  { axis: "hedging", label: "Hedging" },
-  { axis: "concreteness", label: "Concreteness" },
-  { axis: "formality", label: "Formality" },
-  { axis: "warmth", label: "Warmth" },
-];
 
 /** The continuous signal profiles the line across the piece can show. */
 export const LINE_PROFILES: Record<string, { label: string; high: string; low: string }> = {

@@ -114,7 +114,6 @@ import type {
   Badge,
   Brief,
   Decision,
-  DictionaryStatus,
   Draft,
   DraftComparison,
   Lens,
@@ -929,14 +928,6 @@ export class TauriSearchApi implements SearchApi {
 
   async lovmCancelValidation(): Promise<void> {
     await invoke("lovm_cancel_validation");
-  }
-
-  async lovmDictionaries(): Promise<DictionaryStatus[]> {
-    return invoke<DictionaryStatus[]>("lovm_dictionaries");
-  }
-
-  async lovmInstallDictionary(id: string): Promise<void> {
-    await invoke("lovm_install_dictionary", { id });
   }
 
   async onLovmAnalysis(handler: (analysis: Analysis) => void): Promise<() => void> {

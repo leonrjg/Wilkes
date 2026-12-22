@@ -99,6 +99,7 @@ impl Drop for SearchLogTracker {
 #[serde(default)]
 pub struct LovmDocument {
     pub brief: wilkes_core::lovm::types::Brief,
+    #[serde(deserialize_with = "wilkes_core::lovm::types::kept_dismissals")]
     pub dismissals: Vec<wilkes_core::lovm::types::SavedDismissal>,
     pub drafts: Vec<wilkes_core::lovm::session::SavedDraft>,
 }
@@ -1529,7 +1530,7 @@ mod tests {
             },
             dismissals: vec![SavedDismissal {
                 text: "It might.".into(),
-                badge: Badge::Hedged,
+                badge: Badge::Filler,
                 decision: None,
                 reason: "on purpose".into(),
             }],
@@ -1540,6 +1541,16 @@ mod tests {
         store.rekey_document(old, new).unwrap();
         assert_eq!(store.lovm_document(new).unwrap(), document);
         assert_eq!(store.lovm_document(old).unwrap(), LovmDocument::default());
+
+        // As a version kept it that had a tone in the brief and more badges.
+        let mut kept = serde_json::to_value(&document).unwrap();
+        kept["brief"]["tone"] = "warm".into();
+        let mut retired = kept["dismissals"][0].clone();
+        retired["badge"] = "hedged".into();
+        kept["dismissals"].as_array_mut().unwrap().push(retired);
+        assert_eq!(serde_json::from_value::<LovmDocument>(kept.clone()).unwrap(), document);
+        kept["dismissals"][0]["badge"] = "nonsense".into();
+        assert!(serde_json::from_value::<LovmDocument>(kept).is_err());
     }
 
     #[test]

@@ -11,12 +11,11 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use super::events::{Calibration, Calibrations};
-use super::fitting::Evidence;
 use super::planters::{brief_of, Plant, Planted, Soil, PER_HOST};
-use super::reference::{Essay, LabelledSet, ReferenceSets, StatementKind};
+use super::reference::{Essay, LabelledSet, ReferenceSets};
 use super::segment::{content_key, Document, IdSource};
 use super::signals::{
-    claim_coverage, registry, Cache, Concept, Dependencies, Need, Pass, Signal, Trial, Unit,
+    registry, Cache, Dependencies, Pass, Signal, Trial, Unit,
 };
 use super::statistics::{
     is_hopeless, mean_and_spread, pooled, quantile, share, tier, within_documents, Estimate,
@@ -34,20 +33,18 @@ pub struct Configuration {
     pub embedder: Option<String>,
     pub style_embedder: Option<String>,
     pub reader: Option<String>,
-    pub dictionary: Option<String>,
     /// Judges the generator signals and writes the flaws that need rewriting.
     pub generator: Option<String>,
 }
 
 impl Configuration {
-    pub fn of(dependencies: &Dependencies, dictionary: Option<&str>) -> Self {
+    pub fn of(dependencies: &Dependencies) -> Self {
         let space =
             |e: &std::sync::Arc<dyn crate::embed::Embedder>| e.embedding_space_identity().id().0;
         Self {
             embedder: dependencies.embedder.as_ref().map(space),
             style_embedder: dependencies.style.as_ref().map(space),
             reader: dependencies.reader.as_ref().map(|r| r.identity().id()),
-            dictionary: dictionary.map(str::to_string),
             generator: dependencies
                 .generator
                 .as_ref()
@@ -311,52 +308,11 @@ fn metric_of(signal: &Signal) -> Metric {
     }
 }
 
-/// What the evidence of a fitted concept is worth: the lower of how it did on
-/// held-out items, of one kind if one is named, and on its control set.
-fn held_out(evidence: &Evidence, kind: Option<StatementKind>) -> Option<(Estimate, usize)> {
-    let scores: Vec<(f64, bool)> = evidence
-        .held_out
-        .iter()
-        .filter(|item| kind.is_none() || item.kind == kind)
-        .map(|item| (item.score, item.label))
-        .collect();
-    let fitted = pooled(&scores)?;
-    let items = scores.len();
-    match &evidence.control {
-        None => Some((fitted, items)),
-        Some(control) => {
-            let control_estimate = pooled(control)?;
-            Some(if control_estimate.lower < fitted.lower {
-                (control_estimate, control.len())
-            } else {
-                (fitted, items)
-            })
-        }
-    }
-}
-
-/// Evidence for the concepts, by the need that names them.
-pub struct Evidences<'a> {
-    pub readouts: &'a HashMap<Concept, Evidence>,
-    pub bindings: &'a HashMap<Concept, Evidence>,
-}
-
-impl Evidences<'_> {
-    fn of(&self, signal: &Signal, concept: Concept) -> Option<&Evidence> {
-        if signal.needs.contains(&Need::Binding(concept)) {
-            self.bindings.get(&concept)
-        } else {
-            self.readouts.get(&concept)
-        }
-    }
-}
-
 pub struct Validator<'a> {
     pub sets: &'a ReferenceSets,
     /// Host texts: the bundled essays, then the writer's own.
     pub hosts: &'a [Essay],
     pub dependencies: &'a Dependencies,
-    pub evidences: Evidences<'a>,
     pub cache: &'a Cache,
     pub cancel: &'a CancellationToken,
     pub measured: RefCell<Measured>,
@@ -453,7 +409,7 @@ impl Validator<'_> {
             Ok(found)
         };
         let mut found = match signal.trial {
-            Trial::HeldOut(_) | Trial::HeldOutStatements(_) | Trial::Given => Vec::new(),
+            Trial::Given => Vec::new(),
             Trial::Labelled(set) => self
                 .labelled_texts(set)
                 .into_iter()
@@ -621,8 +577,6 @@ impl Validator<'_> {
     pub fn grade(&self, signal: &'static Signal, planted: &mut PlantedTexts) -> anyhow::Result<Grade> {
         let metric = metric_of(signal);
         let (estimate, documents, chance) = match signal.trial {
-            Trial::HeldOut(concept) => self.held_out(signal, concept, None)?,
-            Trial::HeldOutStatements(kind) => self.held_out(signal, Concept::Doubt, Some(kind))?,
             Trial::Given => anyhow::bail!("its model came with what it is worth"),
             Trial::Labelled(set) => {
                 let items = self.labelled(signal, set)?;
@@ -657,21 +611,6 @@ impl Validator<'_> {
             },
             threshold,
         })
-    }
-
-    fn held_out(
-        &self,
-        signal: &Signal,
-        concept: Concept,
-        kind: Option<StatementKind>,
-    ) -> anyhow::Result<(Estimate, usize, f64)> {
-        let evidence = self
-            .evidences
-            .of(signal, concept)
-            .ok_or_else(|| anyhow::anyhow!("{} was not fitted", concept.id()))?;
-        let (estimate, items) = held_out(evidence, kind)
-            .ok_or_else(|| anyhow::anyhow!("too few held-out items to score"))?;
-        Ok((estimate, items, 0.5))
     }
 
     /// The units of `document` by how much `signal` takes each for the planted
@@ -751,8 +690,7 @@ impl Validator<'_> {
         Ok(items)
     }
 
-    /// The texts of a labelled set a signal is run on, none for those whose
-    /// trial is not a run of the signal.
+    /// The texts of a labelled set a signal is run on.
     fn labelled_texts(&self, set: LabelledSet) -> Vec<(Subject, Label)> {
         // With a brief of nothing: these are no essay's.
         let plain = |host: &str, text: &str| Subject {
@@ -767,7 +705,6 @@ impl Validator<'_> {
         };
         let essays = self.sets.essays.iter();
         match set {
-            LabelledSet::Coverage => Vec::new(),
             LabelledSet::References => self
                 .sets
                 .references
@@ -912,9 +849,6 @@ impl Validator<'_> {
         set: LabelledSet,
     ) -> anyhow::Result<Vec<(f64, bool)>> {
         let mut items = Vec::new();
-        if set == LabelledSet::Coverage {
-            self.coverage(&mut items)?;
-        }
         for (subject, label) in self.labelled_texts(set) {
             let scores = self.scores(signal, &subject)?;
             match label {
@@ -937,52 +871,6 @@ impl Validator<'_> {
             }
         }
         Ok(items)
-    }
-
-    /// Each noted paragraph's best-covered sentence, with its note in hand and
-    /// with only the others'.
-    fn coverage(&self, items: &mut Vec<(f64, bool)>) -> anyhow::Result<()> {
-        let embedder = self
-            .dependencies
-            .embedder
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("no embedder"))?;
-        for essay in &self.sets.essays {
-            if self.cancel.is_cancelled() {
-                return Err(crate::read::ReadCancelled.into());
-            }
-            let document = parse(&essay.text());
-            let texts: Vec<&str> = document.sentences.iter().map(|s| s.text.as_str()).collect();
-            let vectors = embedder.embed_passages(&texts)?;
-            let notes: Vec<&str> = essay.notes.iter().map(|n| n.text.as_str()).collect();
-            let notes = embedder.embed_passages(&notes)?;
-            for (index, note) in essay.notes.iter().enumerate() {
-                let range = document.paragraphs[note.paragraph].sentences.clone();
-                let own = &vectors[range];
-                // Against notes alone: the trial has no library.
-                let none = vec![Vec::new(); own.len()];
-                let others: Vec<Vec<f32>> = essay
-                    .notes
-                    .iter()
-                    .zip(&notes)
-                    .filter(|(other, _)| other.paragraph != note.paragraph)
-                    .map(|(_, vector)| vector.clone())
-                    .collect();
-                for (with, uncovered) in [
-                    (std::slice::from_ref(&notes[index]), false),
-                    (&others[..], true),
-                ] {
-                    let best = claim_coverage(own, &none, with)
-                        .into_iter()
-                        .flatten()
-                        .reduce(f64::min);
-                    if let Some(best) = best {
-                        items.push((best, uncovered));
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 
     /// The writer's usual score on each signal that can run here.
@@ -1126,15 +1014,11 @@ mod tests {
         cancel: &CancellationToken,
     ) -> anyhow::Result<Grade> {
         let sets = super::super::reference::sets();
-        let (cache, none) = (Cache::default(), HashMap::new());
+        let cache = Cache::default();
         Validator {
             sets,
             hosts: &sets.essays,
             dependencies,
-            evidences: Evidences {
-                readouts: &none,
-                bindings: &none,
-            },
             cache: &cache,
             cancel,
             measured: Default::default(),
@@ -1168,37 +1052,6 @@ mod tests {
     fn a_signal_that_needs_rewritten_texts_says_so_without_a_generator() {
         let error = grade("redundancy", &with_words(), &CancellationToken::new()).unwrap_err();
         assert!(error.to_string().contains("generation model"), "{error}");
-    }
-
-    #[test]
-    fn doubt_is_graded_on_the_statements_of_its_own_kind() {
-        use super::super::fitting::HeldOut;
-        // Told apart when they are about names, guessed at otherwise.
-        let held_out: Vec<HeldOut> = (0..240)
-            .map(|i| {
-                let label = i % 2 == 0;
-                let (kind, score) = match i % 3 {
-                    0 => (StatementKind::Entity, f64::from(u8::from(label))),
-                    1 => (StatementKind::Numeric, f64::from(i % 7)),
-                    _ => (StatementKind::General, 0.0),
-                };
-                HeldOut {
-                    score,
-                    label,
-                    kind: Some(kind),
-                }
-            })
-            .collect();
-        let evidence = Evidence {
-            held_out,
-            control: None,
-        };
-        let of = |kind| super::held_out(&evidence, kind).unwrap();
-        let (entity, items) = of(Some(StatementKind::Entity));
-        assert_eq!((entity.value, items), (1.0, 80));
-        assert_eq!(of(Some(StatementKind::General)).0.value, 0.5);
-        let (all, items) = of(None);
-        assert!(all.value < 1.0 && items == 240);
     }
 
     #[test]
@@ -1241,22 +1094,17 @@ mod tests {
     fn a_stopped_validation_goes_on_where_it_was_and_grades_the_same() {
         let sets = super::super::reference::sets();
         let dir = tempfile::tempdir().unwrap();
-        let none = HashMap::new();
         let signals: Vec<&'static Signal> = ["flow", "structure", "coverage.note", "ending.topic"]
             .map(|id| signal(id).unwrap())
             .to_vec();
         // How far each run got, whether it ended, and its grades if so.
         let run = |dependencies: &Dependencies, cancel: &CancellationToken| {
             let cache = Cache::default();
-            let configuration = Configuration::of(dependencies, None);
+            let configuration = Configuration::of(dependencies);
             let validator = Validator {
                 sets,
                 hosts: &sets.essays,
                 dependencies,
-                evidences: Evidences {
-                    readouts: &none,
-                    bindings: &none,
-                },
                 cache: &cache,
                 cancel,
                 measured: RefCell::new(
@@ -1331,7 +1179,6 @@ mod tests {
     #[test]
     fn a_signal_that_finds_nothing_is_given_up_on_and_the_others_go_on() {
         let sets = super::super::reference::sets();
-        let none = HashMap::new();
         let (flow, structure) = (signal("flow").unwrap(), signal("structure").unwrap());
         let run = |embedder: Arc<dyn Embedder>| {
             let dependencies = Dependencies {
@@ -1343,10 +1190,6 @@ mod tests {
                 sets,
                 hosts: &sets.essays,
                 dependencies: &dependencies,
-                evidences: Evidences {
-                    readouts: &none,
-                    bindings: &none,
-                },
                 cache: &cache,
                 cancel: &cancel,
                 measured: Default::default(),
@@ -1387,8 +1230,8 @@ mod tests {
 
     #[test]
     fn another_model_is_another_configuration_and_a_report_names_its_own() {
-        let words = Configuration::of(&with_words(), None);
-        let nothing = Configuration::of(&Dependencies::default(), None);
+        let words = Configuration::of(&with_words());
+        let nothing = Configuration::of(&Dependencies::default());
         assert_ne!(words.id(), nothing.id());
         let dir = tempfile::tempdir().unwrap();
         let validation = Validation {

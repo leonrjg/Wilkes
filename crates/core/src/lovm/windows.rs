@@ -1,8 +1,8 @@
 //! Reading a draft longer than the reader can hold.
 //!
 //! Local signals read overlapping windows aligned to paragraphs, each behind
-//! the thesis and the opening paragraph. Document-level signals read one packed
-//! window: the opening, the conclusion and the paragraphs in question.
+//! the thesis and the opening paragraph. Document-level signals read the
+//! opening, the conclusion and the paragraphs in question.
 
 use super::segment::Document;
 use super::types::{Brief, Span};
@@ -88,48 +88,6 @@ pub fn local_windows(document: &Document, brief: &Brief, budget: usize) -> Vec<W
     windows
 }
 
-/// Chosen paragraphs read as one text, with where each one landed.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Packed {
-    pub text: String,
-    /// Paragraph index and its place in `text`, in document order.
-    pub placed: Vec<(usize, Span)>,
-}
-
-impl Packed {
-    pub fn span_of(&self, paragraph: usize) -> Option<Span> {
-        self.placed
-            .iter()
-            .find(|(index, _)| *index == paragraph)
-            .map(|(_, span)| *span)
-    }
-}
-
-/// The opening, the conclusion and `candidates`, in document order.
-pub fn pack(document: &Document, candidates: &[usize]) -> Packed {
-    let mut chosen: Vec<usize> = candidates.to_vec();
-    if !document.paragraphs.is_empty() {
-        chosen.extend([0, document.paragraphs.len() - 1]);
-    }
-    chosen.sort_unstable();
-    chosen.dedup();
-    let mut text = String::new();
-    let mut length = 0;
-    let mut placed = Vec::with_capacity(chosen.len());
-    for index in chosen {
-        if length > 0 {
-            text.push_str("\n\n");
-            length += 2;
-        }
-        let paragraph = &document.paragraphs[index].text;
-        let characters = paragraph.chars().count();
-        placed.push((index, Span::new(length, length + characters)));
-        text.push_str(paragraph);
-        length += characters;
-    }
-    Packed { text, placed }
-}
-
 /// Runs of neighbouring paragraphs that, read with the opening and the
 /// conclusion, each fit in `budget`. One run when the whole draft fits.
 pub fn sections(document: &Document, budget: usize) -> Vec<Vec<usize>> {
@@ -192,21 +150,6 @@ mod tests {
             assert!(window.context.starts_with("The thesis."));
             assert!(window.context.contains("Paragraph number 0"));
             assert!(window.span.start < document.paragraphs[window.scored.start].span.start);
-        }
-    }
-
-    #[test]
-    fn a_packed_window_knows_where_its_paragraphs_landed() {
-        let document = document(6);
-        let packed = pack(&document, &[3, 2]);
-        assert_eq!(
-            packed.placed.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
-            [0, 2, 3, 5]
-        );
-        let characters: Vec<char> = packed.text.chars().collect();
-        for (index, span) in &packed.placed {
-            let found: String = characters[span.start..span.end].iter().collect();
-            assert_eq!(found, document.paragraphs[*index].text);
         }
     }
 

@@ -11,7 +11,7 @@ import { sentenceAt, visibleVerdicts } from "./analysis";
 import { LovmSession, regradeResult } from "./session";
 
 const PATH = "/library/draft.md";
-const BRIEF: Brief = { thesis: "T", audience: "", tone: "", outline: [], notes: [], terms: [] };
+const BRIEF: Brief = { thesis: "T", audience: "", outline: [], notes: [], terms: [] };
 const SENTENCES = ["😀 One thing.", "Two things.", "Three."];
 const TEXT = SENTENCES.join(" ");
 
@@ -244,10 +244,10 @@ describe("LovmSession", () => {
     session.attach(doc, 0);
     await flush();
     api.lovmLens.mockResolvedValueOnce(null);
-    session.setLens({ kind: "tone", axis: "warmth" });
+    session.setLens({ kind: "predictability" });
     await flush();
     expect(session.getSnapshot()).toMatchObject({
-      lens: { kind: "tone", axis: "warmth" }, lensSpans: [], lensWaiting: true, error: null,
+      lens: { kind: "predictability" }, lensSpans: [], lensWaiting: true, error: null,
     });
     api.lovmLens.mockResolvedValueOnce([{ span: { start: 2, end: 5 }, value: 0.5 }]);
     receive(analysisOf(TEXT, SENTENCES));
@@ -260,7 +260,7 @@ describe("LovmSession", () => {
     session.attach(doc, 0);
     await flush();
     api.lovmLens.mockRejectedValue(new Error("needs attention"));
-    session.setLens({ kind: "tone", axis: "warmth" });
+    session.setLens({ kind: "predictability" });
     await flush();
     expect(session.getSnapshot()).toMatchObject({ lens: null, error: expect.stringContaining("needs attention") });
     expect(api.lovmLens).toHaveBeenCalledOnce();

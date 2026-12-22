@@ -3,7 +3,7 @@
 use super::super::planters::Plant;
 use super::super::reference::LabelledSet;
 use super::super::types::{Cadence, EventKind, SignalUnit};
-use super::{Near, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS};
+use super::{Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS};
 
 pub(super) const SIGNALS: &[Signal] = &[
     Signal {
@@ -65,18 +65,6 @@ pub(super) const SIGNALS: &[Signal] = &[
         floor: ALWAYS,
         trial: Trial::Labelled(LabelledSet::Notes),
         compute: unused_notes,
-    },
-    Signal {
-        id: "coverage.claim",
-        claim: "Nothing in the library or the notes is near this sentence",
-        unit: SignalUnit::Sentence,
-        cadence: Cadence::Pause,
-        needs: &[Need::Embedder, Need::Library],
-        source: Source::Embedder,
-        event: Some(EventKind::UncoveredClaim),
-        floor: ALWAYS,
-        trial: Trial::Labelled(LabelledSet::Coverage),
-        compute: uncovered_claims,
     },
     Signal {
         id: "voice",
@@ -248,51 +236,6 @@ fn unused_notes(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
                 .fold(f64::MIN, f64::max);
             Scored::new(Unit::Note(*index), -nearest).detail(*text)
         })
-        .collect())
-}
-
-/// How far each vector is from anything the writer has: the library's nearest
-/// passage or the nearest note. `None` where there is nothing to compare with.
-pub fn claim_coverage(
-    vectors: &[Vec<f32>],
-    library: &[Vec<Near>],
-    notes: &[Vec<f32>],
-) -> Vec<Option<f64>> {
-    vectors
-        .iter()
-        .zip(library)
-        .map(|(vector, near)| {
-            notes
-                .iter()
-                .map(|note| cosine(vector, note))
-                .chain(near.iter().map(|near| f64::from(near.similarity)))
-                .reduce(f64::max)
-                .map(|nearest| -nearest)
-        })
-        .collect()
-}
-
-fn uncovered_claims(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    let texts: Vec<&str> = pass
-        .document
-        .sentences
-        .iter()
-        .map(|s| s.text.as_str())
-        .collect();
-    let vectors = pass.embed_with_main(&texts)?;
-    let library = pass.library_near(&texts)?;
-    let notes: Vec<&str> = pass
-        .brief
-        .notes
-        .iter()
-        .map(|n| n.trim())
-        .filter(|n| !n.is_empty())
-        .collect();
-    let notes = pass.embed_with_main(&notes)?;
-    Ok(claim_coverage(&vectors, &library, &notes)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, score)| score.map(|s| Scored::new(Unit::Sentence(i), s)))
         .collect())
 }
 

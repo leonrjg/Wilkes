@@ -686,8 +686,6 @@ mod tests {
             report: ReaderReport {
                 operations: vec![ReaderOperation::TokenLogprobs],
                 layers: 2,
-                attention_layers: Vec::new(),
-                hidden_size: 4,
                 context_length: 32_768,
                 precision: "4-bit".into(),
                 revision: "r".into(),

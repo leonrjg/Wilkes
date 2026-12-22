@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DictionaryStatus, ReaderCapability, ReaderCatalogue, SignalReport, ValidationProgress } from "../lib/lovm";
+import type { ReaderCapability, ReaderCatalogue, SignalReport, ValidationProgress } from "../lib/lovm";
 import type { EmbedDone, EmbedProgress, GenerationDone, GenerationError, Settings } from "../lib/types";
 import { useReaderStore } from "../stores/useReaderStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
@@ -9,16 +9,12 @@ import LovmSettingsPanel from "./LovmSettingsPanel";
 
 const reader = (patch: Partial<ReaderCapability>): ReaderCapability => ({
   engine: "transformers", model_id: "org/reader", display_name: "Reader", description: "Reads",
-  operations: ["token_logprobs", "hidden_states"], layers: 24, attention_layers: [], context_length: 32_768,
+  operations: ["token_logprobs", "continuations"], layers: 24, context_length: 32_768,
   is_cached: true, is_default: true, is_recommended: true, size_bytes: 1_073_741_824, resident_bytes: null, ...patch,
 });
 const GB = 1_073_741_824;
-const DICTIONARY: DictionaryStatus = {
-  id: "dict", display_name: "Dictionary", reader: "org/other", repository: "org/sae", license: "Apache-2.0",
-  width: 32_768, sparsity: 50, layers_covered: [1, 2, 3], layers: [12], size_bytes: 524_288_000, installed: false, fit: null,
-};
 const catalogueOf = (models: ReaderCapability[], patch: Partial<ReaderCatalogue> = {}): ReaderCatalogue =>
-  ({ engines: ["transformers"], memory_bytes: 24 * GB, models, verifiers: [], explainers: [], deciders: [], dictionaries: [], ...patch });
+  ({ engines: ["transformers"], memory_bytes: 24 * GB, models, verifiers: [], explainers: [], deciders: [], ...patch });
 const REPORT: SignalReport = {
   configuration: "Qwen reader, e5 embedder",
   reference_version: 3,
@@ -32,7 +28,7 @@ const REPORT: SignalReport = {
 };
 const SETTINGS = {
   reader: { enabled: false, engine: "transformers", model: null, device: null },
-  lovm: { enabled: false, show_tentative: false, style_embedder: null, verifier: null, explainer: null, decider: null, decisions: [], dictionary: null, baseline: ["/w/old.md"] },
+  lovm: { enabled: false, show_tentative: false, style_embedder: null, verifier: null, explainer: null, decider: null, decisions: [], baseline: ["/w/old.md"] },
 } as unknown as Settings;
 
 describe("LovmSettingsPanel", () => {
@@ -66,8 +62,6 @@ describe("LovmSettingsPanel", () => {
         reader: true, embedder: true, style_embedder: false, generator: false, verifier: false, decider: false, open_drafts: [],
       }),
       lovmDecisions: vi.fn().mockResolvedValue([]),
-      lovmDictionaries: vi.fn().mockResolvedValue([DICTIONARY]),
-      lovmInstallDictionary: vi.fn().mockResolvedValue(undefined),
       lovmSignals: vi.fn().mockResolvedValue(REPORT),
       lovmValidate: vi.fn().mockResolvedValue(undefined),
       lovmCancelValidation: vi.fn().mockResolvedValue(undefined),
@@ -102,7 +96,7 @@ describe("LovmSettingsPanel", () => {
 
   it("asks nothing of the backend while it is hidden", async () => {
     await mount(SETTINGS, false);
-    for (const ask of ["getReaderCatalogue", "lovmStatus", "lovmDictionaries", "lovmSignals", "getEmbedderCapabilities"]) {
+    for (const ask of ["getReaderCatalogue", "lovmStatus", "lovmSignals", "getEmbedderCapabilities"]) {
       expect(api[ask]).not.toHaveBeenCalled();
     }
   });
@@ -119,7 +113,7 @@ describe("LovmSettingsPanel", () => {
 
   it("gets a reader once by saving it, and follows its download to the end", async () => {
     await mount();
-    expect(screen.getByText(/Provides word predictability, hidden states\. 24 layers, 32,768 tokens/)).toBeInTheDocument();
+    expect(screen.getByText(/Provides word predictability, scoring continuations\. 24 layers, 32,768 tokens/)).toBeInTheDocument();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Large/ })));
     expect(await screen.findByText("Estimated download: 2.0 GB")).toBeInTheDocument();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Download and read with it" })));
@@ -161,7 +155,7 @@ describe("LovmSettingsPanel", () => {
     const { rerender } = await mount(settings);
     const picker = within(screen.getByRole("radiogroup", { name: "Reader engine" }));
     expect(picker.getByRole("radio", { name: "Transformers" })).toBeChecked();
-    expect(screen.getByText(/Provides everything/)).toBeInTheDocument();
+    expect(screen.getByText(/Reads models at full precision/)).toBeInTheDocument();
     fireEvent.click(picker.getByRole("radio", { name: "Transformers" }));
     expect(onUpdateSettings).not.toHaveBeenCalled();
 
@@ -178,7 +172,6 @@ describe("LovmSettingsPanel", () => {
     expect(screen.queryByRole("button", { name: /^Reader Default/ })).not.toBeInTheDocument();
     expect(screen.getByText("No reader models found")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Select a model" })).toBeDisabled();
-    expect(screen.getByText(/no attention or input attribution, so some signals stay unavailable/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Device")).not.toBeInTheDocument();
 
     await act(async () => list(catalogueOf(
@@ -245,23 +238,6 @@ describe("LovmSettingsPanel", () => {
     await act(async () => handlers.error!({ message: "disk full" }));
     expect(screen.getByRole("alert")).toHaveTextContent("disk full");
     error.mockRestore();
-  });
-
-  it("downloads a dictionary and shows what it is, with its fit once measured", async () => {
-    await mount({ ...SETTINGS, reader: { ...SETTINGS.reader, enabled: true, model: "org/reader" } });
-    unfold("Feature dictionary");
-    expect(screen.getByText("500 MB · Apache-2.0 · org/sae")).toBeVisible();
-    expect(screen.getByText(/Trained on org\/other, not on your reader org\/reader/)).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Dictionary" })).toBeDisabled();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Download Dictionary" })));
-    expect(api.lovmInstallDictionary).toHaveBeenCalledWith("dict");
-    act(() => handlers.progress!({ Download: { bytes_received: 1, total_bytes: 4 } } as EmbedProgress));
-    expect(screen.getByText("25%")).toBeInTheDocument();
-    api.lovmDictionaries.mockResolvedValue([{ ...DICTIONARY, installed: true, fit: 0.82 }]);
-    await act(async () => handlers.done!({ model: "dict" }));
-    expect(screen.getByText(/reconstructs 82%/)).toBeInTheDocument();
-    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Dictionary" })));
-    expect(onUpdateSettings).toHaveBeenCalledWith({ lovm: { ...SETTINGS.lovm, dictionary: "dict" } });
   });
 
   it("fills the style slot after its download, and not with a model of unknown width", async () => {

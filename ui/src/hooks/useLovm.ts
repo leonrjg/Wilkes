@@ -156,7 +156,7 @@ export function useLovm({
   // What the tiers depend on; any of it changing is another configuration.
   const reader = useSettingsStore((state) => state.settings?.reader ?? null);
   const configuration = session
-    ? JSON.stringify([reader, settings?.style_embedder, settings?.dictionary, generationReady])
+    ? JSON.stringify([reader, settings?.style_embedder, generationReady])
     : null;
   const measurement = useSignalMeasurement(api, { revision: configuration });
   const showTentative = settings?.show_tentative ?? false;

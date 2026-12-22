@@ -294,8 +294,7 @@ export class LovmSession {
       edited,
       remarks: new Map([...before.remarks].filter(([id]) => sentences.has(id))),
     });
-    if (before.lens?.kind === "dependency" && !sentences.has(before.lens.sentence)) this.setLens(null);
-    else this.refreshLens();
+    this.refreshLens();
   }
 
   // ── Asking ─────────────────────────────────────────────────────────────────

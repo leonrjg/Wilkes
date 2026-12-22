@@ -1,4 +1,4 @@
-"""How the Python worker reads: the numbers, the fitting and the protocol.
+"""How the Python worker reads: the numbers and the protocol.
 
     python3 -m unittest discover -s crates/worker/tests -v
 
@@ -64,12 +64,6 @@ def write_model(directory, kind):
     model.save_pretrained(directory)
 
 
-def held_out(fitted, labels):
-    """The scores of the items kept out of a fit, and their labels."""
-    scores = fitted["held_out_scores"]
-    return [score for _, score in scores], [labels[item] for item, _ in scores]
-
-
 class SharedReaderTests:
     """What every engine has to get right."""
 
@@ -80,11 +74,6 @@ class SharedReaderTests:
     device = "cpu"
     #: Which model the test over stdin serves.
     served = "hybrid"
-
-    def held_out_auc(self, fitted, items):
-        from wilkes_python_worker import readouts
-
-        return readouts.auc(*held_out(fitted, [item["label"] for item in items]))
 
     @classmethod
     def setUpClass(cls):
@@ -109,10 +98,9 @@ class SharedReaderTests:
     def whole(self, reader, text):
         return [r.logprob for r in reader._read_whole(reader.encode(text)[0])[0]]
 
-    def test_capability_reports_the_layers_that_expose_attention(self):
-        for kind, reader in self.each():
+    def test_capability_reports_what_was_loaded(self):
+        for _, reader in self.each():
             report = reader.capability()
-            self.assertEqual(report["attention_layers"], self.attention_layers[kind])
             self.assertEqual(report["layers"], 4)
             self.assertGreater(report["resident_bytes"], 0)
             self.assertIn("prefix_reuse", report["operations"])
@@ -447,20 +435,6 @@ class SharedReaderTests:
         self.assertEqual(go_on([1, 2], [1, 3], [2], [3], [0]), [(" Fine.", 1), (" Fine", 1), (".", 0), None, None])
         self.assertEqual(go_on([1, 2], count=1), [(" Fine", 1)])
 
-    def test_padding_beside_a_longer_text_changes_no_state(self):
-        item = {"text": "the ice", "spans": [(4, 7)]}
-        for _, reader in self.each():
-            alone = reader.hidden_states([item], [1], True)[0]["spans"][0][0][0]
-            beside = reader.hidden_states(
-                [item, {"text": TEXT, "spans": [(0, 3)]}], [1], True)[0]["spans"][0][0][0]
-            for a, b in zip(alone, beside):
-                self.assertAlmostEqual(a, b, places=self.places)
-
-    def test_a_span_without_a_token_is_an_error(self):
-        for _, reader in self.each():
-            with self.assertRaises(ValueError):
-                reader.hidden_states([{"text": "the ice", "spans": [(3, 4)]}], [1], True)
-
     def test_a_cancel_stops_a_pass(self):
         token = self.reading.cancel_token
         self.addCleanup(token.end)
@@ -477,101 +451,6 @@ class SharedReaderTests:
             with self.assertRaises(self.reading.Cancelled):
                 token.check()
             token.end()
-
-    def test_probes_asked_for_together_give_what_each_gives_alone(self):
-        from wilkes_python_worker import read_handlers
-
-        items = [{"text": "the ice there stop", "spans": [(4, 7), (0, 18)]},
-                 {"text": TEXT, "spans": [(0, 11)]}]
-        probes = [{"layer": layer, "weights": [0.1 * (i - layer) for i in range(32)], "bias": layer}
-                  for layer in (0, 2, 2)]
-        for _, reader in self.each():
-            ask = lambda readouts: read_handlers.measure(
-                reader, {"items": items, "bindings": [], "readouts": readouts})["items"]
-            together, alone = ask(probes), [ask([probe]) for probe in probes]
-            for i, item in enumerate(items):
-                for j in range(len(item["spans"])):
-                    for p in range(len(probes)):
-                        self.assertAlmostEqual(
-                            together[i][j][p], alone[p][i][j][0], places=self.places - 1)
-
-    def test_a_measured_readout_is_the_readout_of_the_states(self):
-        from wilkes_python_worker import read_handlers
-
-        for _, reader in self.each():
-            items = [{"text": "the ice there stop", "spans": [(4, 7), (8, 18)]}]
-            weights = [0.1 * i for i in range(32)]
-            got = read_handlers.measure(reader, {
-                "items": items, "bindings": [],
-                "readouts": [{"layer": 2, "weights": weights, "bias": 0.5}],
-            })["items"][0]
-            states = reader.hidden_states(items, [2], True)[0]["spans"]
-            for line, span in zip(got, states):
-                self.assertAlmostEqual(
-                    line[0], sum(a * b for a, b in zip(span[0][0], weights)) + 0.5, places=self.places - 1)
-
-    def test_readouts_and_features_are_fitted_and_scored_on_held_out_items(self):
-        import torch
-        from wilkes_python_worker import dictionaries, read_handlers
-
-        items = []
-        for i in range(40):
-            for label, word in ((True, "ice"), (False, "people")):
-                text = f"the {WORDS[i % 9]} {word} stop"
-                start = text.index(word)
-                items.append({"text": text, "span": (start, start + len(word)),
-                              "label": label, "group": str(i)})
-        dictionary = {"repository": "made/up", "files": {"1": "a", "2": "b"},
-                      "top_k": 8, "layout": dictionaries.QWEN_TOPK}
-        torch.manual_seed(1)
-        encoder = torch.linalg.qr(torch.randn(32, 32))[0]
-        encoder = torch.cat([encoder, -encoder])
-        tensors = {"W_enc": encoder, "b_enc": torch.zeros(64),
-                   "W_dec": encoder.T.contiguous(), "b_dec": torch.zeros(32)}
-        for _, reader in self.each():
-            for kind in ("direction", "probe"):
-                fitted = read_handlers.fit_readout(
-                    reader, {"items": items, "layers": [1, 2], "probe": kind})
-                self.assertGreater(self.held_out_auc(fitted, items), 0.95)
-                self.assertEqual(len(fitted["weights"]), 32)
-                self.assertEqual([layer for layer, _ in fitted["layer_scores"]], [1, 2])
-            dictionaries._loaded.clear()
-            with mock.patch.object(dictionaries, "_tensors", return_value=tensors):
-                found = read_handlers.fit_features(reader, {
-                    "items": items, "layers": [1, 2], "dictionary": dictionary, "count": 4})
-                fit = read_handlers.dictionary_fit(
-                    reader, {"texts": [TEXT], "layers": [1], "dictionary": dictionary})
-            dictionaries._loaded.clear()
-            self.assertGreater(self.held_out_auc(found, items), 0.9)
-            self.assertTrue(0 < fit["explained"][0][1] <= 1)
-
-    def test_a_text_several_items_are_about_is_read_once(self):
-        from wilkes_python_worker import read_handlers
-
-        texts = [f"the {word} ice there stop" for word in WORDS[:9]]
-        words = [(text, word, text.index(word)) for text in texts for word in ("ice", "there", "stop")]
-        items = [{"text": text, "span": (at, at + len(word)), "label": word == "ice", "group": text}
-                 for text, word, at in words]
-        for _, reader in self.each():
-            with mock.patch.object(reader, "span_states", wraps=reader.span_states) as read:
-                together = read_handlers.fit_readout(
-                    reader, {"items": items, "layers": [1], "probe": "direction"})
-            self.assertEqual([item["text"] for item in read.call_args.args[0]], texts)
-            apart = self.read_apart(reader, items)
-            for got, expected in zip(together["weights"], apart):
-                self.assertAlmostEqual(got, expected, places=self.places - 2)
-
-    def read_apart(self, reader, items):
-        """The direction of `items`, with every item's text read by itself."""
-        import numpy as np
-        from wilkes_python_worker import readouts
-
-        vectors = np.array([
-            reader.hidden_states([{"text": i["text"], "spans": [i["span"]]}], [1], True)[0]["spans"][0][0][0]
-            for i in items])
-        held = readouts.split_groups([i["group"] for i in items], readouts.HELD_OUT, 0)
-        labels = np.array([i["label"] for i in items])
-        return readouts.fit_direction(vectors[~held], labels[~held]).weights.tolist()
 
     def test_a_cancel_on_stdin_ends_the_request_and_the_next_is_served(self):
         path = self.readers[self.served].model_id
@@ -616,34 +495,6 @@ class SharedReaderTests:
 @unittest.skipUnless(HAS_LIBRARIES, "needs the packages in crates/worker/requirements.txt")
 class TransformersReaderTests(SharedReaderTests, unittest.TestCase):
     engine = "transformers"
-    attention_layers = {"full": [0, 1, 2, 3], "hybrid": [1, 3]}
-
-    def test_attention_batches_preserve_span_order_and_padding(self):
-        items = [{"text": "the harbour freezes in january", "queries": [(12, 19), (23, 30)],
-                  "keys": [(0, 3), (4, 11)]},
-                 {"text": "ice stop", "queries": [(4, 8)], "keys": [(0, 3)]}]
-        for _, reader in self.each():
-            alone = [reader.attention(**item, layers=None) for item in items]
-            with mock.patch.object(reader, "_forward", wraps=reader._forward) as forward:
-                together = reader.attention_batch(items, None)
-            self.assertEqual(forward.call_count, 1)
-            for left, right in zip(alone, together, strict=True):
-                for a, b in zip(sum(left, []), sum(right, []), strict=True):
-                    self.assertAlmostEqual(a, b, places=5)
-
-    def test_attention_is_a_share_of_what_precedes_the_query(self):
-        for _, reader in self.each():
-            spans = [(0, len(TEXT) // 2), (len(TEXT) // 2, len(TEXT))]
-            weights = reader.attention(TEXT, [(len(TEXT) - 9, len(TEXT))], spans, None)
-            self.assertAlmostEqual(sum(weights[0]), 1.0, delta=0.05)
-            early = reader.attention(TEXT, [(0, 11)], [spans[1]], None)
-            self.assertEqual(early[0][0], 0.0)
-
-    def test_attribution_agrees_with_a_small_step_along_the_embeddings(self):
-        for _, reader in self.each():
-            parts = reader.attribution("the ice there stop", (14, 18), [(0, 3), (4, 7), (8, 13)])
-            self.assertEqual(len(parts), 3)
-            self.assertTrue(any(abs(p) > 1e-6 for p in parts))
 
     def test_one_engine_does_not_load_the_others_library(self):
         ran = subprocess.run(
@@ -661,7 +512,6 @@ class MlxReaderTests(SharedReaderTests, unittest.TestCase):
     engine = "mlx"
     device = "auto"
     places = 3
-    attention_layers = {"full": [], "hybrid": []}
 
     #: Served in a process of its own, where the patch below does not reach.
     served = "full"
@@ -746,13 +596,6 @@ class MlxReaderTests(SharedReaderTests, unittest.TestCase):
                 self.assertEqual(model.call_count, 1)
             token.end()
 
-    def test_what_it_does_not_provide_is_refused(self):
-        for _, reader in self.each():
-            with self.assertRaises(self.reading.Unsupported):
-                reader.attention("the ice", [(0, 3)], [(4, 7)], None)
-            with self.assertRaises(self.reading.Unsupported):
-                reader.attribution("the ice", (4, 7), [(0, 3)])
-
     def test_a_model_quantised_as_it_loads_is_smaller_and_says_so(self):
         path = str(Path(self.home.name) / "full")
         whole = self.readers["full"]
@@ -769,64 +612,6 @@ class MlxReaderTests(SharedReaderTests, unittest.TestCase):
                 "transformers", str(Path(self.home.name) / kind), "cpu", False)
             for a, b in zip(self.whole(reader, TEXT), self.whole(other, TEXT), strict=True):
                 self.assertAlmostEqual(a, b, places=2)
-            item = {"text": TEXT, "spans": [(0, 11)]}
-            mine, theirs = (
-                r.hidden_states([item], [2], True)[0]["spans"][0][0][0] for r in (reader, other))
-            for a, b in zip(mine, theirs):
-                self.assertAlmostEqual(a, b, places=2)
-
-
-@unittest.skipUnless(importlib.util.find_spec("numpy"), "needs numpy")
-class ReadoutTests(unittest.TestCase):
-    def setUp(self):
-        import numpy as np
-        from wilkes_python_worker import readouts
-
-        self.np, self.readouts = np, readouts
-
-    def test_auc_counts_ties_as_half(self):
-        self.assertEqual(self.readouts.auc([1, 2, 3, 4], [False, False, True, True]), 1.0)
-        self.assertEqual(self.readouts.auc([1, 1], [False, True]), 0.5)
-        with self.assertRaises(ValueError):
-            self.readouts.auc([1, 2], [True, True])
-
-    def test_a_label_the_vectors_do_not_hold_scores_near_chance(self):
-        random = self.np.random.default_rng(3)
-        vectors = {0: random.normal(size=(200, 64))}
-        labels = self.np.arange(200) % 2 == 0
-        groups = [str(i // 2) for i in range(200)]
-        for kind in ("direction", "probe"):
-            fitted = self.readouts.fit_best_layer(kind, vectors, labels, groups, lambda: None)
-            score = self.readouts.auc(*held_out(fitted, labels))
-            self.assertLess(abs(score - 0.5), 0.2)
-
-    def test_the_layer_that_holds_the_concept_is_chosen(self):
-        random = self.np.random.default_rng(4)
-        labels = self.np.arange(120) % 2 == 0
-        noise, signal = random.normal(size=(120, 64)), random.normal(size=(120, 64))
-        signal[labels, 5] += 4
-        groups = [str(i // 2) for i in range(120)]
-        for kind in ("direction", "probe"):
-            fitted = self.readouts.fit_best_layer(
-                kind, {3: noise, 7: signal}, labels, groups, lambda: None)
-            self.assertEqual(fitted["layer"], 7)
-            self.assertGreater(self.readouts.auc(*held_out(fitted, labels)), 0.9)
-
-    def test_a_fit_can_be_stopped_between_any_two_of_its_fits(self):
-        vectors = {layer: self.np.random.default_rng(5).normal(size=(40, 8)) for layer in (1, 2)}
-        labels = self.np.arange(40) % 2 == 0
-        groups = [str(i // 2) for i in range(40)]
-        checks = mock.Mock()
-        self.readouts.fit_best_layer("probe", vectors, labels, groups, checks)
-        self.assertEqual(checks.call_count, 2 * self.readouts.FOLDS + 1)
-        with self.assertRaises(KeyboardInterrupt):
-            self.readouts.fit_best_layer(
-                "probe", vectors, labels, groups, mock.Mock(side_effect=KeyboardInterrupt))
-
-    def test_both_sides_of_a_pair_stay_on_one_side_of_the_split(self):
-        groups = [str(i // 2) for i in range(40)]
-        held = self.readouts.split_groups(groups, 0.3, 0)
-        self.assertTrue(all(held[i] == held[i + 1] for i in range(0, 40, 2)))
 
 
 if __name__ == "__main__":

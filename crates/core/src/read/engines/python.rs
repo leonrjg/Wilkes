@@ -34,26 +34,12 @@ fn packages(engine: ReaderEngine) -> &'static [&'static str] {
     }
 }
 
-fn operations(engine: ReaderEngine) -> Vec<ReaderOperation> {
-    let mut operations = vec![
+fn operations() -> Vec<ReaderOperation> {
+    vec![
         ReaderOperation::TokenLogprobs,
         ReaderOperation::Continuations,
-        ReaderOperation::HiddenStates,
         ReaderOperation::PrefixReuse,
-    ];
-    if engine == ReaderEngine::Transformers {
-        operations.extend([ReaderOperation::Attention, ReaderOperation::Attribution]);
-    }
-    operations
-}
-
-/// Which layers of a model have attention weights to read.
-enum Attention {
-    /// None that this engine returns.
-    Unread,
-    Every,
-    /// Every n-th layer, the others being linear attention.
-    OneIn(usize),
+    ]
 }
 
 struct ModelInfo {
@@ -62,14 +48,11 @@ struct ModelInfo {
     display_name: &'static str,
     description: &'static str,
     layers: usize,
-    attention: Attention,
     context_length: usize,
     size_bytes: u64,
     /// Of the weight files alone, or of the weights as they are quantised on
     /// loading.
     weight_bytes: u64,
-    /// The full-precision model these are the weights of, for a quantised one.
-    quantised_from: Option<&'static str>,
     is_recommended: bool,
 }
 
@@ -80,13 +63,11 @@ const MODELS: &[ModelInfo] = &[
         engine: ReaderEngine::Transformers,
         model_id: DEFAULT_MODEL,
         display_name: "Qwen3.5 2B Base",
-        description: "Balanced; has feature dictionaries",
+        description: "Balanced",
         layers: 24,
-        attention: Attention::OneIn(4),
         context_length: 262_144,
         size_bytes: 4_571_206_192,
         weight_bytes: 4_548_221_488,
-        quantised_from: None,
         is_recommended: true,
     },
     ModelInfo {
@@ -95,11 +76,9 @@ const MODELS: &[ModelInfo] = &[
         display_name: "Qwen3.5 0.8B Base",
         description: "Fastest; misses more",
         layers: 24,
-        attention: Attention::OneIn(4),
         context_length: 262_144,
         size_bytes: 1_769_913_749,
         weight_bytes: 1_746_942_600,
-        quantised_from: None,
         is_recommended: false,
     },
     ModelInfo {
@@ -108,37 +87,31 @@ const MODELS: &[ModelInfo] = &[
         display_name: "Qwen3.5 4B Base",
         description: "Slower; needs 16 GB of memory or more",
         layers: 32,
-        attention: Attention::OneIn(4),
         context_length: 262_144,
         size_bytes: 9_342_824_751,
         weight_bytes: 9_319_828_056,
-        quantised_from: None,
         is_recommended: false,
     },
     ModelInfo {
         engine: ReaderEngine::Transformers,
         model_id: "Qwen/Qwen3-1.7B-Base",
         display_name: "Qwen3 1.7B Base",
-        description: "Attention in every layer; has feature dictionaries",
+        description: "Of the generation before; smaller",
         layers: 28,
-        attention: Attention::Every,
         context_length: 32_768,
         size_bytes: 3_452_692_285,
         weight_bytes: 3_441_185_608,
-        quantised_from: None,
         is_recommended: false,
     },
     ModelInfo {
         engine: ReaderEngine::Transformers,
         model_id: "Qwen/Qwen3-0.6B-Base",
         display_name: "Qwen3 0.6B Base",
-        description: "Small, with attention in every layer",
+        description: "Of the generation before; the smallest",
         layers: 28,
-        attention: Attention::Every,
         context_length: 32_768,
         size_bytes: 1_203_641_805,
         weight_bytes: 1_192_135_096,
-        quantised_from: None,
         is_recommended: false,
     },
     ModelInfo {
@@ -147,11 +120,9 @@ const MODELS: &[ModelInfo] = &[
         display_name: "Qwen3.5 9B Base, 4-bit",
         description: "The most capable here; needs 16 GB of memory or more",
         layers: 32,
-        attention: Attention::Unread,
         context_length: 262_144,
         size_bytes: 5_058_555_903,
         weight_bytes: 5_038_162_608,
-        quantised_from: Some("Qwen/Qwen3.5-9B-Base"),
         is_recommended: false,
     },
     ModelInfo {
@@ -160,11 +131,9 @@ const MODELS: &[ModelInfo] = &[
         display_name: "Qwen3.5 4B Base, 4-bit",
         description: "Balanced",
         layers: 32,
-        attention: Attention::Unread,
         context_length: 262_144,
         size_bytes: 2_387_577_308,
         weight_bytes: 2_367_239_144,
-        quantised_from: Some("Qwen/Qwen3.5-4B-Base"),
         is_recommended: true,
     },
     ModelInfo {
@@ -173,11 +142,9 @@ const MODELS: &[ModelInfo] = &[
         display_name: "Qwen3.5 2B Base, 4-bit",
         description: "Fastest; misses more",
         layers: 24,
-        attention: Attention::Unread,
         context_length: 262_144,
         size_bytes: 1_079_480_427,
         weight_bytes: 1_059_404_951,
-        quantised_from: Some(DEFAULT_MODEL),
         is_recommended: false,
     },
 ];
@@ -231,11 +198,9 @@ const VERIFIERS: &[VerifierInfo] = &[
             display_name: "FoVer 7B, 8-bit",
             description: "Finds the sentence where reasoning goes wrong",
             layers: 28,
-            attention: Attention::Unread,
             context_length: 32_768,
             size_bytes: 15_247_886_486,
             weight_bytes: 8_091_905_024,
-            quantised_from: None,
             is_recommended: false,
         },
         // Published at full precision only. At 4 bits it lost a sound doubt
@@ -250,11 +215,9 @@ const VERIFIERS: &[VerifierInfo] = &[
             display_name: "FoVer 7B",
             description: "Finds the sentence where reasoning goes wrong",
             layers: 28,
-            attention: Attention::Every,
             context_length: 32_768,
             size_bytes: 15_247_886_486,
             weight_bytes: 15_231_271_864,
-            quantised_from: None,
             is_recommended: false,
         },
         quantise: None,
@@ -311,11 +274,9 @@ const EXPLAINERS: &[ExplainerInfo] = &[ExplainerInfo {
         display_name: "GPRM 4B, 4-bit",
         description: "Says in a paragraph what is wrong with a sentence",
         layers: 36,
-        attention: Attention::Unread,
         context_length: 262_144,
         size_bytes: 8_061_134_110,
         weight_bytes: 2_262_920_192,
-        quantised_from: None,
         is_recommended: false,
     },
     // Half the wait of 8 bits, and no worse on 14 known errors in six texts.
@@ -365,11 +326,9 @@ const DECIDERS: &[DeciderInfo] = &[
             display_name: "KnowLine 4B, 8-bit",
             description: "Answers your own questions about a draft",
             layers: 32,
-            attention: Attention::Unread,
             context_length: 262_144,
             size_bytes: 9_342_846_633,
             weight_bytes: 4_470_000_000,
-            quantised_from: None,
             is_recommended: true,
         },
         quantise: Some(8),
@@ -382,11 +341,9 @@ const DECIDERS: &[DeciderInfo] = &[
             display_name: "KnowLine 4B",
             description: "Answers your own questions about a draft",
             layers: 32,
-            attention: Attention::OneIn(4),
             context_length: 262_144,
             size_bytes: 9_342_846_633,
             weight_bytes: 9_319_828_224,
-            quantised_from: None,
             is_recommended: true,
         },
         quantise: None,
@@ -410,25 +367,6 @@ fn quantised_to(engine: ReaderEngine, model_id: &str) -> Option<u8> {
         .chain(DECIDERS.iter().map(|d| (&d.model, d.quantise)))
         .find(|(model, _)| model.engine == engine && model.model_id == model_id)
         .and_then(|(_, quantise)| quantise)
-}
-
-impl ModelInfo {
-    fn attention_layers(&self) -> Vec<usize> {
-        match self.attention {
-            Attention::Unread => Vec::new(),
-            Attention::Every => (0..self.layers).collect(),
-            Attention::OneIn(n) => (n - 1..self.layers).step_by(n).collect(),
-        }
-    }
-}
-
-/// The full-precision model `model_id` is a quantised copy of, or itself.
-pub(super) fn full_precision(model_id: &str) -> &str {
-    MODELS
-        .iter()
-        .find(|info| info.model_id == model_id)
-        .and_then(|info| info.quantised_from)
-        .unwrap_or(model_id)
 }
 
 /// What installing a model found out, kept so that attaching it again does not
@@ -513,9 +451,8 @@ fn list(
                 model_id: info.model_id.to_string(),
                 display_name: info.display_name.to_string(),
                 description: info.description.to_string(),
-                operations: operations(engine),
+                operations: operations(),
                 layers: info.layers,
-                attention_layers: info.attention_layers(),
                 context_length: info.context_length,
                 is_cached: is_model_cached(&cache, info.model_id),
                 is_default: [DEFAULT_MODEL, DEFAULT_MLX_MODEL].contains(&info.model_id),
@@ -626,6 +563,7 @@ pub(super) fn uninstall(model_id: &str, paths: &WorkerPaths) -> anyhow::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::ContinuationItem;
     use tempfile::tempdir;
 
     fn paths(dir: &std::path::Path) -> WorkerPaths {
@@ -644,20 +582,13 @@ mod tests {
         let dir = tempdir().unwrap();
         let paths = paths(dir.path());
         let full = list_models(ReaderEngine::Transformers, &paths).unwrap();
-        let hybrid = full.iter().find(|m| m.model_id == DEFAULT_MODEL).unwrap();
-        assert_eq!(hybrid.attention_layers, vec![3, 7, 11, 15, 19, 23]);
         let quantised = list_models(ReaderEngine::Mlx, &paths).unwrap();
         for models in [&full, &quantised] {
             assert_eq!(models.iter().filter(|m| m.is_default).count(), 1);
             assert!(models
                 .iter()
-                .all(|m| m.attention_layers.iter().all(|l| *l < m.layers)
-                    && m.resident_bytes <= m.size_bytes));
+                .all(|m| m.resident_bytes <= m.size_bytes));
         }
-        assert!(quantised
-            .iter()
-            .all(|m| !m.operations.contains(&ReaderOperation::Attention)
-                && m.attention_layers.is_empty()));
     }
 
     #[test]
@@ -771,7 +702,7 @@ esac
     #[cfg(unix)]
     const CAPABILITY: &str = r#"        *'"op":"capability"'*)
             echo asked >> "$HOME/asked"
-            echo '{"Read":{"kind":"capability","operations":["token_logprobs"],"layers":2,"attention_layers":[1],"hidden_size":4,"context_length":2048,"precision":"bfloat16","revision":"c0ffee","tokenizer":"T","device":"cpu","resident_bytes":4096,"bytes_per_token":1000,"available_bytes":100000000}}'
+            echo '{"Read":{"kind":"capability","operations":["token_logprobs"],"layers":2,"context_length":2048,"precision":"bfloat16","revision":"c0ffee","tokenizer":"T","device":"cpu","resident_bytes":4096,"bytes_per_token":1000,"available_bytes":100000000}}'
             echo '{"Done":null}' ;;"#;
 
     #[cfg(unix)]
@@ -916,11 +847,15 @@ esac
         .await
         .unwrap();
         let error = tokio::task::spawn_blocking(move || {
-            reader.attention("a b", vec![(0, 1)], vec![(2, 3)], &CancellationToken::new())
+            let items = vec![ContinuationItem {
+                context: "a".into(),
+                candidates: vec![" b".into()],
+            }];
+            reader.continuations(items, &CancellationToken::new())
         })
         .await
         .unwrap()
         .unwrap_err();
-        assert!(error.to_string().contains("attention weights"), "{error}");
+        assert!(error.to_string().contains("continuation scoring"), "{error}");
     }
 }

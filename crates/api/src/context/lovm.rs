@@ -11,22 +11,20 @@ use wilkes_core::lovm::events::Calibrations;
 use wilkes_core::lovm::reference::{self, Essay};
 use wilkes_core::lovm::segment::{Document, IdSource};
 use wilkes_core::lovm::session::{
-    self, check_lens, compare_draft, dependency_lens, save_draft, Finding, Session,
+    self, check_lens, compare_draft, save_draft, Finding, Session,
 };
 use wilkes_core::lovm::signals::{
-    registry, Cache, Concept, Dependencies, Fitted, Library, Near, Pass, Unit,
+    registry, Cache, Dependencies, Library, Near, Pass, Unit,
 };
 use wilkes_core::lovm::types::{
-    Analysis, Badge, Brief, Cadence, DictionaryStatus, Draft, DraftComparison, EventKind, Lens,
+    Analysis, Badge, Brief, Cadence, Draft, DraftComparison, EventKind, Lens,
     LensSpan, LovmStatus, OpenedSession, ReaderEvent, ReaderState, SignalReport, Span,
     ValidationPhase, ValidationProgress,
 };
 use wilkes_core::lovm::validation::{
-    self, baseline_key, Configuration, Evidences, Measured, PlantedTexts, Validation, Validator,
+    self, baseline_key, Configuration, Measured, PlantedTexts, Validation, Validator,
 };
-use wilkes_core::lovm::fitting;
-use wilkes_core::read::dictionaries::{dictionary, Dictionary, DICTIONARIES};
-use wilkes_core::read::{is_cancelled, ReaderOperation};
+use wilkes_core::read::is_cancelled;
 use wilkes_core::read::explain::StepInText;
 use wilkes_core::types::SourceOrigin;
 
@@ -60,13 +58,12 @@ pub(super) struct OpenDraft {
     cancel: PLMutex<CancellationToken>,
 }
 
-/// What every pass reads the same of: the models' fitted parts and the tiers.
+/// What every pass reads the same of: the tiers.
 struct Configured {
     configuration: Configuration,
     /// Not part of what was measured: the tiers of the other signals hold
     /// whichever verifier is attached.
     verifier: Option<String>,
-    fitted: Fitted,
     calibrations: Calibrations,
 }
 
@@ -76,8 +73,6 @@ pub struct LovmRuntime {
     /// Read from disk once per configuration.
     configured: PLMutex<Option<Arc<Configured>>>,
     validation: PLMutex<Option<CancellationToken>>,
-    /// Dictionary downloads and fits: one at a time, and cancelled together.
-    installing: PLMutex<Option<CancellationToken>>,
     /// A decision being tried: one at a time, the last one asked for.
     pub(super) trying: PLMutex<Option<CancellationToken>>,
 }
@@ -149,12 +144,8 @@ fn describe(kind: EventKind) -> &'static str {
         EventKind::AgainstThesis => "this paragraph reads as arguing against the thesis",
         EventKind::Redundancy => "this repeats an earlier paragraph",
         EventKind::Filler => "this restates the sentence before it",
-        EventKind::Hedged => "this is hedged",
-        EventKind::ToneMismatch => "the tone here pulls away from the tone in the brief",
         EventKind::VoiceShift => "this does not sound like the rest",
-        EventKind::Doubt => "the reader doubts this claim",
         EventKind::Unsound => "this does not seem to hold, or to follow from what comes before it",
-        EventKind::UncoveredClaim => "nothing in the notes or the library backs this claim",
         EventKind::UnusedNote => "a note is not used anywhere",
         EventKind::DependedOn => "much of what follows rests on this",
         EventKind::ThesisJump => "here the point of the piece becomes clear",
@@ -185,18 +176,7 @@ impl AppContext {
         })
     }
 
-    /// The dictionary in use, when it describes the attached reader.
-    fn selected_dictionary(
-        settings: &Settings,
-        reader: Option<&Arc<dyn wilkes_core::read::Reader>>,
-    ) -> Option<&'static Dictionary> {
-        let chosen = dictionary(settings.lovm.dictionary.as_deref()?)?;
-        reader
-            .is_some_and(|reader| chosen.describes(reader.model_id()))
-            .then_some(chosen)
-    }
-
-    /// Everything a pass over `draft` can draw on, with nothing fitted yet.
+    /// Everything a pass over `draft` can draw on.
     async fn lovm_models(&self, draft: Option<&Path>) -> (Dependencies, Settings) {
         let settings = self.settings().await;
         let reader = self
@@ -222,20 +202,18 @@ impl AppContext {
             decider: self.decider.get(),
             decisions: decisions::in_use(&settings.lovm.decisions),
             library,
-            fitted: Fitted::default(),
         };
         (dependencies, settings)
     }
 
-    /// What was fitted and settled for these models, read from disk the first
+    /// What was settled for these models, read from disk the first
     /// time and after every change of configuration.
     async fn lovm_configured(
         &self,
         dependencies: &Dependencies,
         settings: &Settings,
     ) -> anyhow::Result<Arc<Configured>> {
-        let chosen = Self::selected_dictionary(settings, dependencies.reader.as_ref());
-        let configuration = Configuration::of(dependencies, chosen.map(|d| d.id));
+        let configuration = Configuration::of(dependencies);
         let verifier = dependencies.verifier.as_ref().map(|v| v.identity().id());
         let given = dependencies.given();
         if let Some(held) = self.lovm.configured.lock().as_ref() {
@@ -243,23 +221,11 @@ impl AppContext {
                 return Ok(Arc::clone(held));
             }
         }
-        let paths = self.read_manager.paths().clone();
-        let reader = dependencies.reader.as_ref().map(|r| r.identity());
         let dir = self.lovm_dir();
         let hosts = settings.lovm.baseline.clone();
         let held = configuration.clone();
         let configured = tokio::task::spawn_blocking(move || -> anyhow::Result<Configured> {
             let version = reference::sets().version;
-            let fitted = match &reader {
-                Some(reader) => {
-                    let readouts = fitting::load_readouts(&paths, reader, version)?;
-                    let bindings = chosen
-                        .map(|d| fitting::load_bindings(&paths, reader, d.id, version))
-                        .transpose()?;
-                    fitting::fitted(&readouts, chosen.zip(bindings.as_ref()))
-                }
-                None => Fitted::default(),
-            };
             let validation = validation::load(&dir, &held)?
                 .filter(|v| v.reference_version == version);
             let mut calibrations = match &validation {
@@ -275,7 +241,6 @@ impl AppContext {
             Ok(Configured {
                 configuration: held,
                 verifier,
-                fitted,
                 calibrations,
             })
         })
@@ -289,13 +254,12 @@ impl AppContext {
         &self,
         draft: &Path,
     ) -> anyhow::Result<(Dependencies, Arc<Configured>)> {
-        let (mut dependencies, settings) = self.lovm_models(Some(draft)).await;
+        let (dependencies, settings) = self.lovm_models(Some(draft)).await;
         let configured = self.lovm_configured(&dependencies, &settings).await?;
-        dependencies.fitted = configured.fitted.clone();
         Ok((dependencies, configured))
     }
 
-    /// Models, dictionary or tiers changed: forget what was read for the old
+    /// Models or tiers changed: forget what was read for the old
     /// ones and read the open drafts again.
     pub(super) fn lovm_configuration_changed(self: &Arc<Self>) {
         *self.lovm.configured.lock() = None;
@@ -313,9 +277,6 @@ impl AppContext {
         }
         if let Some(validation) = self.lovm.validation.lock().as_ref() {
             validation.cancel();
-        }
-        if let Some(install) = self.lovm.installing.lock().as_ref() {
-            install.cancel();
         }
         self.lovm_cancel_try();
     }
@@ -520,28 +481,10 @@ impl AppContext {
         lens: Lens,
     ) -> Result<Option<Vec<LensSpan>>, String> {
         let draft = self.open_draft(&path)?;
-        let (dependencies, configured) = self
-            .lovm_pass_inputs(&path)
-            .await
-            .map_err(|e| format!("{e:#}"))?;
+        let (dependencies, _) = self.lovm_models(Some(&path)).await;
         check_lens(&lens, &dependencies).map_err(|e| format!("{e:#}"))?;
-        let Lens::Dependency { sentence } = lens else {
-            return draft
-                .session
-                .lock()
-                .lens(&lens, &configured.calibrations, &dependencies)
-                .map_err(|e| format!("{e:#}"));
-        };
-        let snapshot = draft.session.lock().snapshot();
-        // Withdrawn with the passes: an edit makes it stale too.
-        let cancel = draft.cancel.lock().clone();
-        tokio::task::spawn_blocking(move || {
-            dependency_lens(&snapshot, &dependencies, sentence, &cancel)
-        })
-        .await
-        .map_err(|e| format!("The lens task panicked: {e}"))?
-        .map(Some)
-        .map_err(|e| format!("{e:#}"))
+        let shown = draft.session.lock().lens(&lens);
+        shown.map_err(|e| format!("{e:#}"))
     }
 
     pub async fn lovm_state_at(&self, path: PathBuf, offset: usize) -> Result<ReaderState, String> {
@@ -918,9 +861,8 @@ impl AppContext {
     }
 
     pub async fn lovm_signals(&self) -> anyhow::Result<SignalReport> {
-        let (mut dependencies, settings) = self.lovm_models(None).await;
+        let (dependencies, settings) = self.lovm_models(None).await;
         let configured = self.lovm_configured(&dependencies, &settings).await?;
-        dependencies.fitted = configured.fitted.clone();
         let dir = self.lovm_dir();
         let configuration = configured.configuration.clone();
         tokio::task::spawn_blocking(move || {
@@ -935,102 +877,13 @@ impl AppContext {
         .await?
     }
 
-    pub async fn lovm_dictionaries(&self) -> anyhow::Result<Vec<DictionaryStatus>> {
-        // Their files are where the reader runs; how well they fit is kept here.
-        let there = self.reader_catalogue().await?.dictionaries;
-        let paths = self.read_manager.paths().clone();
-        let reader = self.reader.lock().clone();
-        tokio::task::spawn_blocking(move || {
-            DICTIONARIES
-                .iter()
-                .map(|d| {
-                    let fit = match reader.as_ref().filter(|r| d.describes(r.model_id())) {
-                        Some(reader) => d.fit(&paths, &reader.identity())?,
-                        None => None,
-                    };
-                    Ok(DictionaryStatus {
-                        id: d.id.to_string(),
-                        display_name: d.display_name.to_string(),
-                        reader: d.reader.to_string(),
-                        repository: d.repository.to_string(),
-                        license: d.license.to_string(),
-                        width: d.width,
-                        sparsity: d.sparsity,
-                        layers_covered: (0..d.layers_covered).collect(),
-                        layers: d.layers.to_vec(),
-                        size_bytes: d.size_bytes(),
-                        installed: there.iter().any(|id| id == d.id),
-                        fit,
-                    })
-                })
-                .collect()
-        })
-        .await?
-    }
-
-    /// Download a dictionary and measure how well it fits the reader in use.
-    /// Reports on the reader's own events.
-    pub async fn lovm_install_dictionary(self: &Arc<Self>, id: &str) -> Result<(), String> {
-        let chosen = dictionary(id).ok_or_else(|| format!("There is no dictionary '{id}'"))?;
-        let reader = self
-            .reader
-            .lock()
-            .clone()
-            .ok_or_else(|| "Attach a reader first: a dictionary describes one".to_string())?;
-        if !chosen.describes(reader.model_id()) {
-            return Err(format!(
-                "{} was made for {}, and the reader is {}",
-                chosen.display_name,
-                chosen.reader,
-                reader.model_id()
-            ));
-        }
-        let cancel = CancellationToken::new();
-        {
-            let mut installing = self.lovm.installing.lock();
-            if installing.is_some() {
-                return Err("A dictionary is already being installed".to_string());
-            }
-            *installing = Some(cancel.clone());
-        }
-        let ctx = Arc::clone(self);
-        tokio::spawn(async move {
-            let (progress_tx, progress_rx) = mpsc::channel::<EmbedProgress>(64);
-            let forward = tokio::spawn(Self::forward_reader_progress(
-                Arc::clone(&ctx.events),
-                progress_rx,
-            ));
-            let paths = ctx.read_manager.paths().clone();
-            let sample: Vec<String> =
-                reference::sets().essays.iter().map(Essay::text).collect();
-            let outcome = tokio::task::spawn_blocking(move || {
-                chosen.install(reader.as_ref(), &paths, sample, progress_tx, &cancel)
-            })
-            .await;
-            if let Err(error) = forward.await {
-                warn!("dictionary progress forwarding failed: {error}");
-            }
-            *ctx.lovm.installing.lock() = None;
-            match outcome {
-                Ok(Ok(fit)) => {
-                    info!(dictionary = chosen.id, fit, "feature dictionary installed");
-                    ctx.emit_reader_done(chosen.id);
-                }
-                Ok(Err(error)) if is_cancelled(&error) => ctx.emit_reader_done(chosen.id),
-                Ok(Err(error)) => ctx.emit_reader_error(format!("{error:#}")),
-                Err(error) => ctx.emit_reader_error(format!("The install panicked: {error}")),
-            }
-        });
-        Ok(())
-    }
-
     pub fn lovm_cancel_validation(&self) {
         if let Some(cancel) = self.lovm.validation.lock().as_ref() {
             cancel.cancel();
         }
     }
 
-    /// Fit what is missing and grade every available signal on the models in
+    /// Grade every available signal on the models in
     /// use. Returns once it has started; progress and the end arrive as
     /// `lovm-validation`.
     pub async fn lovm_validate(self: &Arc<Self>) -> Result<(), String> {
@@ -1038,17 +891,6 @@ impl AppContext {
         if dependencies.reader.is_none() && dependencies.embedder.is_none() {
             return Err("There is no model to validate signals on".to_string());
         }
-        let dictionary = Self::selected_dictionary(&settings, dependencies.reader.as_ref());
-        let dictionary_installed = match dictionary {
-            Some(chosen) => self
-                .reader_catalogue()
-                .await
-                .map_err(|error| format!("{error:#}"))?
-                .dictionaries
-                .iter()
-                .any(|id| id == chosen.id),
-            None => false,
-        };
         let cancel = CancellationToken::new();
         {
             let mut running = self.lovm.validation.lock();
@@ -1060,11 +902,8 @@ impl AppContext {
         let ctx = Arc::clone(self);
         tokio::spawn(async move {
             let run = ValidationRun {
-                paths: ctx.read_manager.paths().clone(),
                 dir: ctx.lovm_dir(),
                 events: Arc::clone(&ctx.events),
-                dictionary,
-                dictionary_installed,
                 baseline: settings.lovm.baseline.clone(),
                 dependencies,
                 cancel: cancel.clone(),
@@ -1118,12 +957,8 @@ fn writer_hosts(paths: &[PathBuf]) -> anyhow::Result<Vec<Essay>> {
 }
 
 struct ValidationRun {
-    paths: WorkerPaths,
     dir: PathBuf,
     events: Arc<dyn EventEmitter>,
-    dictionary: Option<&'static Dictionary>,
-    /// Whether its files are where the reader runs.
-    dictionary_installed: bool,
     baseline: Vec<PathBuf>,
     dependencies: Dependencies,
     cancel: CancellationToken,
@@ -1148,82 +983,10 @@ impl ValidationRun {
         })
     }
 
-    fn run(mut self) -> anyhow::Result<()> {
+    fn run(self) -> anyhow::Result<()> {
         let progress = self.reporter();
         let sets = reference::sets();
-        let reads_states = self
-            .dependencies
-            .reader
-            .clone()
-            .filter(|r| r.supports(ReaderOperation::HiddenStates));
-        let mut readouts = HashMap::new();
-        let mut bindings = HashMap::new();
-        if let Some(reader) = &reads_states {
-            let identity = reader.identity();
-            for (done, concept) in Concept::ALL.into_iter().enumerate() {
-                progress(
-                    ValidationPhase::Readouts,
-                    Some(concept.id()),
-                    done,
-                    Concept::ALL.len(),
-                    None,
-                );
-                let stored = fitting::load_readouts(&self.paths, &identity, sets.version)?;
-                if !stored.readouts.contains_key(concept.id()) {
-                    fitting::fit_readout(reader.as_ref(), &self.paths, sets, concept, &self.cancel)?;
-                }
-            }
-            let dictionary = self.dictionary.filter(|_| self.dictionary_installed);
-            if let Some(dictionary) = dictionary {
-                for (done, concept) in Concept::ALL.into_iter().enumerate() {
-                    progress(
-                        ValidationPhase::Features,
-                        Some(concept.id()),
-                        done,
-                        Concept::ALL.len(),
-                        None,
-                    );
-                    let stored =
-                        fitting::load_bindings(&self.paths, &identity, dictionary.id, sets.version)?;
-                    if stored.bindings.contains_key(concept.id()) {
-                        continue;
-                    }
-                    match fitting::fit_binding(
-                        reader.as_ref(),
-                        &self.paths,
-                        sets,
-                        dictionary,
-                        concept,
-                        &self.cancel,
-                    ) {
-                        Ok(()) => {}
-                        Err(error) if is_cancelled(&error) => return Err(error),
-                        // A dictionary without a feature for one concept still
-                        // serves the others; its signal stays unavailable.
-                        Err(error) => warn!(
-                            "no features of {} bound to {}: {error:#}",
-                            dictionary.id,
-                            concept.id()
-                        ),
-                    }
-                }
-            }
-            let stored = fitting::load_readouts(&self.paths, &identity, sets.version)?;
-            let bound = dictionary
-                .map(|d| fitting::load_bindings(&self.paths, &identity, d.id, sets.version))
-                .transpose()?;
-            self.dependencies.fitted = fitting::fitted(&stored, dictionary.zip(bound.as_ref()));
-            for concept in Concept::ALL {
-                if let Some(readout) = stored.readouts.get(concept.id()) {
-                    readouts.insert(concept, readout.evidence.clone());
-                }
-                if let Some(binding) = bound.as_ref().and_then(|b| b.bindings.get(concept.id())) {
-                    bindings.insert(concept, binding.evidence.clone());
-                }
-            }
-        }
-
-        let configuration = Configuration::of(&self.dependencies, self.dictionary.map(|d| d.id));
+        let configuration = Configuration::of(&self.dependencies);
         let writer = writer_hosts(&self.baseline)?;
         let hosts: Vec<Essay> = sets.essays.iter().chain(&writer).cloned().collect();
         let cache = Cache::default();
@@ -1231,10 +994,6 @@ impl ValidationRun {
             sets,
             hosts: &hosts,
             dependencies: &self.dependencies,
-            evidences: Evidences {
-                readouts: &readouts,
-                bindings: &bindings,
-            },
             cache: &cache,
             cancel: &self.cancel,
             measured: Measured::resume(&self.dir, &configuration, sets.version)?.into(),

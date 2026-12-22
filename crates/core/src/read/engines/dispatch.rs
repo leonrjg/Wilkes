@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use crate::models::progress::ProgressTx;
 use crate::read::decide::DecisionFormat;
-use crate::read::dictionaries::DICTIONARIES;
 use crate::read::explain::ReviewFormat;
 use crate::read::verify::StepFormat;
 use crate::read::{Reader, ReaderCapability, ReaderCatalogue, ReaderEngine};
@@ -63,11 +62,6 @@ fn local_catalogue(paths: &WorkerPaths) -> anyhow::Result<ReaderCatalogue> {
         verifiers,
         explainers,
         deciders,
-        dictionaries: DICTIONARIES
-            .iter()
-            .filter(|dictionary| dictionary.is_installed(paths))
-            .map(|dictionary| dictionary.id.to_string())
-            .collect(),
     })
 }
 
@@ -107,12 +101,6 @@ pub fn uninstall(engine: ReaderEngine, model_id: &str, paths: &WorkerPaths) -> a
     match engine {
         ReaderEngine::Transformers | ReaderEngine::Mlx => super::python::uninstall(model_id, paths),
     }
-}
-
-/// The full-precision model `model_id` is a quantised copy of, or itself: what
-/// a dictionary names when it says which reader it was trained on.
-pub fn full_precision(model_id: &str) -> &str {
-    super::python::full_precision(model_id)
 }
 
 /// How `model_id` is asked to judge the steps of a text, if it can be.

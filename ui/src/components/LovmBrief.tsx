@@ -14,7 +14,6 @@ const entries = (text: string, separator: RegExp) =>
 const fieldsOf = (brief: Brief) => ({
   thesis: brief.thesis,
   audience: brief.audience,
-  tone: brief.tone,
   outline: brief.outline.join("\n"),
   notes: brief.notes.join("\n\n"),
   terms: brief.terms.join("\n"),
@@ -24,7 +23,6 @@ type Fields = ReturnType<typeof fieldsOf>;
 const briefOf = (fields: Fields): Brief => ({
   thesis: fields.thesis.trim(),
   audience: fields.audience.trim(),
-  tone: fields.tone.trim(),
   outline: entries(fields.outline, /\n/),
   // A note can run over several lines, so a blank one parts them.
   notes: entries(fields.notes, /\n\s*\n/),
@@ -121,13 +119,6 @@ export default function LovmBrief({ session, brief }: { session: LovmSession; br
           <textarea rows={3} placeholder="One term per line" {...field("terms")} />
           <span className="block text-[10px] text-[var(--text-dim)]">
             To find terms the draft does not explain to them. Needs a decision model.
-          </span>
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[var(--text-main)]">Tone</span>
-          <input type="text" placeholder="e.g. direct, concrete, informal, warm" {...field("tone")} />
-          <span className="block text-[10px] text-[var(--text-dim)]">
-            Compared against the tone the reader perceives (direct/hedged, concrete/abstract, formal/informal, warm/detached).
           </span>
         </label>
       </section>

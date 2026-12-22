@@ -2,14 +2,12 @@
 
 The arrays are lazy, so nothing runs until it is asked for, and what a cancel
 can interrupt is the gap between two chunks rather than between two layers.
-Attention and input attribution are not offered: the layers do not return
-their weights, and nobody has measured the rest on this engine.
 """
 
 import contextlib
 import copy
 import sys
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from .models import watched_download
 from .reading import (
@@ -22,7 +20,6 @@ from .reading import (
     Unsupported,
     cancel_token,
     loaded_revision,
-    span_tokens,
 )
 
 
@@ -60,25 +57,6 @@ def apart(value: Any) -> Any:
             setattr(duplicate, name, apart(held))
         return duplicate
     return value
-
-
-class Tap:
-    """A layer that also keeps what it returned.
-
-    Put in a layer's place for the length of a pass, so that the model's own
-    forward — its masks, its mix of layer kinds — is what runs.
-    """
-
-    def __init__(self, layer: Any, kept: Dict[int, Any], index: int):
-        self._layer, self._kept, self._index = layer, kept, index
-
-    def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        output = self._layer(*args, **kwargs)
-        self._kept[self._index] = output[0] if isinstance(output, tuple) else output
-        return output
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._layer, name)
 
 
 class Narrowed:
@@ -127,8 +105,7 @@ class MlxReader(Reader):
 
     def _walked_layers(self, count: int) -> List[Any]:
         """The list the model's forward goes through. `model.layers` may be a
-        slice made for the asking, and a layer replaced there is replaced
-        nowhere."""
+        slice made for the asking."""
         for module in self.model.modules():
             layers = module.get("layers")
             if isinstance(layers, list) and len(layers) == count:
@@ -454,87 +431,6 @@ class MlxReader(Reader):
         mx.eval(tokens, values)
         return list(zip(tokens.tolist(), values.tolist()))
 
-    def measure_probes(self, items: List[dict], probes: List[dict]) -> list:
-        """Pool and project on Metal. Only final scalar scores leave MLX."""
-        import mlx.core as mx
-
-        layers = sorted({p["layer"] for p in probes})
-        weights = [mx.array(p["weights"], dtype=mx.float32) for p in probes]
-        results = [None] * len(items)
-
-        def project(batch, whole):
-            values, places = [], []
-            for line, (row, _, offsets) in enumerate(batch):
-                spans = [mx.array(span_tokens(offsets, s)) for s in items[row]["spans"]]
-                if not spans:
-                    results[row] = []
-                    continue
-                means = {layer: mx.stack([whole[layer][line, tokens].mean(axis=0)
-                                          for tokens in spans]) for layer in layers}
-                values.append(mx.stack([means[p["layer"]] @ w
-                                        for p, w in zip(probes, weights)], axis=1))
-                places.append(row)
-            mx.eval(values)
-            for row, scores in zip(places, values, strict=True):
-                results[row] = [[score + p["bias"] for score, p in zip(line, probes)]
-                                for line in scores.tolist()]
-
-        self._state_batches(items, layers, project)
-        return results
-
-    def span_states(self, items: List[dict], layers: List[int], visit: Any) -> None:
-        import numpy as np
-        import torch
-
-        def export(batch, whole):
-            arrays = {layer: np.array(states) for layer, states in whole.items()}
-            for line, (row, ids, offsets) in enumerate(batch):
-                visit(row, offsets, {
-                    layer: torch.from_numpy(arrays[layer][line, :len(ids)]).to(self.device)
-                    for layer in layers
-                })
-
-        self._state_batches(items, layers, export)
-
-    def _state_batches(self, items: List[dict], layers: List[int], visit: Any) -> None:
-        import mlx.core as mx
-
-        for layer in layers:
-            if not 0 <= layer < self.layer_count:
-                raise ValueError(f"'{self.model_id}' has no layer {layer}")
-        kept: Dict[int, Any] = {}
-        originals = {layer: self.layers[layer] for layer in layers}
-        try:
-            for layer, original in originals.items():
-                self.layers[layer] = Tap(original, kept, layer)
-            entries = []
-            for row, item in enumerate(items):
-                cancel_token.check()
-                entries.append((row, *self.encode(item["text"])))
-            # No more at once than a cancel can wait for.
-            for batch in self._batches(entries, QUIET_CHUNK_TOKENS):
-                width = max(len(ids) for _, ids, _ in batch)
-                # What follows a token is invisible to it, padding too.
-                padded = mx.array([
-                    ids + [self.anchor] * (width - len(ids)) for _, ids, _ in batch
-                ])
-                parts: Dict[int, List[Any]] = {layer: [] for layer in layers}
-                cache = self._new_cache()
-                for start in range(0, width, QUIET_CHUNK_TOKENS):
-                    cancel_token.check()
-                    self.model(padded[:, start : start + QUIET_CHUNK_TOKENS], cache=cache)
-                    found = [kept[layer].astype(mx.float32) for layer in layers]
-                    # What lies past the last of `layers` is never evaluated, so
-                    # neither it nor the logits cost anything.
-                    mx.eval(found, [c.state for c in cache[: max(layers) + 1]])
-                    for layer, states in zip(layers, found):
-                        parts[layer].append(states)
-                cancel_token.check()
-                visit(batch, {layer: mx.concatenate(parts[layer], axis=1) for layer in layers})
-        finally:
-            for layer, original in originals.items():
-                self.layers[layer] = original
-
 
 def load(
     model_id: str, device: str, ignore_repo_code: bool, quantise: Optional[int]
@@ -562,10 +458,6 @@ def load(
             with contextlib.redirect_stdout(sys.stderr):
                 model, config = quantize_model(model, config, QUANTISED_GROUP, quantise)
             mx.eval(model.parameters())
-    import torch
-
-    # Dictionary encoders and fitting still consume Torch tensors.
-    beside = "mps" if torch.backends.mps.is_available() else "cpu"
     # The wrapper adds streaming this does not use, and hides the offsets.
     plain = getattr(tokenizer, "_tokenizer", tokenizer)
-    return MlxReader(model_id, model, plain, config, beside, loaded_revision(model_id))
+    return MlxReader(model_id, model, plain, config, "metal", loaded_revision(model_id))

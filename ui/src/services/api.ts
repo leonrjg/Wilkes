@@ -96,7 +96,6 @@ import type {
   Badge,
   Brief,
   Decision,
-  DictionaryStatus,
   Draft,
   DraftComparison,
   Lens,
@@ -724,9 +723,6 @@ export interface SearchApi {
   /** Progress arrives on `onLovmValidation`. */
   lovmValidate(): Promise<void>;
   lovmCancelValidation(): Promise<void>;
-  lovmDictionaries(): Promise<DictionaryStatus[]>;
-  /** Reports on the reader's own install stream. */
-  lovmInstallDictionary(id: string): Promise<void>;
   onLovmAnalysis(handler: (analysis: Analysis) => void): Promise<() => void>;
   onLovmValidation(handler: (progress: ValidationProgress) => void): Promise<() => void>;
 

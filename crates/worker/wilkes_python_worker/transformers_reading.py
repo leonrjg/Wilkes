@@ -1,24 +1,19 @@
-"""Reading with Hugging Face Transformers: every operation, on any device."""
+"""Reading with Hugging Face Transformers, on any device."""
 
 import copy
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from .models import NATIVE_PRECISION, watched_download
 from .reading import (
-    BATCH_TOKENS,
-    QUIET_CHUNK_TOKENS,
     MAX_ALTERNATIVES,
     MEASURED_TOKENS,
     Reader,
-    Span,
     TokenRecord,
     Unsupported,
     cancel_token,
     loaded_revision,
-    overlapping,
     pick_device,
-    span_tokens,
 )
 
 
@@ -121,8 +116,6 @@ class CacheStates:
 
 
 class TransformersReader(Reader):
-    operations = [*Reader.operations, "attribution"]
-
     def __init__(self, model_id: str, model: Any, tokenizer: Any, device: str, revision: str):
         super().__init__(model_id, tokenizer, device, revision)
         self.model = model
@@ -132,7 +125,6 @@ class TransformersReader(Reader):
         self.layer_count = len(self.layers)
         self.hidden_size = int(self.config.hidden_size)
         self.context_length = int(self.config.max_position_embeddings)
-        self.attention_layers = self._attention_layers()
         self.prefix_reuse = self._supports_prefix_reuse()
         for layer in self.layers:
             # Between layers is as often as a pass can be interrupted.
@@ -146,13 +138,6 @@ class TransformersReader(Reader):
             if isinstance(module, torch.nn.ModuleList) and len(module) == count:
                 return module
         raise Unsupported(f"Cannot find the {count} layers of '{self.model_id}'")
-
-    def _attention_layers(self) -> List[int]:
-        kinds = getattr(self.config, "layer_types", None)
-        indices = range(len(self.layers))
-        if kinds:
-            return [i for i in indices if kinds[i] in ("full_attention", "sliding_attention")]
-        return [i for i in indices if hasattr(self.layers[i], "self_attn")]
 
     def _supports_prefix_reuse(self) -> bool:
         import torch
@@ -315,7 +300,7 @@ class TransformersReader(Reader):
             for line, (_, ids, first) in zip(rows, batch)
         ]
 
-    def _forward(self, rows: List[List[int]], logits: bool = True) -> Any:
+    def _forward(self, rows: List[List[int]]) -> Any:
         """One pass over right-padded rows: padding after a token is invisible
         to it in a causal model."""
         import torch
@@ -327,120 +312,8 @@ class TransformersReader(Reader):
         for index, row in enumerate(rows):
             ids[index, : len(row)] = torch.tensor(row, device=self.device)
             mask[index, : len(row)] = 1
-        network = self.model if logits else self.model.base_model
         with torch.no_grad():
-            return network(input_ids=ids, attention_mask=mask, use_cache=False)
-
-    def span_states(self, items: List[dict], layers: List[int], visit: Any) -> None:
-        """Run `visit(row, offsets, {layer: states})` for every item, where
-        `states` holds one float row per token of the item, anchor included."""
-        for layer in layers:
-            if not 0 <= layer < len(self.layers):
-                raise ValueError(f"'{self.model_id}' has no layer {layer}")
-        captured: Dict[int, Any] = {}
-
-        def capture(layer: int):
-            def hook(_module: Any, _inputs: Any, output: Any) -> None:
-                captured[layer] = (output[0] if isinstance(output, tuple) else output).detach()
-            return hook
-
-        entries = []
-        for row, item in enumerate(items):
-            ids, offsets = self.encode(item["text"])
-            entries.append((row, ids, offsets))
-        handles = [self.layers[i].register_forward_hook(capture(i)) for i in layers]
-        try:
-            for batch in self._batches(entries, BATCH_TOKENS):
-                self._forward([ids for _, ids, _ in batch], logits=False)
-                for line, (row, ids, offsets) in enumerate(batch):
-                    visit(row, offsets, {
-                        layer: captured[layer][line, : len(ids)].float() for layer in layers
-                    })
-                captured.clear()
-        finally:
-            for handle in handles:
-                handle.remove()
-
-    def attention_batch(self, items: List[dict], layers: Optional[List[int]]) -> list:
-        """How much each query span attends to each key span.
-
-        The weight a query's tokens put on a key's tokens, averaged over heads,
-        layers and the query's tokens. What goes to the anchor is left out and
-        the rest sums to one, because a model parks most of its attention there.
-        "Full" and "sliding" layers only: a linear one has no such weights.
-        """
-        import torch
-
-        wanted = self.attention_layers if layers is None else layers
-        missing = [layer for layer in wanted if layer not in self.attention_layers]
-        if missing or not wanted:
-            raise Unsupported(f"'{self.model_id}' exposes no attention at layers {missing}")
-        entries = []
-        totals = []
-        for index, item in enumerate(items):
-            cancel_token.check()
-            ids, offsets = self.encode(item["text"])
-            queries = [span_tokens(offsets, span) for span in item["queries"]]
-            keys = [span_tokens(offsets, span) for span in item["keys"]]
-            entries.append((index, ids, queries, keys))
-            totals.append(torch.zeros(len(queries), len(keys), dtype=torch.float32,
-                                      device=self.device))
-
-        def hook(_module: Any, _inputs: Any, output: Any) -> Any:
-            weights = output[1]
-            if weights is None:
-                raise Unsupported(f"'{self.model_id}' does not return attention weights")
-            cancel_token.check()
-            mean = weights.float().mean(dim=1)
-            mean[:, :, 0] = 0
-            mean = mean / mean.sum(dim=-1, keepdim=True).clamp_min(1e-9)
-            for line, (index, _, queries, keys) in enumerate(batch):
-                for q, rows in enumerate(queries):
-                    weight = mean[line, rows].mean(dim=0)
-                    for k, columns in enumerate(keys):
-                        totals[index][q, k] += weight[columns].sum()
-            # Dropped here, layer by layer: kept, they are layers × heads × length².
-            return (output[0], None, *output[2:])
-
-        before = self.config._attn_implementation
-        self.model.set_attn_implementation("eager")
-        handles = [self.layers[i].self_attn.register_forward_hook(hook) for i in wanted]
-        try:
-            # Bound padding as well as the quadratic attention matrices.
-            for batch in self._batches(entries, QUIET_CHUNK_TOKENS):
-                self._forward([ids for _, ids, _, _ in batch], logits=False)
-        finally:
-            for handle in handles:
-                handle.remove()
-            self.model.set_attn_implementation(before)
-        return [(total / len(wanted)).tolist() for total in totals]
-
-    def attribution(self, text: str, target: Span, sources: List[Span]) -> List[float]:
-        """What each source adds to the log-probability of `target`: the
-        gradient at its token embeddings times the embeddings."""
-        import torch
-
-        ids, offsets = self.encode(text)
-        tokens = [i for i in span_tokens(offsets, target) if i > 0]
-        end = max(tokens) + 1
-        ids, offsets = ids[:end], offsets[:end]
-        embeddings = self.model.get_input_embeddings()(
-            torch.tensor([ids], device=self.device)
-        ).detach()
-        embeddings.requires_grad_(True)
-        with torch.enable_grad():
-            out = self.model(inputs_embeds=embeddings, use_cache=False)
-            first = min(tokens)
-            rows = torch.log_softmax(out.logits[0, first - 1 : end - 1].float(), dim=-1)
-            chosen = torch.tensor(ids[first:end], device=self.device)
-            score = rows.gather(1, chosen[:, None]).sum()
-            cancel_token.check()
-            gradient = torch.autograd.grad(score, embeddings)[0]
-        contribution = (gradient[0].float() * embeddings.detach()[0].float()).sum(dim=-1)
-        return [
-            float(contribution[overlapping(offsets, span)].sum())
-            for span in sources
-        ]
+            return self.model(input_ids=ids, attention_mask=mask, use_cache=False)
 
 
 def load(

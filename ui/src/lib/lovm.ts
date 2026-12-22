@@ -21,9 +21,6 @@ export type ReaderEngine = "transformers" | "mlx";
 export type ReaderOperation =
   | "token_logprobs"
   | "continuations"
-  | "hidden_states"
-  | "attention"
-  | "attribution"
   | "prefix_reuse";
 
 /** What a model on an engine provides, known without loading it. */
@@ -34,7 +31,6 @@ export interface ReaderCapability {
   description: string;
   operations: ReaderOperation[];
   layers: number;
-  attention_layers: number[];
   context_length: number;
   is_cached: boolean;
   is_default: boolean;
@@ -59,8 +55,6 @@ export interface ReaderCatalogue {
   explainers: ReaderCapability[];
   /** The models that answer the decisions. */
   deciders: ReaderCapability[];
-  /** The feature dictionaries whose files are there, by id. */
-  dictionaries: string[];
 }
 
 export interface ReaderSettings {
@@ -75,7 +69,6 @@ export interface ReaderSettings {
 export interface Brief {
   thesis: string;
   audience: string;
-  tone: string;
   outline: string[];
   notes: string[];
   /** Terms the draft has to explain to whom it is for. */
@@ -111,8 +104,6 @@ export interface LovmSettings {
   /** The writer's own decisions, and those Wilkes comes with that were
    *  changed. `lovmDecisions` lists them all. */
   decisions: Decision[];
-  /** The feature dictionary in use, by id. */
-  dictionary: string | null;
   /** The writer's earlier documents. */
   baseline: string[];
 }
@@ -203,12 +194,8 @@ export type EventKind =
   | "against_thesis"
   | "redundancy"
   | "filler"
-  | "hedged"
-  | "tone_mismatch"
   | "voice_shift"
-  | "doubt"
   | "unsound"
-  | "uncovered_claim"
   | "unused_note"
   | "depended_on"
   | "thesis_jump"
@@ -232,14 +219,10 @@ export type Badge =
   | "missing_link"
   | "said_already"
   | "filler"
-  | "hedged"
-  | "tone_mismatch"
   | "voice_shift"
-  | "hanging_claim"
   | "unsound"
   | "decision"
   | "great"
-  | "brilliant"
   | "turning_point";
 
 /** How a measurement came about. */
@@ -248,10 +231,6 @@ export type SignalSource =
   | "style_embedder"
   | "probabilities"
   | "continuations"
-  | "states"
-  | "features"
-  | "attention"
-  | "attribution"
   | "generator"
   | "verifier"
   | "decider";
@@ -334,8 +313,6 @@ export interface ReaderState {
   unresolved: TextSpan[];
   /** The audience the text reads as written for. */
   audience: string | null;
-  /** The tone the text reads as across fitted axes. */
-  tone?: string | null;
 }
 
 export interface LinePoint {
@@ -376,21 +353,13 @@ export interface Analysis {
   /** What each lens can do with the models in use. */
   lenses: {
     predictability: LensAvailability;
-    /** By the id of the tone axis. */
-    tone: Record<string, LensAvailability>;
-    dependency: LensAvailability;
   };
 }
 
-/** `unmeasured` works once the signals have been measured on the reader;
- *  `unsupported` does not with this reader at all. */
-export type LensAvailability = "ready" | "unmeasured" | "unsupported";
+/** `unsupported` does not work with this reader. */
+export type LensAvailability = "ready" | "unsupported";
 
-export type Lens =
-  | { kind: "predictability" }
-  | { kind: "tone"; axis: string }
-  /** What a chosen sentence depends on. */
-  | { kind: "dependency"; sentence: number };
+export type Lens = { kind: "predictability" };
 
 export interface LensSpan {
   span: TextSpan;
@@ -427,7 +396,7 @@ export interface OpenedSession {
   analysis: Analysis | null;
 }
 
-// ── Configuration, validation and dictionaries ───────────────────────────────
+// ── Configuration and validation ─────────────────────────────────────────────
 
 export interface LovmStatus {
   reader: boolean;
@@ -457,7 +426,7 @@ export interface SignalStatus {
 }
 
 export interface SignalReport {
-  /** Names the embedder, style embedder, reader and dictionary measured. */
+  /** Names the embedder, style embedder and reader measured. */
   configuration: string;
   reference_version: number;
   /** The tiers are for this configuration and reference-set version. */
@@ -466,28 +435,10 @@ export interface SignalReport {
 }
 
 export interface ValidationProgress {
-  phase: "readouts" | "features" | "baseline" | "signals" | "done" | "cancelled" | "failed";
-  /** The signal, readout or document being worked on. */
+  phase: "baseline" | "signals" | "done" | "cancelled" | "failed";
+  /** The signal or document being worked on. */
   item: string | null;
   done: number;
   total: number;
   error: string | null;
-}
-
-export interface DictionaryStatus {
-  id: string;
-  display_name: string;
-  /** The reader it was trained on. */
-  reader: string;
-  repository: string;
-  license: string;
-  width: number;
-  sparsity: number;
-  layers_covered: number[];
-  /** The layers Wilkes downloads. */
-  layers: number[];
-  size_bytes: number;
-  installed: boolean;
-  /** Share of hidden-state variance it reconstructs on the installed reader. */
-  fit: number | null;
 }

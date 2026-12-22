@@ -1,8 +1,8 @@
 """A causal language model asked to read text, not write it.
 
-Every operation is a forward pass (attribution adds a backward one) over a text
-the host supplies. Offsets in and out are Unicode code points into that text,
-which is what a Python string index is.
+Every operation is a forward pass over a text the host supplies. Offsets in and
+out are Unicode code points into that text, which is what a Python string index
+is.
 """
 
 import hashlib
@@ -15,7 +15,7 @@ from bisect import bisect_right
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -108,12 +108,6 @@ def pick_device(requested: str) -> str:
     if torch.backends.mps.is_available():
         return "mps"
     return "cpu"
-
-
-def overlapping(offsets: Sequence[Span], span: Span) -> List[int]:
-    """The tokens any of whose characters fall inside `span`."""
-    start, end = span
-    return [i for i, (s, e) in enumerate(offsets) if e > s and s < end and e > start]
 
 
 def breaks(text: str, offsets: Sequence[Span]) -> List[int]:
@@ -291,12 +285,9 @@ class Reader:
     How a text is read — its offsets, what is kept of it and extended, what is
     scored — is here and the same for every backend. A backend runs the model:
     it supplies the methods under "The backend", and may add operations.
-
-    `device` is where torch tensors handed to readouts and dictionaries live,
-    whatever runs the model itself.
     """
 
-    operations: List[str] = ["token_logprobs", "continuations", "hidden_states"]
+    operations: List[str] = ["token_logprobs", "continuations"]
 
     #: A context shorter than this is read again with each of its candidates, in
     #: one batch, where the backend's `score` makes that faster than reading it
@@ -314,7 +305,6 @@ class Reader:
         self.revision = revision
         self.readings: "OrderedDict[str, Reading]" = OrderedDict()
         self.anchor = self._anchor_token()
-        self.attention_layers: List[int] = []
         self.prefix_reuse = True
         self.layer_count = 0
         self.hidden_size = 0
@@ -393,22 +383,6 @@ class Reader:
             for _, ids, first in batch
         ]
 
-    def span_states(self, items: List[dict], layers: List[int], visit: Any) -> None:
-        """Run `visit(row, offsets, {layer: states})` for every item, where
-        `states` holds one float row per token of the item, anchor included."""
-        raise NotImplementedError
-
-    def attention(
-        self, text: str, queries: List[Span], keys: List[Span], layers: Optional[List[int]]
-    ) -> List[List[float]]:
-        return self.attention_batch([{"text": text, "queries": queries, "keys": keys}], layers)[0]
-
-    def attention_batch(self, items: List[dict], layers: Optional[List[int]]) -> list:
-        raise Unsupported(f"'{self.model_id}' exposes no attention on this engine")
-
-    def attribution(self, text: str, target: Span, sources: List[Span]) -> List[float]:
-        raise Unsupported(f"'{self.model_id}' attributes nothing on this engine")
-
     def precision(self) -> str:
         raise NotImplementedError
 
@@ -436,16 +410,12 @@ class Reader:
 
     def capability(self) -> dict:
         operations = list(self.operations)
-        if self.attention_layers:
-            operations.append("attention")
         if self.prefix_reuse:
             operations.append("prefix_reuse")
         per_token, available = self.measure_memory()
         return {
             "operations": operations,
             "layers": self.layer_count,
-            "attention_layers": self.attention_layers,
-            "hidden_size": self.hidden_size,
             "context_length": self.context_length,
             "precision": self.precision(),
             "revision": self.revision,
@@ -812,24 +782,6 @@ class Reader:
             batches[-1].append(entry)
         return batches
 
-    def hidden_states(self, items: List[dict], layers: List[int], pooled: bool) -> List[dict]:
-        """Per item, span and layer: the mean vector, or one per token."""
-        results: List[Optional[dict]] = [None] * len(items)
-
-        def visit(row: int, offsets: List[Span], states: Dict[int, Any]) -> None:
-            spans = []
-            for span in items[row]["spans"]:
-                tokens = span_tokens(offsets, span)
-                spans.append([
-                    [states[layer][tokens].mean(dim=0).tolist()]
-                    if pooled else states[layer][tokens].tolist()
-                    for layer in layers
-                ])
-            results[row] = {"spans": spans}
-
-        self.span_states(items, layers, visit)
-        return results
-
 
 def tokens_before(offsets: Sequence[Span], place: int) -> int:
     """How many tokens come before `place`, which has to part two of them."""
@@ -837,13 +789,6 @@ def tokens_before(offsets: Sequence[Span], place: int) -> int:
     if not count or offsets[count - 1][1] != place:
         raise ValueError(f"The place {place} is inside a token")
     return count
-
-
-def span_tokens(offsets: List[Span], span: Span) -> List[int]:
-    tokens = overlapping(offsets, (int(span[0]), int(span[1])))
-    if not tokens:
-        raise ValueError(f"The span {tuple(span)} holds no token")
-    return tokens
 
 
 def loaded_revision(model_id: str) -> str:

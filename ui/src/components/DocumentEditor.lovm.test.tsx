@@ -53,7 +53,7 @@ const mocked = vi.mocked(api);
 const PATH = "/library/draft.md";
 const SENTENCES = ["😀 One thing.", "Two things.", "Three things."];
 const TEXT = SENTENCES.join(" ");
-const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, verifier: null, explainer: null, decider: null, decisions: [], dictionary: null, baseline: [] };
+const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, verifier: null, explainer: null, decider: null, decisions: [], baseline: [] };
 const FLAGS = {
   0: { badge: "filler" as const },
   1: { badge: "stumble" as const, kind: "surprisal_spike" as const },
@@ -121,7 +121,7 @@ describe("the draft reader in the document editor", () => {
       return () => streams.delete(handler);
     });
     mocked.lovmOpen.mockResolvedValue({
-      brief: { thesis: "Old thesis", audience: "", tone: "", outline: ["a"], notes: [], terms: [] },
+      brief: { thesis: "Old thesis", audience: "", outline: ["a"], notes: [], terms: [] },
       drafts: [{ id: "d1", name: "First", saved_at: "2026-12-01T10:00:00Z" }],
       analysis: null,
     } satisfies OpenedSession);
@@ -439,34 +439,27 @@ describe("the draft reader in the document editor", () => {
     expect(badges()).toEqual(["Filler", "Stumble"]);
   });
 
-  it("tints the text by a lens, and by what the caret's sentence rests on", async () => {
-    const { view } = await mount();
+  it("tints the text by how predictable it is", async () => {
+    await mount();
     await analyse(analysisOf(TEXT, SENTENCES));
-    await caretTo(view(), "Three");
     mocked.lovmLens.mockResolvedValue([{ span: { start: 2, end: 5 }, value: 0.9 }]);
     fireEvent.click(screen.getByRole("button", { name: "View" }));
-    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "What this sentence rests on" })));
-    expect(mocked.lovmLens).toHaveBeenCalledWith(PATH, { kind: "dependency", sentence: 2 });
+    expect(screen.getByRole("radio", { name: "Nothing" })).toBeChecked();
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Predictability" })));
+    expect(mocked.lovmLens).toHaveBeenCalledWith(PATH, { kind: "predictability" });
+    expect(screen.getByRole("radio", { name: "Predictability" })).toBeChecked();
     expect(document.querySelector(".cm-lovm-lens")).toHaveTextContent("One");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Remove the tint" })));
     expect(document.querySelector(".cm-lovm-lens")).toBeNull();
   });
 
-  it("offers only the lenses the models in use can show, and says what the others lack", async () => {
-    const { view } = await mount();
-    const { lenses } = analysisOf(TEXT, SENTENCES);
-    await analyse(analysisOf(TEXT, SENTENCES, {}, {
-      lenses: { ...lenses, tone: { ...lenses.tone, warmth: "unmeasured" }, dependency: "unsupported" },
-    }));
-    await caretTo(view(), "Three");
+  it("says when the reader in use cannot show a lens", async () => {
+    await mount();
+    await analyse(analysisOf(TEXT, SENTENCES, {}, { lenses: { predictability: "unsupported" } }));
     fireEvent.click(screen.getByRole("button", { name: "View" }));
-    const tint = (name: string) => screen.getByRole("radio", { name });
-    expect(tint("Predictability")).toBeEnabled();
-    expect(tint("Formality")).toBeEnabled();
-    expect(tint("Warmth")).toBeDisabled();
-    expect(tint("Warmth").closest("label")).toHaveTextContent("Measure the signals first");
-    expect(tint("What this sentence rests on")).toBeDisabled();
-    expect(tint("What this sentence rests on").closest("label")).toHaveTextContent("Not with this reader");
+    const tint = screen.getByRole("radio", { name: "Predictability" });
+    expect(tint).toBeDisabled();
+    expect(tint.closest("label")).toHaveTextContent("Not with this reader");
   });
 
   it("shows what is expected at the caret until it is switched off", async () => {
@@ -496,7 +489,7 @@ describe("the draft reader in the document editor", () => {
       vi.useRealTimers();
     }
     expect(mocked.lovmSetBrief.mock.calls).toEqual([[PATH, {
-      thesis: "New thesis", audience: "", tone: "", outline: ["One", "Two"], notes: ["A note\nover two lines", "Another"],
+      thesis: "New thesis", audience: "", outline: ["One", "Two"], notes: ["A note\nover two lines", "Another"],
       terms: ["covariates", "p-value"],
     }]]);
     expect(screen.getByRole("status")).toHaveTextContent("Saved");

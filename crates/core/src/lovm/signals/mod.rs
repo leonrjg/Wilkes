@@ -6,9 +6,9 @@
 //! settings list — is read from here.
 
 mod embedding;
+mod generating;
 mod judging;
 mod reading;
-mod states;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use super::decisions::Decision;
-use super::reference::{Axis, StatementKind};
 use super::segment::{content_key, Document};
 use super::events::{Calibration, Calibrations};
 use super::types::{Brief, Cadence, EventKind, LensAvailability, SignalUnit, Span, Tier};
@@ -27,12 +26,10 @@ use crate::embed::Embedder;
 use crate::generate::Generator;
 use crate::read::decide::Decider;
 use crate::read::verify::Verifier;
-use crate::read::{
-    BoundFeatures, LinearReadout, ReadCancelled, Reader, ReaderOperation, TokenLogprob,
-};
+use crate::read::{ReadCancelled, Reader, ReaderOperation, TokenLogprob};
 
 pub use super::types::Source;
-pub use embedding::{claim_coverage, cosine};
+pub use embedding::cosine;
 pub use reading::summaries_at;
 
 /// How expected each sentence is, which also says how surprising.
@@ -46,30 +43,6 @@ pub const CONTEXT_GAIN: &str = "context_gain";
 /// How strongly each paragraph argues against the brief's thesis.
 pub const STANCE: &str = "stance.connective";
 
-/// A concept a readout or a feature binding is fitted for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Concept {
-    Doubt,
-    Tone(Axis),
-}
-
-impl Concept {
-    pub const ALL: [Concept; 5] = [
-        Concept::Doubt,
-        Concept::Tone(Axis::Hedging),
-        Concept::Tone(Axis::Concreteness),
-        Concept::Tone(Axis::Formality),
-        Concept::Tone(Axis::Warmth),
-    ];
-
-    pub fn id(&self) -> &'static str {
-        match self {
-            Concept::Doubt => "doubt",
-            Concept::Tone(axis) => axis.id(),
-        }
-    }
-}
-
 /// What a signal cannot be computed without.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
@@ -79,12 +52,8 @@ pub enum Need {
     /// A model that judges a text step by step.
     Verifier,
     Reader(ReaderOperation),
-    Readout(Concept),
-    Binding(Concept),
     Thesis,
     Notes,
-    /// Passages of the writer's library to compare with.
-    Library,
 }
 
 impl Need {
@@ -94,11 +63,6 @@ impl Need {
         matches!(self, Need::Thesis | Need::Notes)
     }
 
-    /// Whether measuring the signals is what provides it.
-    fn is_fitted(&self) -> bool {
-        matches!(self, Need::Readout(_) | Need::Binding(_))
-    }
-
     fn describe(&self) -> String {
         match self {
             Need::Embedder => "an embedding model".into(),
@@ -106,13 +70,8 @@ impl Need {
             Need::Generator => "a generation model".into(),
             Need::Verifier => "a reasoning checker".into(),
             Need::Reader(operation) => format!("a reader that provides {}", operation.describe()),
-            Need::Readout(concept) => format!("a fitted readout for {}", concept.id()),
-            Need::Binding(concept) => {
-                format!("dictionary features bound to {}", concept.id())
-            }
             Need::Thesis => "the thesis in the brief".into(),
             Need::Notes => "notes in the brief".into(),
-            Need::Library => "an indexed library".into(),
         }
     }
 }
@@ -135,13 +94,6 @@ pub trait Library: Send + Sync {
     fn nearest(&self, vectors: &[Vec<f32>]) -> anyhow::Result<Vec<Vec<Near>>>;
 }
 
-/// What was fitted on the reader in use.
-#[derive(Clone, Debug, Default)]
-pub struct Fitted {
-    pub readouts: HashMap<Concept, LinearReadout>,
-    pub bindings: HashMap<Concept, BoundFeatures>,
-}
-
 /// The models and stores a pass runs with. Any may be missing, and a signal
 /// that needs one is then unavailable.
 #[derive(Clone, Default)]
@@ -155,7 +107,6 @@ pub struct Dependencies {
     /// What the decider is asked: only those in use.
     pub decisions: Vec<Decision>,
     pub library: Option<Arc<dyn Library>>,
-    pub fitted: Fitted,
 }
 
 impl Dependencies {
@@ -188,13 +139,6 @@ impl Dependencies {
                 .reader
                 .as_ref()
                 .is_some_and(|reader| reader.supports(*operation)),
-            Need::Readout(concept) => {
-                self.reader.is_some() && self.fitted.readouts.contains_key(concept)
-            }
-            Need::Binding(concept) => {
-                self.reader.is_some() && self.fitted.bindings.contains_key(concept)
-            }
-            Need::Library => self.library.is_some(),
             Need::Thesis | Need::Notes => true,
         }
     }
@@ -544,23 +488,6 @@ impl Pass<'_> {
             .map(|value| value.ok_or_else(|| anyhow::anyhow!("A question was left unanswered")))
             .collect()
     }
-
-    fn known(&self, key: &str) -> Option<f64> {
-        self.cache
-            .numbers
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(key)
-            .copied()
-    }
-
-    fn keep(&self, key: String, value: f64) {
-        remember(
-            &mut self.cache.numbers.lock().unwrap_or_else(|p| p.into_inner()),
-            key,
-            value,
-        );
-    }
 }
 
 /// Alternatives kept beside each token: what a stumble's explanation shows.
@@ -584,10 +511,6 @@ pub enum Trial {
     Contrast(super::planters::Plant),
     /// Labelled items, scored by how well the signal separates the classes.
     Labelled(super::reference::LabelledSet),
-    /// The measure is a fitted concept, tested on what it was not fitted on.
-    HeldOut(Concept),
-    /// Doubt, tested on the held-out statements of one kind.
-    HeldOutStatements(StatementKind),
     /// None here: the model that judges comes with the score to doubt at, and
     /// what it marks is tentative. See [`Dependencies::given`].
     Given,
@@ -631,15 +554,8 @@ impl Signal {
 
     /// What a lens that shows it can do on this configuration.
     pub fn availability(&self, dependencies: &Dependencies) -> LensAvailability {
-        let mut missing = self
-            .needs
-            .iter()
-            .filter(|need| !need.is_from_the_writer() && !dependencies.has(need))
-            .peekable();
-        if missing.peek().is_none() {
+        if self.missing(dependencies).is_empty() {
             LensAvailability::Ready
-        } else if missing.all(Need::is_fitted) {
-            LensAvailability::Unmeasured
         } else {
             LensAvailability::Unsupported
         }
@@ -660,7 +576,7 @@ pub fn registry() -> impl Iterator<Item = &'static Signal> {
     judging::SIGNALS
         .iter()
         .chain(reading::SIGNALS)
-        .chain(states::SIGNALS)
+        .chain(generating::SIGNALS)
         .chain(embedding::SIGNALS)
 }
 
@@ -687,12 +603,6 @@ mod tests {
         }
         for id in [PREDICTABLE, THESIS, AUDIENCE] {
             assert!(signal(id).is_some(), "{id}");
-        }
-        for concept in Concept::ALL {
-            if let Concept::Tone(axis) = concept {
-                let prefix = format!("tone.{}.", axis.id());
-                assert_eq!(registry().filter(|s| s.id.starts_with(&prefix)).count(), 2);
-            }
         }
     }
 }

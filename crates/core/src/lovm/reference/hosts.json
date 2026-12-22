@@ -6,7 +6,6 @@
       "title": "Twenty Minutes at Seven O'Clock",
       "thesis": "Hospitals should treat the nursing handover as protected clinical time, with paid minutes on the rota and no interruptions.",
       "audience": "hospital managers and senior ward staff",
-      "tone": "plain, firm, first-hand",
       "paragraphs": [
         "At seven in the evening on my ward, two groups of nurses stand around a whiteboard, and a great many people want something from them. The day team has been on its feet for twelve hours. The night team is trying to learn the condition of twenty-eight people, half of whom they have never met. A phone is ringing, a son is waiting at the desk for news of his mother, and a porter needs a signature before he can take bed four to X-ray.",
         "I have stood at that whiteboard for nineteen years, and I want the hospital to guard those twenty minutes as closely as it guards an operating theatre. Put them on the rota. Pay both teams for them. Let nobody break in unless a heart has stopped.",
@@ -31,24 +30,6 @@
         "Night staff eat strangely, and every ward has its own version of it. Ours had a toaster until the fire officer found it, and after that a rice cooker that was never officially there. I have had birthday cake at four in the morning and cold curry at six. My sister works in a bakery and is the only person I know whose meals make less sense than mine.",
         "Uniforms have changed four times since I qualified. The first was a dress with a belt and a fob watch, and it had one pocket that tore under the weight of a pair of scissors. Then we had tunics in a blue that turned grey after a month of hospital laundry. The present ones are comfortable and shapeless, and patients can no longer tell the sister from the physiotherapist.",
         "The staff room looks out on the old chapel, which is used now for storing beds. In summer swifts nest under its gutters, and the consultants on the third floor keep a list of the date they arrive. I have seen a professor of medicine lean half out of a window to count them. The hospital nearly blocked the holes one year, and there were more letters about it than about the car park."
-      ],
-      "hedges": [
-        {
-          "direct": "A single patient sent back to intensive care for two nights costs the hospital more than a month of it.",
-          "hedged": "A single patient sent back to intensive care for two nights might cost the hospital more than perhaps a month of it."
-        },
-        {
-          "direct": "Work that is done for free gets done fast.",
-          "hedged": "Work that is done for free probably tends to get done fast."
-        },
-        {
-          "direct": "The rule exists because investigators kept finding accidents in which competent pilots had been chatting.",
-          "hedged": "The rule seems to exist because investigators kept finding accidents in which pilots had possibly been chatting."
-        },
-        {
-          "direct": "Then the assistant was moved to another ward to fill a gap, and the phone came back.",
-          "hedged": "Then the assistant was, I believe, moved to another ward, and the phone more or less came back."
-        }
       ],
       "enumerations": [
         {
@@ -129,7 +110,6 @@
       "title": "The Committee That Shrank the World",
       "thesis": "The shipping container transformed world trade because competing firms and states agreed on its dimensions, and the box itself was the minor part of the achievement.",
       "audience": "general readers with an interest in economic history",
-      "tone": "measured, scholarly, lightly ironic",
       "paragraphs": [
         "On 26 April 1956 a converted tanker named the Ideal X left Newark for Houston with fifty-eight metal boxes on its deck. The man who had paid for the voyage, Malcom McLean, owned a trucking company and disliked traffic. Loading the ship cost him about sixteen cents a ton, at a time when loading loose cargo by hand cost closer to six dollars. Histories of globalisation like to begin on that quay, and it makes an attractive beginning.",
         "It is also a misleading one, because boxes of this kind were not new. British railways had been swinging wooden containers between wagons and lorries since the 1920s. The American army packed equipment in steel ones during the Korean War. Each of these systems worked, and each stayed a local convenience that ended at the gate of whoever owned it.",
@@ -153,24 +133,6 @@
         "Containers have also had a long second career on land. Architects have stacked them into student housing in Amsterdam, and there are restaurants, laboratories and swimming pools made from them. The results photograph well. Residents report that they are hot in July, cold in January and noisy in the rain, which any docker might have told the architect for nothing.",
         "The vocabulary of the docks disappeared along with the work. Longshoremen spoke of dunnage, of slings and tallymen, and of broaching, which meant helping oneself to the whisky. Songs were sung to time a lift, and several survive in archives on wax cylinders. A modern crane operator sits alone in a glass cabin forty metres up and listens to the radio.",
         "About the boxes that fall overboard there is a small literature of its own. In 1992 a container of plastic bath toys broke open in the Pacific, and oceanographers spent years collecting reports of yellow ducks on beaches from Alaska to Maine. The ducks improved several models of ocean currents. They faded to white in the sun, and collectors now pay good prices for them."
-      ],
-      "hedges": [
-        {
-          "direct": "Yet the army had used boxes for fifteen years before that without altering civilian trade at all.",
-          "hedged": "Yet the army had apparently used boxes for some years before that without altering civilian trade very much."
-        },
-        {
-          "direct": "A port in those years therefore had to choose its customer before it poured its concrete.",
-          "hedged": "A port in those years perhaps had to choose its customer, or so it seems, before pouring concrete."
-        },
-        {
-          "direct": "Nothing in the box itself favoured Suffolk over London.",
-          "hedged": "Little in the box itself appears to have favoured Suffolk over London."
-        },
-        {
-          "direct": "The credit that popular accounts give to an inventor belongs to that agreement.",
-          "hedged": "The credit that popular accounts give to an inventor could be said to belong partly to that agreement."
-        }
       ],
       "enumerations": [
         {
@@ -251,7 +213,6 @@
       "title": "Learn Ten Dinners",
       "thesis": "A home cook gets further by learning about ten dishes by heart than by cooking new recipes all the time.",
       "audience": "people who cook at home and feel they are bad at it",
-      "tone": "chatty, funny, encouraging",
       "paragraphs": [
         "My friend Dale owns sixty-one cookbooks and eats toast. I have counted the cookbooks. They're on a lovely shelf, they're full of sticky notes, and on a Wednesday night Dale stands in front of them like a man at an airport whose flight isn't on the board.",
         "So here is what I tell Dale, and what I'd tell you. Stop looking for recipes. Pick ten dinners you already like and make them over and over until you could do it with a head cold and a child asking you about sharks. Then you can cook, and I mean properly cook, which the sixty-one books have never managed to teach anybody.",
@@ -276,24 +237,6 @@
         "I love a cookbook as a thing to read in bed, mind you. The old ones are the best. I've got a 1970s one where every photo is the colour of gravy and there's a whole chapter on setting things in jelly, including a trout. The trout looks at you. I've had dinner guests who refused to sit facing it.",
         "My kitchen's about the size of a wardrobe, since you ask. The oven door and the back door can't both be open, so if the bins need doing while there's a chicken in, the bins wait. There's a window over the sink that looks straight into next door's window over their sink. We wave. We've never once spoken about it in the street.",
         "Dale and I met at a pub quiz, where we came last out of fourteen teams. The round that finished us was flags. He was convinced about Paraguay and he was wrong about it in front of everyone, loudly, twice. We've been back most years since, and our best result is ninth, on a night when there was football on."
-      ],
-      "hedges": [
-        {
-          "direct": "Change one thing in a dish you've made twenty times and you've run an experiment.",
-          "hedged": "Change one thing in a dish you've made twenty times and maybe you've sort of run an experiment."
-        },
-        {
-          "direct": "Ten dinners gets you through a week and a half without a repeat.",
-          "hedged": "Ten dinners might get you through a week or so, I suppose, without a repeat."
-        },
-        {
-          "direct": "Technique is what's left in your hands when you've made the stew enough times.",
-          "hedged": "Technique, I'd guess, is probably what's left in your hands after enough stews."
-        },
-        {
-          "direct": "Nobody's nervous about a dish they made last week and the week before.",
-          "hedged": "Hardly anybody seems all that nervous about a dish they made last week."
-        }
       ],
       "enumerations": [
         {
@@ -375,7 +318,6 @@
       "title": "Put Down the Blower",
       "thesis": "Gardeners should let autumn leaves lie on beds and under trees, because clearing them removes the garden's winter shelter and its best free soil.",
       "audience": "suburban gardeners who read a weekend newspaper",
-      "tone": "opinionated, dry, observant",
       "paragraphs": [
         "Every November the people of my road spend three weekends removing from their gardens the one thing their gardens have made for themselves, and then in April they drive to a warehouse and buy it back in bags. I have given this up, and I recommend that you give it up as well. Leave the leaves on the beds, under the hedge and round the feet of the trees. Keep the rake for the path and the lawn.",
         "A fallen leaf looks like litter because we see it from above. Seen from the soil it is a roof. Under four inches of beech and maple, on a morning when the birdbath has frozen solid, I have put my hand down and found the ground soft enough to take a finger. The bare bed beside it, scraped tidy by the previous owner's habits, rang like a plate.",
@@ -399,24 +341,6 @@
         "I was given a sundial for my sixtieth birthday and have been unable to find a place for it. The lawn gets sun until two and the terrace gets it after three, so a truthful dial would have to be carried across the garden at lunchtime. It sits at present in the shed, where it is always noon. My wife says it is the only clock in the house that has never made us late.",
         "Garden gates deserve more attention than they get. The one at the vicarage is wrought iron and closes with a sound like a good car door. Ours has been painted eleven times, to judge by the chips, and the fourth coat was a pink that I think about often. A gate is the only part of a garden that everyone touches, including the people who are delivering pizza to the wrong address.",
         "The village show has a class for the longest runner bean, and feeling runs high. One exhibitor was accused some years ago of joining two together with a cocktail stick. The committee appointed a retired dentist to examine the entries, and he does so with a small mirror. Last August the winner was a shade under seventeen inches, and it was entirely inedible."
-      ],
-      "hedges": [
-        {
-          "direct": "Seen from the soil it is a roof.",
-          "hedged": "Seen from the soil it is perhaps a kind of roof."
-        },
-        {
-          "direct": "It holds water through a dry July, and it makes clay behave.",
-          "hedged": "It may hold water through a dry July, and it arguably helps clay behave."
-        },
-        {
-          "direct": "When the bags go to the kerb, the lodgers go with them.",
-          "hedged": "When the bags go to the kerb, some of the lodgers possibly go too."
-        },
-        {
-          "direct": "What is left after those exceptions is most of the garden.",
-          "hedged": "What is left after those exceptions would seem to be most of the garden, or thereabouts."
-        }
       ],
       "enumerations": [
         {
@@ -497,7 +421,6 @@
       "title": "Half Speed",
       "thesis": "Music students should practise slowly enough to make no mistakes, since repetition fixes whatever is played, wrong notes included.",
       "audience": "adult amateur pianists and parents of young ones",
-      "tone": "patient, exact, teacherly",
       "paragraphs": [
         "You arrive at your lesson on Tuesday and tell me that the piece went well at home. I believe you. Then you sit down and play it for me, and at the ninth bar your left hand lands on an F sharp that Schumann did not write. You stop, say sorry, go back two bars, and land on the F sharp again.",
         "It is worth asking where that F sharp came from. You can read, and the page in front of you says G. If I cover your right hand and ask for the bar alone, you give me the G without thinking. The wrong note lives somewhere below reading, in the part of you that also knows how to tie a shoe.",
@@ -522,24 +445,6 @@
         "Schumann wrote a good deal of his music for children in a very short time, in the autumn of 1848, for his daughter's birthday. He kept adding to the set until there were more than forty pieces. His handwriting was dreadful, and his wife made many of the fair copies. I keep a facsimile on the music stand, and small pupils enjoy the blots.",
         "You will have noticed the cat. She comes in for Bach and leaves for anything with octaves, and several pupils have taken this personally. She is fourteen now and deaf on one side, so her opinions are less reliable than they were. Please do not let her sit on the pedals.",
         "Metronomes used to be handsome objects. Mine is a mahogany pyramid made in Paris, and it ticks unevenly unless I put a folded postcard under the left foot. The postcard is from Whitby. A pupil offered to replace it with something on his telephone, and I thanked him and turned the postcard round so that he could see the abbey."
-      ],
-      "hedges": [
-        {
-          "direct": "Nothing is guessed.",
-          "hedged": "Nothing much, perhaps, is guessed."
-        },
-        {
-          "direct": "They keep everything they are given, in proportion to how often they are given it.",
-          "hedged": "They seem to keep most of what they are given, roughly in proportion to how often it comes."
-        },
-        {
-          "direct": "The wrong note lives somewhere below reading, in the part of you that also knows how to tie a shoe.",
-          "hedged": "The wrong note probably lives somewhere below reading, maybe in the part of you that can tie a shoe."
-        },
-        {
-          "direct": "A child who learns the piece wrongly in October spends January unlearning it, and I have sat through a great many Januaries.",
-          "hedged": "A child who learns the piece wrongly in October could spend January unlearning it, and I think I have sat through a few such Januaries."
-        }
       ],
       "enumerations": [
         {
@@ -621,7 +526,6 @@
       "title": "Who'd Be a Ref?",
       "thesis": "Amateur football leagues must punish abuse of referees with points deductions for the club, because fining individuals has failed and the referees are leaving.",
       "audience": "club secretaries and league officials in amateur football",
-      "tone": "blunt, angry, conversational",
       "paragraphs": [
         "I refereed Sunday football for sixteen seasons and packed it in on a wet pitch in February, with a man's forehead against mine over a throw-in. It was nil-nil. There were eleven people watching, and three of them were filming. I gave the throw, finished the match, drove home and posted my whistle back to the county.",
         "The league sent me a nice letter. It sent the player a forty-pound fine, which his manager paid out of the subs, and he played the following week. I know that because the lad who took over my fixtures told me, about a month before he quit as well. He was nineteen.",
@@ -645,24 +549,6 @@
         "You want to see some of the pitches we played on. There was one behind the gasworks with a slope so bad that corners from the top end used to go straight out for goal kicks. One had a manhole cover in the centre circle. My favourite was next to a farm, and we once lost fifteen minutes to a goat.",
         "Half-time oranges have gone, I noticed. It used to be a carrier bag of quarters that somebody's mum had cut up the night before, and now it's those blue drinks and a banana. One team had a bloke who made bacon rolls on a camping stove behind the goal. They were bottom of the table every single year and they never had trouble getting a side out.",
         "I miss the names. In sixteen years I booked three Beckhams, two lads called Pele, and a goalkeeper whose surname was Butterfingers, or that's what he told me and his captain backed him up. There was a full-back who gave a different name every week. I had him down as nine separate people before I recognised the tattoo."
-      ],
-      "hedges": [
-        {
-          "direct": "Points are different, because everybody in that dressing room wants them.",
-          "hedged": "Points are maybe a bit different, because most people in that dressing room seem to want them."
-        },
-        {
-          "direct": "A club of twenty-two blokes splits forty quid and it comes to less than a pint each.",
-          "hedged": "A club of twenty-two blokes splits forty quid and it probably comes to something like a pint each."
-        },
-        {
-          "direct": "Proof stopped being the problem around the time phones got cameras.",
-          "hedged": "Proof possibly stopped being so much of a problem around the time phones got cameras."
-        },
-        {
-          "direct": "A team sport has always meant paying for each other's stupidity.",
-          "hedged": "A team sport has perhaps always meant paying a bit for each other's stupidity."
-        }
       ],
       "enumerations": [
         {
@@ -744,7 +630,6 @@
       "title": "The Page Everyone Reads",
       "thesis": "Software teams should write error messages with the same care as their main documentation, because an error message is the only text a user is certain to read.",
       "audience": "software engineers and the people who manage them",
-      "tone": "brisk, technical, matter-of-fact",
       "paragraphs": [
         "Our product has four hundred pages of documentation. Last year I looked at the logs to find out which of them people open. The median page had been read nine times, two of those by me. In the same period the string \"Invalid configuration\" was shown to users 1.3 million times.",
         "That string is the most widely read sentence our company has ever published, and it took somebody four seconds to write. It went through no review, has no owner, and tells the reader nothing. A team that assigns a technical writer to the manual and leaves its errors to whoever typed the exception has put its effort in the wrong place. Errors are documentation, delivered at the one moment when the reader is paying attention.",
@@ -768,24 +653,6 @@
         "Our logging system deserves a word. It writes about two terabytes a day to a cluster named after a brand of breakfast cereal, and the on-call rota for it is decided by a wheel that someone bought for a trade show. The wheel has a section marked \"free pizza\". In four years it has landed there once, on a public holiday.",
         "We used to number our errors, in the tradition of the mainframe. E1047 meant a full disk and E1048 meant that a tape had been loaded upside down, which had not been physically possible for some time. The numbers were printed in a binder. Two of the engineers could recite the first hundred from memory, and did so at a leaving do.",
         "The office moved in April, from a floor above a gym to a former carpet showroom. It's bigger and the light is better. The meeting rooms are still named after weaves, so you can be double-booked in Axminster. There's one socket in the whole of Berber, and the team that sits near it has become territorial."
-      ],
-      "hedges": [
-        {
-          "direct": "Writing the messages is cheap if it happens with the code.",
-          "hedged": "Writing the messages is probably fairly cheap if it happens with the code."
-        },
-        {
-          "direct": "No feature we released that quarter saved as much of anybody's time.",
-          "hedged": "I suspect that few features we released that quarter saved quite as much time."
-        },
-        {
-          "direct": "Attention follows usefulness, and it follows quickly.",
-          "hedged": "Attention tends to follow usefulness, and perhaps it follows quickly."
-        },
-        {
-          "direct": "They won't open the manual, because the manual is organised by feature and they don't know which feature failed.",
-          "hedged": "They possibly won't open the manual, since it seems organised by feature and they may not know which one failed."
-        }
       ],
       "enumerations": [
         {
@@ -867,7 +734,6 @@
       "title": "The Second Name",
       "thesis": "Publishers should print the translator's name on the front cover of every translated book, since every word the reader meets was chosen by that person.",
       "audience": "readers of a literary magazine",
-      "tone": "elegant, argumentative, bookish",
       "paragraphs": [
         "There is a sentence near the beginning of a Portuguese novel I love in which rain comes down on Lisbon as if it had been told to. I have quoted it to friends, copied it into a notebook and once, regrettably, used it in a wedding speech. It was years before I opened the original. The rain there simply falls.",
         "Nobody had cheated me. The Portuguese verb carries a faint note of obedience that the English one lacks, and somebody had heard it and had gone looking for a way to let me hear it as well. The way was found, and it was lovely, and it was not the novelist's. I turned the book over to see whom I should thank, and found a quotation from a newspaper praising the author's prose.",
@@ -891,24 +757,6 @@
         "Jackets have a melancholy history of their own. They began as plain wrappers to be thrown away on arrival, and collectors now pay more for the wrapper than for the book inside it. I knew a man who stored his in a separate room, flat, between sheets of tissue. He lent the naked books to anybody who asked and would not let you breathe near the paper.",
         "Bookshops smell different from one country to another. In Lisbon it is dust and floor polish, in Paris it is the neighbouring bakery, and in London for some years now it has been coffee. I was once asked to leave a shop in Trieste for sniffing. The owner relented when I bought an atlas, and he told me that it had come from a ship.",
         "The wedding speech deserves its own confession. I had been asked to speak for three minutes and had prepared nine, with a passage on storks. The bride's uncle fell asleep during the storks and was woken by the applause, which he joined with great warmth. They have been married for fourteen years now and they send me a card with a stork on it."
-      ],
-      "hedges": [
-        {
-          "direct": "To sell the result under one name is to misdescribe the goods.",
-          "hedged": "To sell the result under one name is perhaps, in some sense, to misdescribe the goods."
-        },
-        {
-          "direct": "Neither group was careless, and a person choosing between them in a shop is choosing between two writers.",
-          "hedged": "Neither group was careless, I think, and a person choosing between them may be choosing between two writers."
-        },
-        {
-          "direct": "The modesty that the trade admires in translators has been extremely convenient for the trade.",
-          "hedged": "The modesty that the trade seems to admire in translators has possibly been rather convenient for it."
-        },
-        {
-          "direct": "The evidence that exists points the other way.",
-          "hedged": "Such evidence as exists would appear to point, if anything, the other way."
-        }
       ],
       "enumerations": [
         {
@@ -989,7 +837,6 @@
       "title": "A Submission on Street Lighting",
       "thesis": "The town council should dim its residential street lights to a quarter of their output between midnight and five, because the light is wasted, costly and harmful while the fear of crime is unfounded.",
       "audience": "members of a town council's environment committee",
-      "tone": "formal, courteous, evidence-led",
       "paragraphs": [
         "Members will have before them the contract for replacing the town's remaining sodium lamps with LED units. The work covers 2,140 columns and will fix the character of our streets for a quarter of a century. I write as a resident of Priory Road and as a retired surveyor who spent some years specifying lamps of this kind. The decision before the committee concerns hardware, and I ask that it also settle how the hardware is used.",
         "My request is that the residential columns be programmed to fall to a quarter of their full output at midnight and to return to it at five in the morning. The new units permit this at no additional cost. The main road, the station approach and the pedestrian crossings would be excluded. All that is needed is a sentence in the specification, and it is needed before the contract is signed.",
@@ -1013,24 +860,6 @@
         "Members may recall the discussion of benches in 2019. The committee considered oak, recycled plastic and steel, and received forty letters, a number since exceeded only by the question of the swans. Oak was chosen. The bench outside the chemist has since been occupied almost without interruption by the same two gentlemen, who have declined to be interviewed by the local paper.",
         "Priory Road takes its name from a house of Augustinian canons, of which one wall and a fishpond survive. The canons were reprimanded in 1437 for keeping hounds. Their cellar is said to run beneath the present post office, and a postmaster in the 1920s charged visitors sixpence to look at a blocked doorway. The doorway was afterwards found to belong to a coal hole.",
         "The surveyor's profession has altered a great deal since I entered it. We carried a brass level in a fitted case and a staff marked in feet, and a junior was sent across the field with a flag. Distances were entered in pencil in a waterproof book. I still have mine, and the entry for a certain Thursday in 1974 records only that a bull was present."
-      ],
-      "hedges": [
-        {
-          "direct": "The new units permit this at no additional cost.",
-          "hedged": "The new units would appear to permit this at little additional cost."
-        },
-        {
-          "direct": "The committee is therefore being asked to adopt a practice that has already been tested on a large scale.",
-          "hedged": "The committee is arguably being asked to adopt a practice that may already have been tested on some scale."
-        },
-        {
-          "direct": "White LED units are richer in blue light than the orange lamps they replace, and it is blue light to which insects respond most strongly.",
-          "hedged": "White LED units are possibly richer in blue light than the lamps they replace, and insects may respond most strongly to blue light."
-        },
-        {
-          "direct": "If it is signed without a dimming schedule, the contractor will charge for a variation at every column.",
-          "hedged": "If it is signed without a dimming schedule, the contractor could perhaps seek to charge for some variations."
-        }
       ],
       "enumerations": [
         {
@@ -1112,7 +941,6 @@
       "title": "The Nine-Pound Pump",
       "thesis": "The law should oblige appliance manufacturers to sell spare parts and publish repair instructions to anyone, because repair fails for want of parts and information and not for want of skill or interest.",
       "audience": "readers of a consumer affairs magazine",
-      "tone": "clear, practical, quietly indignant",
       "paragraphs": [
         "The washing machine in question was six years old and had stopped draining. The engineer who came to look at it charged seventy pounds, diagnosed a dead pump in four minutes, and told its owner that the pump could not be had. She could buy a complete base assembly for two hundred and ninety. A new machine was three hundred and forty, so she bought one, and two men took away sixty-eight kilos of steel and glass in which one small motor had failed.",
         "She rang our advice line because she was cross, and because she had found the pump. A marketplace seller in Poland had a box of them at nine pounds each. The manufacturer makes tens of thousands every year for its own assembly line. It had simply decided that nobody outside the building should be able to purchase one.",
@@ -1137,24 +965,6 @@
         "Our advice line is staffed by six people in a room above a bank. It receives its highest number of calls on the first working day of January, and most of those concern sofas. The longest call on record ran for two hours and was about a parrot. The bird had learned to imitate the hold music, and the caller wished to know whether it was protected by copyright.",
         "The scrapyard turned out to be a cheerful place. Its owner keeps a row of rescued garden gnomes along the weighbridge, and he names the crane after whichever of his daughters is in favour that week. He has found a wedding ring in a tumble dryer and returned it. He once found a set of false teeth as well, and those are on a shelf.",
         "Colour is making a return to the kitchen. After thirty years of white and ten of brushed steel, the showrooms have filled up with mint green and a yellow that the catalogues call butter. Designers say that the trend began with refrigerators shaped like the ones in old films. Our photographer, who has a pink kettle, regards herself as vindicated."
-      ],
-      "hedges": [
-        {
-          "direct": "The skill to do the work is plentiful.",
-          "hedged": "The skill to do the work seems reasonably plentiful."
-        },
-        {
-          "direct": "The change saves a few pence in assembly, and it turns a twenty-pound repair into a reason to visit the showroom.",
-          "hedged": "The change perhaps saves a few pence, and it can arguably turn a small repair into a reason to visit the showroom."
-        },
-        {
-          "direct": "The customer's reluctance hardly figured.",
-          "hedged": "The customer's reluctance did not, it appears, figure very much."
-        },
-        {
-          "direct": "A company that has to keep selling a pump for a decade has an excellent reason to use the same pump in all its machines.",
-          "hedged": "A company that has to keep selling a pump for a decade might have some reason to use the same one in most of its machines."
-        }
       ],
       "enumerations": [
         {
@@ -1236,7 +1046,6 @@
       "title": "What Sorry Is For",
       "thesis": "An apology is a commitment about future conduct, so it should be judged by what the person does afterwards and not by how deeply they seem to feel.",
       "audience": "general readers of personal essays",
-      "tone": "reflective, intimate, unsentimental",
       "paragraphs": [
         "My father apologised beautifully. He would sit on the end of my bed with his hands between his knees and find the exact words for what he had done, better words than I had. He had shouted at me in front of my friends, and he knew what that was like for a boy of ten. His eyes filled. I forgave him on the spot every time, and there were a great many times.",
         "My grandmother, who lived with us, never said sorry in her life as far as I know. One afternoon she threw out a shoebox of mine, thinking it was rubbish, and in it was everything I had collected on a beach the summer before. I cried and she looked at me. From that day until she died she knocked on my bedroom door and asked before she moved so much as a sock.",
@@ -1261,24 +1070,6 @@
         "My grandmother came from a fishing town and could gut a herring in the time it takes to say so. She distrusted rivers. She thought that fresh water was a kind of mistake, and on picnics she would sit with her back to it. She taught me a song about a drowned sailor with a cheerful chorus, and I sang it at school and was asked to choose another.",
         "My son collects keys. He has about two hundred, on a hoop like a jailer's, and not one of them opens anything we own. He finds them in charity shops and in the gutter, and an aunt sends them from Canada. He has asked me what happens to a lock when its key is lost, and he did not find my answer satisfactory.",
         "I fold laundry badly, I should admit. Fitted sheets defeat me. A colleague once showed me a method with the corners tucked into one another, and for an afternoon I had a shelf like a hotel's. By the following week I had gone back to rolling the thing into a ball and closing the cupboard quickly."
-      ],
-      "hedges": [
-        {
-          "direct": "His eyes filled.",
-          "hedged": "His eyes filled, I think."
-        },
-        {
-          "direct": "The feeling was real, as my father's was, and it was beside the question.",
-          "hedged": "The feeling was perhaps real, as I suppose my father's was, and possibly beside the question."
-        },
-        {
-          "direct": "Actors are excellent at this, and so are a certain kind of husband.",
-          "hedged": "Actors tend to be rather good at this, and so, maybe, are a certain kind of husband."
-        },
-        {
-          "direct": "You cannot know at the time whether you have been apologised to.",
-          "hedged": "You probably cannot quite know at the time, I think, whether you have been apologised to."
-        }
       ],
       "enumerations": [
         {
@@ -1360,7 +1151,6 @@
       "title": "The Right Sewer for the Wrong Reason",
       "thesis": "London's Victorian sewers show that a government facing a clear harm should act generously on the evidence it has, without waiting for the correct explanation.",
       "audience": "students of public policy and history",
-      "tone": "academic, lucid, controlled",
       "paragraphs": [
         "In the summer of 1858 the Thames at Westminster smelled so strongly that the curtains of the House of Commons were soaked in chloride of lime. Members abandoned the rooms overlooking the river. Within weeks Parliament had passed an act giving the Metropolitan Board of Works the money and the powers to rebuild the drainage of the capital. The Board's engineer, Joseph Bazalgette, had been submitting plans for this purpose for two years without result.",
         "Almost everybody involved believed that the smell was the danger. According to the prevailing doctrine, cholera and other fevers arose from foul air given off by decaying matter, and a city that did not stink would be a city in good health. The doctrine was wrong. John Snow had argued since 1849 that cholera was swallowed in contaminated water, and the committees that examined his evidence had politely set it aside.",
@@ -1385,24 +1175,6 @@
         "Bazalgette himself was a slight man who suffered from asthma and worked to the point of collapse. His grandfather had come from France and had prospered as a tailor to the future George IV. He had eleven children and kept a small farm at Morden. A bust of him stands on the Embankment near Charing Cross, with a Latin inscription that few of the passing commuters can have read.",
         "The old river had an economy of its own, recorded by Henry Mayhew in the previous decade. Boys known as mudlarks waded out at low tide for coal, rope and copper nails. Others, called toshers, entered the sewers by night with lanterns and long poles to search for coins. They told Mayhew of a race of wild pigs under Hampstead, and he printed the story with evident pleasure.",
         "Historians of architecture have devoted more space to the chamber than to the river outside it. Charles Barry and Augustus Pugin had rebuilt the Palace of Westminster after the fire of 1834, and they quarrelled over the credit, as did their sons. The stone was chosen by a committee that toured the quarries of England. It began to crumble almost as soon as it was laid."
-      ],
-      "hedges": [
-        {
-          "direct": "The doctrine was wrong.",
-          "hedged": "The doctrine was possibly wrong."
-        },
-        {
-          "direct": "That margin was an answer to ignorance, although its author would not have described it in such terms.",
-          "hedged": "That margin was arguably an answer to ignorance, although its author would perhaps not have described it in such terms."
-        },
-        {
-          "direct": "The sewers worked regardless, and the reasons they worked deserve the attention of anyone who must spend public money before the science is complete.",
-          "hedged": "The sewers seem to have worked regardless, and the reasons may deserve some attention from anyone who must spend public money before the science is complete."
-        },
-        {
-          "direct": "None of them disagreed about the filth, or about the association between the two, which any parish register could demonstrate.",
-          "hedged": "Few of them appear to have disagreed about the filth, or about the association between the two, which a parish register might show."
-        }
       ],
       "enumerations": [
         {

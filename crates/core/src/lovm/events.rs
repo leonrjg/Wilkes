@@ -2,10 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::reference::Axis;
 use super::segment::{content_key, Document};
 use super::signals::{registry, Scored, Signal, Source, Unit};
-use super::types::{Brief, EventKind, ReaderEvent, SignalFailure, Span, Support, Tier};
+use super::types::{EventKind, ReaderEvent, SignalFailure, Span, Support, Tier};
 
 /// What validation settled about one signal on one configuration.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -21,7 +20,7 @@ pub struct Calibration {
 pub type Calibrations = HashMap<String, Calibration>;
 
 /// How much unusual for the writer a score has to be, in standard deviations,
-/// when there is a baseline to say so. Someone who always hedges is not told so
+/// when there is a baseline to say so. Someone who always writes so is not told
 /// at every sentence.
 const UNUSUAL: f64 = 1.0;
 
@@ -147,7 +146,6 @@ fn is_per_detail(kind: EventKind) -> bool {
         kind,
         EventKind::AmbiguousReference
             | EventKind::UnusedNote
-            | EventKind::ToneMismatch
     )
 }
 
@@ -165,21 +163,6 @@ pub fn raise(
     calibrations: &Calibrations,
     complete: bool,
 ) -> Vec<ReaderEvent> {
-    raise_with_brief(document, results, calibrations, &Brief::default(), complete)
-}
-
-/// As [`raise`], also checking measured tone axes against `brief.tone`.
-pub fn raise_with_brief(
-    document: &Document,
-    results: &Results,
-    calibrations: &Calibrations,
-    brief: &Brief,
-    complete: bool,
-) -> Vec<ReaderEvent> {
-    let tone_targets = Axis::targets(&brief.tone);
-    let wants_hedged = tone_targets
-        .iter()
-        .any(|&(axis, want_high)| axis == Axis::Hedging && want_high);
     let mut groups: BTreeMap<(EventKind, Unit, String), Vec<Placed<'_>>> = BTreeMap::new();
     for signal in registry() {
         let (Some(kind), Some(scores), Some(calibration)) = (
@@ -190,12 +173,6 @@ pub fn raise_with_brief(
             continue;
         };
         if calibration.tier == Tier::Uninformative {
-            continue;
-        }
-        // If the brief explicitly asks for a hedged/cautious tone, do not raise
-        // default Hedged warnings (the target-tone check below flags overly
-        // direct sentences instead).
-        if kind == EventKind::Hedged && wants_hedged {
             continue;
         }
         let ranked = ranks(&scores.iter().map(|s| s.score).collect::<Vec<_>>());
@@ -268,124 +245,8 @@ pub fn raise_with_brief(
             decision: None,
         });
     }
-    raise_tone_mismatches(document, results, calibrations, &tone_targets, &mut events);
     events.sort_by(|a, b| (a.span.start, a.kind).cmp(&(b.span.start, b.kind)));
     events
-}
-
-/// Compare already-calibrated tone axis measurements against the target poles
-/// requested in `Brief.tone`.
-fn raise_tone_mismatches(
-    document: &Document,
-    results: &Results,
-    calibrations: &Calibrations,
-    targets: &[(Axis, bool)],
-    events: &mut Vec<ReaderEvent>,
-) {
-    for &(axis, want_high) in targets {
-        // When the brief asks for directness (`Hedging`, false), the standard
-        // `EventKind::Hedged` event already reports hedged sentences.
-        if axis == Axis::Hedging && !want_high {
-            continue;
-        }
-        let (high_pole, low_pole) = axis.poles();
-        let (actual, wanted) = if want_high {
-            (low_pole, high_pole)
-        } else {
-            (high_pole, low_pole)
-        };
-        let detail = format!("reads {actual}; brief asks for {wanted}");
-        let prefix = format!("tone.{}.", axis.id());
-        let mut by_unit: BTreeMap<Unit, Vec<(&'static Signal, Calibration, f64, f64, bool, Option<f64>)>> =
-            BTreeMap::new();
-        for signal in registry().filter(|s| s.id.starts_with(&prefix)) {
-            let (Some(scores), Some(calibration)) =
-                (results.get(signal.id), calibrations.get(signal.id))
-            else {
-                continue;
-            };
-            if calibration.tier == Tier::Uninformative {
-                continue;
-            }
-            // Transform into a "pulling away from wanted pole" score so higher
-            // always means more off-tone.
-            let sign = if want_high { -1.0 } else { 1.0 };
-            let cutoff = if want_high {
-                calibration.threshold.abs().max(0.5)
-            } else {
-                calibration.threshold
-            };
-            let transformed: Vec<f64> = scores.iter().map(|s| sign * s.score).collect();
-            let ranked = ranks(&transformed);
-            for ((scored, value), rank) in scores.iter().zip(transformed).zip(ranked) {
-                let deviation = calibration
-                    .baseline
-                    .filter(|(_, spread)| *spread > 0.0)
-                    .map(|(mean, spread)| (value - sign * mean) / spread);
-                let fires = value > cutoff && deviation.is_none_or(|d| d >= UNUSUAL);
-                by_unit
-                    .entry(scored.unit)
-                    .or_default()
-                    .push((signal, *calibration, value, rank, fires, deviation));
-            }
-        }
-        for (unit, witnesses) in by_unit {
-            let Some(lead) = witnesses
-                .iter()
-                .filter(|(_, cal, _, _, fires, _)| cal.tier >= Tier::Tentative && *fires)
-                .max_by(|a, b| {
-                    (a.1.tier, a.3)
-                        .partial_cmp(&(b.1.tier, b.3))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-            else {
-                continue;
-            };
-            let Some(place) = place(document, unit, None) else {
-                continue;
-            };
-            let _ = lead;
-            let mut best: HashMap<Source, f64> = HashMap::new();
-            let mut against = 0.0f64;
-            for (signal, cal, _, rank, fires, _) in &witnesses {
-                let says = weight(cal.tier);
-                if *fires {
-                    let held = best.entry(signal.source).or_default();
-                    *held = held.max(says);
-                } else if cal.tier == Tier::Corroborating && *rank < 0.5 {
-                    against = against.max(says);
-                }
-            }
-            let doubt: f64 = best.values().map(|w| 1.0 - w).product();
-            events.push(ReaderEvent {
-                id: event_id(EventKind::ToneMismatch, &place, &detail),
-                kind: EventKind::ToneMismatch,
-                span: place.span,
-                sentence: place.sentence,
-                paragraph: place.paragraph,
-                tentative: !witnesses
-                    .iter()
-                    .any(|(_, cal, _, _, fires, _)| cal.tier == Tier::Established && *fires),
-                provisional: false,
-                strength: ((1.0 - doubt) * (1.0 - against)).clamp(0.0, 1.0),
-                support: witnesses
-                    .iter()
-                    .map(|(signal, cal, score, rank, fires, baseline)| Support {
-                        signal: signal.id.to_string(),
-                        source: signal.source,
-                        agrees: *fires,
-                        tier: cal.tier,
-                        score: *score,
-                        rank: *rank,
-                        baseline: *baseline,
-                    })
-                    .collect(),
-                related: None,
-                detail: Some(detail.clone()),
-                decision: None,
-            });
-        }
-    }
 }
 
 /// Which events are new, changed or gone between two passes.
@@ -524,57 +385,5 @@ mod tests {
         assert!(revised.is_empty() && withdrawn.is_empty());
         let (_, _, withdrawn) = changes(&second, &[]);
         assert_eq!(withdrawn.len(), 2);
-    }
-
-    #[test]
-    fn brief_tone_raises_mismatches_and_honours_intentional_hedging() {
-        let document = document();
-        let brief = Brief {
-            tone: "concrete, informal, cautious".into(),
-            ..Brief::default()
-        };
-        let results: Results = [
-            (
-                "tone.concreteness.readout",
-                vec![
-                    Scored::new(Unit::Sentence(0), 0.9),
-                    Scored::new(Unit::Sentence(1), -1.1),
-                ],
-            ),
-            (
-                "tone.formality.readout",
-                vec![
-                    Scored::new(Unit::Sentence(0), 1.2),
-                    Scored::new(Unit::Sentence(1), -0.4),
-                ],
-            ),
-            (
-                "tone.hedging.readout",
-                vec![
-                    Scored::new(Unit::Sentence(0), 1.1),
-                    Scored::new(Unit::Sentence(1), -0.1),
-                ],
-            ),
-        ]
-        .into();
-        let calibrations = calibrated(&[
-            ("tone.concreteness.readout", Tier::Established),
-            ("tone.formality.readout", Tier::Established),
-            ("tone.hedging.readout", Tier::Established),
-        ]);
-        let events = raise_with_brief(&document, &results, &calibrations, &brief, true);
-        // Hedged is suppressed because the brief asked for a cautious tone.
-        assert!(!events.iter().any(|e| e.kind == EventKind::Hedged));
-        // Sentence 0 is too formal; sentence 1 is too abstract.
-        assert!(events.iter().any(|e| {
-            e.kind == EventKind::ToneMismatch
-                && e.sentence == Some(document.sentences[0].id)
-                && e.detail.as_deref() == Some("reads formal; brief asks for informal")
-        }));
-        assert!(events.iter().any(|e| {
-            e.kind == EventKind::ToneMismatch
-                && e.sentence == Some(document.sentences[1].id)
-                && e.detail.as_deref() == Some("reads abstract; brief asks for concrete")
-        }));
     }
 }

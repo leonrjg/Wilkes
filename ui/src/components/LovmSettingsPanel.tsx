@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Check, X } from "react-feather";
-import type { DictionaryStatus, LovmSettings, LovmStatus, ReaderCatalogue } from "../lib/lovm";
+import type { LovmSettings, LovmStatus, ReaderCatalogue } from "../lib/lovm";
 import { errorMessage } from "../lib/lovm/session";
 import type { Settings } from "../lib/types";
 import type { SearchApi } from "../services/api";
@@ -12,11 +12,9 @@ import LovmBesideModel from "./LovmBesideModel";
 import LovmDecisions from "./LovmDecisions";
 import { Disclosure } from "./LovmDisclosure";
 import LovmExplainer from "./LovmExplainer";
-import LovmReader, { useReaderInstall, type ReaderInstall } from "./LovmReader";
+import LovmReader, { useReaderInstall } from "./LovmReader";
 import LovmSignals, { LovmMeasure } from "./LovmSignals";
 import LovmStyleEmbedder from "./LovmStyleEmbedder";
-import { formatModelBytes } from "./ModelCatalog";
-import ModelDownloadBar from "./ModelDownloadBar";
 import { PaneError } from "./PaneError";
 
 interface Props {
@@ -49,7 +47,6 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
   const { lovm, reader } = settings;
   const [catalogue, setCatalogue] = useState<ReaderCatalogue | null>(null);
   const [status, setStatus] = useState<LovmStatus | null>(null);
-  const [dictionaries, setDictionaries] = useState<DictionaryStatus[]>([]);
   const [revision, setRevision] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const refreshReady = useReaderStore((state) => state.refreshReady);
@@ -80,7 +77,7 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
   // What is available depends on every model chosen here, so any of them
   // changing reads it all again.
   const configuration = JSON.stringify([
-    lovm.enabled, reader.enabled, reader.engine, reader.model, lovm.style_embedder, lovm.verifier, lovm.explainer, lovm.decider, lovm.dictionary,
+    lovm.enabled, reader.enabled, reader.engine, reader.model, lovm.style_embedder, lovm.verifier, lovm.explainer, lovm.decider,
   ]);
   useEffect(() => {
     if (!visible) return;
@@ -88,7 +85,6 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
     const isCurrent = () => current;
     read("Could not list the reader models", api.getReaderCatalogue(), setCatalogue, isCurrent);
     read("Could not say which models are ready", api.lovmStatus(), setStatus, isCurrent);
-    read("Could not list the feature dictionaries", api.lovmDictionaries(), setDictionaries, isCurrent);
     void refreshReady();
     return () => {
       current = false;
@@ -245,19 +241,6 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
         >
           <Baseline documents={lovm.baseline} onChange={(baseline) => save({ baseline })} />
         </Disclosure>
-        <Disclosure
-          title="Feature dictionary"
-          summary={dictionaries.find(({ id }) => id === lovm.dictionary)?.display_name ?? lovm.dictionary ?? "None"}
-        >
-          <Dictionaries
-            api={api}
-            dictionaries={dictionaries}
-            selected={lovm.dictionary}
-            readerModel={reader.model}
-            install={install}
-            onSelect={(dictionary) => save({ dictionary })}
-          />
-        </Disclosure>
       </section>
     </div>
   );
@@ -282,87 +265,6 @@ function Step({ done, title, children }: { done: boolean; title: string; childre
         {children}
       </div>
     </li>
-  );
-}
-
-function Dictionaries({ api, dictionaries, selected, readerModel, install, onSelect }: {
-  api: SearchApi;
-  dictionaries: DictionaryStatus[];
-  selected: string | null;
-  readerModel: string | null;
-  install: ReaderInstall;
-  onSelect(id: string | null): void;
-}) {
-  return (
-    <div>
-      <p className="text-[10px] text-[var(--text-dim)]">
-        Splits what some readers hold into separate features, as a second way to measure tone.
-      </p>
-      <div role="radiogroup" aria-label="Feature dictionary" className="flex flex-col gap-1">
-        <label className="flex cursor-pointer items-center gap-2 p-2 text-[11px] text-[var(--text-main)]">
-          <input
-            type="radio"
-            name="lovm-dictionary"
-            checked={selected === null}
-            onChange={() => onSelect(null)}
-            className="accent-[var(--accent-blue)]"
-          />
-          None
-        </label>
-        {dictionaries.map((dictionary) => {
-          const installing = install.busy && install.subject === dictionary.id;
-          return (
-            <div key={dictionary.id} className={`space-y-1 text-[10px] ${CARD}`}>
-              <div className="flex items-center gap-2">
-                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-[11px] text-[var(--text-main)]">
-                  <input
-                    type="radio"
-                    name="lovm-dictionary"
-                    checked={selected === dictionary.id}
-                    disabled={!dictionary.installed}
-                    onChange={() => onSelect(dictionary.id)}
-                    className="accent-[var(--accent-blue)]"
-                  />
-                  {dictionary.display_name}
-                </label>
-                {!dictionary.installed && (
-                  <button
-                    type="button"
-                    aria-label={`Download ${dictionary.display_name}`}
-                    disabled={install.busy}
-                    onClick={() => void install.begin(dictionary.id, () => api.lovmInstallDictionary(dictionary.id))}
-                    className="shrink-0 rounded border border-[var(--border-main)] px-2 py-1 text-[var(--text-main)] hover:bg-[var(--bg-active)] disabled:opacity-50"
-                  >
-                    {installing ? install.setup ?? "Downloading…" : `Download ${formatModelBytes(dictionary.size_bytes)}`}
-                  </button>
-                )}
-              </div>
-              <p className="selectable text-[var(--text-muted)]">
-                {formatModelBytes(dictionary.size_bytes)} · {dictionary.license} · {dictionary.repository}
-              </p>
-              <p className="text-[var(--text-dim)]">
-                {dictionary.width.toLocaleString()} features, {dictionary.sparsity} active at a time, at{" "}
-                {dictionary.layers.length === 1 ? "layer" : "layers"} {dictionary.layers.join(", ")}
-              </p>
-              <p className="text-[var(--text-dim)]">
-                {dictionary.fit !== null
-                  ? `Fit: reconstructs ${Math.round(dictionary.fit * 100)}% of what your reader holds`
-                  : dictionary.installed ? "Fit: not measured" : "Fit is measured when it is installed"}
-              </p>
-              {readerModel !== dictionary.reader && (
-                <p className="text-[var(--accent-amber)]">
-                  Trained on {dictionary.reader}, {readerModel ? `not on your reader ${readerModel}` : "which is not chosen as your reader"}.
-                </p>
-              )}
-              {installing && install.progress && <ModelDownloadBar progress={install.progress} />}
-            </div>
-          );
-        })}
-        {dictionaries.length === 0 && (
-          <p className="py-2 text-center text-xs text-[var(--text-muted)]">No feature dictionaries found</p>
-        )}
-      </div>
-    </div>
   );
 }
 

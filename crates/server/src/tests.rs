@@ -2052,7 +2052,7 @@ case "$1 $2" in
 while read -r request; do
     case "$request" in
         *'"op":"capability"'*)
-            echo '{"Read":{"kind":"capability","operations":["token_logprobs"],"layers":2,"attention_layers":[1],"hidden_size":4,"context_length":2048,"precision":"bfloat16","revision":"c0ffee","tokenizer":"T","device":"cpu","resident_bytes":4096,"bytes_per_token":1000,"available_bytes":100000000}}'
+            echo '{"Read":{"kind":"capability","operations":["token_logprobs"],"layers":2,"context_length":2048,"precision":"bfloat16","revision":"c0ffee","tokenizer":"T","device":"cpu","resident_bytes":4096,"bytes_per_token":1000,"available_bytes":100000000}}'
             echo '{"Done":null}' ;;
         *'"text":"slow"'*)
             touch "ROOT/started"
@@ -2277,7 +2277,7 @@ async fn the_style_embedder_runs_where_embedding_does() {
         "semantic": semantic,
         "lovm": {
             "enabled": true, "show_tentative": false, "style_embedder": style,
-            "dictionary": null, "baseline": []
+            "baseline": []
         },
         "remote_embedding": { "enabled": true, "address": host_url }
     }))

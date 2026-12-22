@@ -80,13 +80,13 @@ describe("the editor's marks", () => {
       const snapshot = snapshotOf({
         0: { badge: "turning_point" },
         1: { badge: "stumble" },
-        2: { badge: "brilliant", tentative: true, provisional: true },
+        2: { badge: "great", tentative: true, provisional: true },
       });
       view.dispatch({ effects: setLovmMarks.of(marksOf(snapshot, { tentative: true, remarks: false })) });
       expect(badges().map((badge) => badge.getAttribute("aria-label"))).toEqual([
         "Turning point. Explain this sentence",
         "Stumble. Explain this sentence",
-        "Brilliant (tentative, may still resolve). Explain this sentence",
+        "Great (tentative, may still resolve). Explain this sentence",
       ]);
       expect(badges().map((badge) => badge.classList.contains("cm-lovm-tentative"))).toEqual([false, false, true]);
       expect(badges().map((badge) => view.posAtDOM(badge))).toEqual(

@@ -46,7 +46,6 @@ impl Span {
 pub struct Brief {
     pub thesis: String,
     pub audience: String,
-    pub tone: String,
     pub outline: Vec<String>,
     pub notes: Vec<String>,
     /// Terms the draft has to explain to whom it is for.
@@ -75,8 +74,6 @@ pub struct LovmSettings {
     /// The writer's own decisions, and those LOVM comes with that the writer
     /// changed. See [`super::decisions::listed`].
     pub decisions: Vec<Decision>,
-    /// The feature dictionary in use, by catalogue id.
-    pub dictionary: Option<String>,
     /// The writer's earlier documents.
     pub baseline: Vec<PathBuf>,
 }
@@ -133,12 +130,8 @@ pub enum EventKind {
     AgainstThesis,
     Redundancy,
     Filler,
-    Hedged,
-    ToneMismatch,
     VoiceShift,
-    Doubt,
     Unsound,
-    UncoveredClaim,
     UnusedNote,
     DependedOn,
     ThesisJump,
@@ -166,15 +159,44 @@ pub enum Badge {
     MissingLink,
     SaidAlready,
     Filler,
-    Hedged,
-    ToneMismatch,
     VoiceShift,
-    HangingClaim,
     Unsound,
     Decision,
     Great,
-    Brilliant,
     TurningPoint,
+}
+
+/// Badges sentences are no longer given, which what is kept with a document can
+/// still name.
+const RETIRED_BADGES: [&str; 4] = ["hedged", "tone_mismatch", "hanging_claim", "brilliant"];
+
+fn is_retired(badge: &serde_json::Value) -> bool {
+    badge
+        .as_str()
+        .is_some_and(|badge| RETIRED_BADGES.contains(&badge))
+}
+
+/// A kept badge, or none for a retired one.
+pub fn kept_badge<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Badge>, D::Error> {
+    let kept = serde_json::Value::deserialize(deserializer)?;
+    if is_retired(&kept) {
+        return Ok(None);
+    }
+    serde_json::from_value(kept).map_err(serde::de::Error::custom)
+}
+
+/// Kept dismissals, without those of retired badges: there is no longer a mark
+/// they keep away.
+pub fn kept_dismissals<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<SavedDismissal>, D::Error> {
+    Vec::<serde_json::Value>::deserialize(deserializer)?
+        .into_iter()
+        .filter(|kept| !is_retired(&kept["badge"]))
+        .map(|kept| serde_json::from_value(kept).map_err(serde::de::Error::custom))
+        .collect()
 }
 
 /// How a measurement came about.
@@ -185,10 +207,6 @@ pub enum Source {
     StyleEmbedder,
     Probabilities,
     Continuations,
-    States,
-    Features,
-    Attention,
-    Attribution,
     Generator,
     Verifier,
     Decider,
@@ -290,9 +308,6 @@ pub struct ReaderState {
     pub open_promises: Vec<Span>,
     pub unresolved: Vec<Span>,
     pub audience: Option<String>,
-    /// The tone the text reads as across fitted axes (e.g. "direct, concrete").
-    #[serde(default)]
-    pub tone: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -348,8 +363,6 @@ pub struct Analysis {
 #[serde(rename_all = "snake_case")]
 pub enum LensAvailability {
     Ready,
-    /// The models can, once the signals have been measured on them.
-    Unmeasured,
     /// A model is missing, or the reader does not provide what it takes.
     Unsupported,
 }
@@ -358,22 +371,12 @@ pub enum LensAvailability {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lenses {
     pub predictability: LensAvailability,
-    /// By the id of the tone axis.
-    pub tone: BTreeMap<String, LensAvailability>,
-    pub dependency: LensAvailability,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Lens {
     Predictability,
-    Tone {
-        axis: String,
-    },
-    /// What a chosen sentence depends on.
-    Dependency {
-        sentence: u64,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -466,8 +469,6 @@ pub struct SignalReport {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ValidationPhase {
-    Readouts,
-    Features,
     Baseline,
     Signals,
     Done,
@@ -482,20 +483,4 @@ pub struct ValidationProgress {
     pub done: usize,
     pub total: usize,
     pub error: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DictionaryStatus {
-    pub id: String,
-    pub display_name: String,
-    pub reader: String,
-    pub repository: String,
-    pub license: String,
-    pub width: usize,
-    pub sparsity: usize,
-    pub layers_covered: Vec<usize>,
-    pub layers: Vec<usize>,
-    pub size_bytes: u64,
-    pub installed: bool,
-    pub fit: Option<f64>,
 }

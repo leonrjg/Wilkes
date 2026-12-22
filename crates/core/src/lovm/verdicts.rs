@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::segment::Document;
 use super::types::{
-    Badge, Dismissal, EventKind, LinePoint, ReaderEvent, ReaderState, Span, Tier, Verdict,
+    Badge, Dismissal, EventKind, LinePoint, ReaderEvent, ReaderState, Span, Verdict,
 };
 
 /// Dismissed badges by sentence id, badge and, for one given for a decision,
@@ -18,7 +18,7 @@ const SURPRISING: f64 = 0.7;
 
 /// The badges a sentence may earn, worst news first. A sentence gets one: what
 /// stopped the reader matters more than what they enjoyed on the way.
-const PRECEDENCE: [Badge; 24] = [
+const PRECEDENCE: [Badge; 20] = [
     Badge::Dangling,
     Badge::AgainstThesis,
     Badge::OffThesis,
@@ -28,20 +28,16 @@ const PRECEDENCE: [Badge; 24] = [
     Badge::SaidAlready,
     Badge::Stumble,
     Badge::Unsound,
-    Badge::HangingClaim,
     Badge::Decision,
     Badge::MissingLink,
     Badge::BreakHere,
     Badge::EarlyBreak,
     Badge::Filler,
     Badge::TurningPoint,
-    Badge::Brilliant,
     Badge::Great,
     Badge::PaysOff,
     Badge::SetsUp,
     Badge::VoiceShift,
-    Badge::ToneMismatch,
-    Badge::Hedged,
     Badge::Book,
 ];
 
@@ -135,8 +131,6 @@ fn sentence_badges<'a>(
         (EventKind::PromiseDelivered, Badge::PaysOff),
         (EventKind::PromiseDangling, Badge::Dangling),
         (EventKind::Filler, Badge::Filler),
-        (EventKind::ToneMismatch, Badge::ToneMismatch),
-        (EventKind::Hedged, Badge::Hedged),
     ] {
         let found: Vec<&ReaderEvent> = events.iter().copied().filter(|e| e.kind == kind).collect();
         if !found.is_empty() {
@@ -147,34 +141,10 @@ fn sentence_badges<'a>(
         }
     }
     earned.extend(decision_badges(events));
-    // Doubt alone is the reader's; a claim only hangs when nothing the writer
-    // has stands behind it.
-    if let (Some(doubt), Some(uncovered)) = (
-        find(events, EventKind::Doubt),
-        find(events, EventKind::UncoveredClaim),
-    ) {
-        earned.push(Earned {
-            badge: Badge::HangingClaim,
-            events: vec![doubt, uncovered],
-        });
-    }
     if let (Some(depended), Some(surprise)) = (depended, surprise) {
         if surprise >= SURPRISING {
-            let established = depended
-                .support
-                .iter()
-                .filter(|s| s.agrees && s.tier == Tier::Established)
-                .map(|s| s.source)
-                .collect::<HashSet<_>>()
-                .len();
             earned.push(Earned {
-                // More than one established way of telling that the piece rests
-                // on it.
-                badge: if established > 1 {
-                    Badge::Brilliant
-                } else {
-                    Badge::Great
-                },
+                badge: Badge::Great,
                 events: vec![depended],
             });
         }
@@ -275,8 +245,6 @@ pub struct Progress {
     pub summaries: HashMap<usize, String>,
     /// The audience the text so far reads as written for.
     pub audience: HashMap<usize, String>,
-    /// The tone each paragraph reads as across fitted tone axes.
-    pub tone: HashMap<usize, String>,
 }
 
 /// What the reader holds at `position`.
@@ -321,9 +289,6 @@ pub fn state_at(
         audience: (0..=index)
             .rev()
             .find_map(|i| progress.audience.get(&i).cloned()),
-        tone: (0..=index)
-            .rev()
-            .find_map(|i| progress.tone.get(&i).cloned()),
     })
 }
 
@@ -346,9 +311,7 @@ pub mod line_weights {
         (EventKind::UnexpectedBreak, -0.25),
         (EventKind::Redundancy, -0.4),
         (EventKind::Filler, -0.3),
-        (EventKind::ToneMismatch, -0.2),
         (EventKind::PredictableRun, -0.2),
-        (EventKind::Doubt, -0.3),
         (EventKind::Unsound, -0.3),
         (EventKind::PromiseDangling, -0.6),
         (EventKind::EndingOffTopic, -0.5),
@@ -451,19 +414,6 @@ mod tests {
     }
 
     #[test]
-    fn a_claim_hangs_only_when_doubted_and_uncovered() {
-        let document = document();
-        let none = HashMap::new();
-        let doubt = event(&document, EventKind::Doubt, Some(1), 0);
-        assert!(badges(&document, std::slice::from_ref(&doubt), &none).is_empty());
-        let events = [doubt, event(&document, EventKind::UncoveredClaim, Some(1), 0)];
-        assert_eq!(
-            badges(&document, &events, &none),
-            [(document.sentences[1].id, Badge::HangingClaim)]
-        );
-    }
-
-    #[test]
     fn being_depended_on_is_great_only_when_it_was_also_surprising() {
         let document = document();
         let events = [event(&document, EventKind::DependedOn, None, 0)];
@@ -478,7 +428,7 @@ mod tests {
     fn the_worst_news_is_the_badge_and_the_rest_stay_in_the_verdict() {
         let document = document();
         let events = [
-            event(&document, EventKind::Hedged, Some(0), 0),
+            event(&document, EventKind::Filler, Some(0), 0),
             event(&document, EventKind::SurprisalSpike, Some(0), 0),
         ];
         let dismissals =

@@ -18,8 +18,6 @@ impl FlatReader {
             report: ReaderReport {
                 operations: vec![ReaderOperation::TokenLogprobs],
                 layers: 2,
-                attention_layers: vec![],
-                hidden_size: 4,
                 context_length: 4096,
                 precision: "float32".into(),
                 revision: "r1".into(),
@@ -473,31 +471,23 @@ async fn a_slow_pass_is_announced_before_it_reads() {
 }
 
 #[tokio::test]
-async fn a_lens_the_reader_cannot_show_yet_is_refused_with_what_to_do() {
+async fn a_lens_shows_what_was_read_and_is_refused_without_a_reader() {
     use wilkes_core::lovm::types::{Lens, LensAvailability};
     let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
     let path = library.path().canonicalize().unwrap().join("draft.md");
     std::fs::write(&path, TEXT).unwrap();
     let events: Recorded = Default::default();
     let (ctx, asked) = reading_ctx(dir.path(), path.parent().unwrap(), &events).await;
-    let mut reader = FlatReader::new(asked);
-    reader.report.operations.push(ReaderOperation::HiddenStates);
-    *ctx.reader.lock() = Some(Arc::new(reader));
+    *ctx.reader.lock() = Some(Arc::new(FlatReader::new(asked)));
     ctx.lovm_open(path.clone(), TEXT.into()).await.unwrap();
     let analysis = wait_for(&events, |a| a.running.is_empty()).await;
     assert_eq!(analysis.lenses.predictability, LensAvailability::Ready);
-    assert_eq!(analysis.lenses.tone["warmth"], LensAvailability::Unmeasured);
-    assert_eq!(analysis.lenses.dependency, LensAvailability::Unsupported);
 
     let spans = ctx.lovm_lens(path.clone(), Lens::Predictability).await.unwrap();
     assert_eq!(spans.unwrap().len(), 3);
-    let tone = Lens::Tone { axis: "warmth".into() };
-    let refused = ctx.lovm_lens(path.clone(), tone).await.unwrap_err();
-    assert!(refused.contains("Measure them in Settings"), "{refused}");
-    assert!(ctx
-        .lovm_lens(path, Lens::Dependency { sentence: analysis.sentences[0].id })
-        .await
-        .is_err());
+    *ctx.reader.lock() = None;
+    let refused = ctx.lovm_lens(path, Lens::Predictability).await.unwrap_err();
+    assert!(refused.contains("does not provide"), "{refused}");
 }
 
 /// The editor drops an analysis that is not under the path it opened.

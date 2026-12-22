@@ -188,10 +188,6 @@ pub(crate) enum LovmCommand {
     Signals {},
     Validate {},
     CancelValidation {},
-    Dictionaries {},
-    InstallDictionary {
-        id: String,
-    },
 }
 
 fn reply<T: serde::Serialize>(
@@ -302,7 +298,5 @@ pub(crate) async fn lovm_handler(
             ctx.lovm_cancel_validation();
             done(Ok(()))
         }
-        LovmCommand::Dictionaries {} => reply(ctx.lovm_dictionaries().await.map_err(text)),
-        LovmCommand::InstallDictionary { id } => done(ctx.lovm_install_dictionary(&id).await),
     }
 }

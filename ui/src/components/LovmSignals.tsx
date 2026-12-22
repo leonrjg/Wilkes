@@ -5,8 +5,6 @@ import { Disclosure } from "./LovmDisclosure";
 import { PaneError } from "./PaneError";
 
 const PHASES: Record<ValidationProgress["phase"], string> = {
-  readouts: "Fitting readouts",
-  features: "Finding features",
   baseline: "Reading your earlier documents",
   signals: "Scoring signals",
   done: "Finished",
