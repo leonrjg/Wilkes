@@ -12,6 +12,7 @@ import { Disclosure } from "./LovmDisclosure";
 import LovmReader, { useReaderInstall, type ReaderInstall } from "./LovmReader";
 import LovmSignals, { LovmMeasure } from "./LovmSignals";
 import LovmStyleEmbedder from "./LovmStyleEmbedder";
+import LovmVerifier from "./LovmVerifier";
 import { formatModelBytes } from "./ModelCatalog";
 import ModelDownloadBar from "./ModelDownloadBar";
 import { PaneError } from "./PaneError";
@@ -33,6 +34,7 @@ const EXTRAS: { role: Exclude<keyof LovmStatus, "reader">; label: string; gives:
   { role: "embedder", label: "Embedding model", gives: "Rough transitions, drift, repetition and filler", where: "Choose one under Semantic, Models." },
   { role: "generator", label: "Language model", gives: "Explanations, remarks and rewrites", where: "Choose one under Generation, LLMs." },
   { role: "style_embedder", label: "Style embedder", gives: "Shifts of voice", where: "Choose one under Voice, below." },
+  { role: "verifier", label: "Reasoning checker", gives: "Sentences that do not seem to hold", where: "Choose one under Reasoning, below." },
 ];
 
 /** How many documents a search for a baseline lists. */
@@ -75,7 +77,7 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
   // What is available depends on every model chosen here, so any of them
   // changing reads it all again.
   const configuration = JSON.stringify([
-    reader.enabled, reader.engine, reader.model, lovm.style_embedder, lovm.dictionary,
+    lovm.enabled, reader.enabled, reader.engine, reader.model, lovm.style_embedder, lovm.verifier, lovm.dictionary,
   ]);
   useEffect(() => {
     if (!visible) return;
@@ -184,6 +186,20 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
 
       <section className="flex flex-col gap-2">
         <h3 className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-dim)]">Optional</h3>
+        <Disclosure
+          title="Reasoning"
+          summary={catalogue?.verifiers.find(({ engine, model_id }) => engine === lovm.verifier?.engine && model_id === lovm.verifier.model)?.display_name ?? lovm.verifier?.model ?? "Off"}
+        >
+          <LovmVerifier
+            settings={lovm}
+            engine={reader.engine}
+            remote={settings.remote_reading?.enabled ?? false}
+            ready={status?.verifier ?? false}
+            catalogue={catalogue}
+            install={install}
+            onChange={patchLovm}
+          />
+        </Disclosure>
         <Disclosure title="Voice" summary={lovm.style_embedder?.model ?? "Off"}>
           <LovmStyleEmbedder api={api} selected={lovm.style_embedder} revision={shownAs} onChange={patchLovm} />
         </Disclosure>

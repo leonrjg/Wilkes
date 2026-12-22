@@ -21,10 +21,13 @@ pub(crate) struct ReadTarget {
     pub(crate) model_id: String,
     pub(crate) device: String,
     pub(crate) python_env: Option<EnvNeeds>,
+    /// See [`ReadRequest::quantise`].
+    pub(crate) quantise: Option<u8>,
 }
 
 impl ReadTarget {
-    fn request(&self, read: ReadRequest) -> WorkerRequest {
+    fn request(&self, mut read: ReadRequest) -> WorkerRequest {
+        read.quantise = self.quantise;
         WorkerRequest {
             batch_size: crate::worker::ipc::default_embed_batch_size(),
             mode: "read".to_string(),

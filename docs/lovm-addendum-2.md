@@ -128,6 +128,8 @@ Ending stance has reader-based entries (stance direction, connective reading) be
 
 ### 3.12 Pair reader (new, a second reader slot)
 
+The slot and the scoring operation exist since [addendum 3](lovm-addendum-3.md), for models that judge steps. No reranker is in its catalogue yet.
+
 A model that reads two texts together and scores how far one meets an instruction about the other.
 
 - **Operation**: pair score, from an instruction, a query text and a document text to a number.

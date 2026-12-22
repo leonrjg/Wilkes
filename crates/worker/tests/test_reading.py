@@ -328,6 +328,68 @@ class SharedReaderTests:
                 self.assertEqual(a["tokens"], b["tokens"])
                 self.assertAlmostEqual(a["logprob"], b["logprob"], places=self.places)
 
+    def places_of(self, text, *words):
+        """Right behind the given words, counted from the start."""
+        parts = text.split()
+        return [len(" ".join(parts[:count])) for count in words]
+
+    def test_a_judgement_is_the_odds_between_two_answers_where_it_is_asked(self):
+        places = self.places_of(TEXT, 3, 40, 300, 400)
+        for _, reader in self.each():
+            ids, _ = reader.encode(TEXT)
+            rows = reader.whole(ids[1:])
+            ice, stop = (reader.tokenizer(w)["input_ids"][0] for w in ("ice", "stop"))
+            (odds,) = reader.judgements([{"text": TEXT, "places": places}], ("ice", "stop"))
+            for count, value in zip((3, 40, 300, 400), odds, strict=True):
+                expected = float(rows[count - 1][ice] - rows[count - 1][stop])
+                self.assertAlmostEqual(value, expected, places=self.places)
+
+    def test_a_text_judged_before_is_read_on_from_where_it_differs(self):
+        head = " ".join(TEXT.split()[:300])
+        texts = [(TEXT, 400), (head + " ice stop", 302), (head + " cost", 301)]
+        for _, reader in self.each():
+            alone = []
+            for text, count in texts:
+                reader.checkpoints.clear()
+                item = {"text": text, "places": self.places_of(text, count)}
+                alone += reader.judgements([item], ("ice", "stop"))
+            reader.checkpoints.clear()
+            reader.judgements([{"text": TEXT, "places": self.places_of(TEXT, 400)}], ("ice", "stop"))
+            for (text, count), before in zip(texts[1:], alone[1:], strict=True):
+                item = {"text": text, "places": self.places_of(text, count)}
+                with mock.patch.object(reader, "step_at", wraps=reader.step_at) as step:
+                    (after,) = reader.judgements([item], ("ice", "stop"))
+                self.assertLess(sum(len(call.args[0]) for call in step.call_args_list), 100)
+                self.assertAlmostEqual(after[0], before[0], places=self.places)
+
+    def test_a_judgement_that_cannot_be_read_off_is_an_error(self):
+        for _, reader in self.each():
+            for places, answers in (([4], ("ice", "stop")), ([], ("ice", "stop")),
+                                    ([19, 11], ("ice", "stop")), ([11], ("ice", "ice stop"))):
+                with self.assertRaises(ValueError):
+                    reader.judgements(
+                        [{"text": "the harbour freezes", "places": places}], answers)
+
+    def test_a_cancel_stops_a_judgement_between_two_passes(self):
+        token = self.reading.cancel_token
+        self.addCleanup(token.end)
+        for _, reader in self.each():
+            token.begin(9)
+            original = reader.step_at
+
+            def stop(ids, cache, rows):
+                self.assertLessEqual(len(ids), self.reading.QUIET_CHUNK_TOKENS)
+                found = original(ids, cache, rows)
+                token.cancel(9)
+                return found
+
+            with mock.patch.object(reader, "step_at", side_effect=stop) as step:
+                with self.assertRaises(self.reading.Cancelled):
+                    reader.judgements(
+                        [{"text": TEXT, "places": self.places_of(TEXT, 400)}], ("ice", "stop"))
+            self.assertEqual(step.call_count, 1)
+            token.end()
+
     def test_expected_continuation_is_the_likeliest_one(self):
         for _, reader in self.each():
             expected = reader.token_logprobs("", TEXT, 1, 2, "k")["expected"]
@@ -641,6 +703,16 @@ class MlxReaderTests(SharedReaderTests, unittest.TestCase):
                 reader.attention("the ice", [(0, 3)], [(4, 7)], None)
             with self.assertRaises(self.reading.Unsupported):
                 reader.attribution("the ice", (4, 7), [(0, 3)])
+
+    def test_a_model_quantised_as_it_loads_is_smaller_and_says_so(self):
+        path = str(Path(self.home.name) / "full")
+        whole = self.readers["full"]
+        small = self.reading.load_reader("mlx", path, "auto", False, 8)
+        self.assertEqual(small.precision(), "8-bit")
+        self.assertNotEqual(whole.precision(), "8-bit")
+        self.assertLess(small.resident_bytes(), whole.resident_bytes())
+        for a, b in zip(self.whole(small, TEXT), self.whole(whole, TEXT), strict=True):
+            self.assertAlmostEqual(a, b, delta=0.2)
 
     def test_it_reads_as_the_other_engine_does(self):
         for kind, reader in self.each():

@@ -211,6 +211,7 @@ First-pass results are from `Qwen3.5-2B-Base` and three embedding models on smal
 | Filler | Filler |
 | Hedged, voice shift | Tone, voice |
 | Hanging claim | Doubt, with no coverage nearby |
+| Doesn't hold | Unsound step, see [addendum 3](lovm-addendum-3.md) |
 | Great, brilliant | Surprising and depended on; provisional until the draft is complete |
 | Turning point | The paragraph where thesis likelihood jumps |
 

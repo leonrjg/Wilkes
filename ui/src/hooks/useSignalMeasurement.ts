@@ -26,8 +26,10 @@ export interface SignalMeasurement {
 }
 
 export function trustOf({ signals }: SignalReport): Trust {
-  if (!signals.some(({ tier }) => tier !== null)) return "unmeasured";
-  return signals.some(({ available, tier }) => available && (tier === "established" || tier === "tentative"))
+  // One with a tier and no score was not measured: its model came with it.
+  const measured = signals.filter(({ score }) => score !== null);
+  if (measured.length === 0) return "unmeasured";
+  return measured.some(({ available, tier }) => available && (tier === "established" || tier === "tentative"))
     ? "measured"
     : "unreliable";
 }

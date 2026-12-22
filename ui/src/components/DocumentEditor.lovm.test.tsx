@@ -52,7 +52,7 @@ const mocked = vi.mocked(api);
 const PATH = "/library/draft.md";
 const SENTENCES = ["😀 One thing.", "Two things.", "Three things."];
 const TEXT = SENTENCES.join(" ");
-const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, dictionary: null, baseline: [] };
+const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, verifier: null, dictionary: null, baseline: [] };
 const FLAGS = {
   0: { badge: "filler" as const },
   1: { badge: "stumble" as const, kind: "surprisal_spike" as const },

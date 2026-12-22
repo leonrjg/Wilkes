@@ -6,8 +6,10 @@ Attention and input attribution are not offered: the layers do not return
 their weights, and nobody has measured the rest on this engine.
 """
 
+import contextlib
 import copy
-from typing import Any, Dict, List, Tuple
+import sys
+from typing import Any, Dict, List, Optional, Tuple
 
 from .models import watched_download
 from .reading import (
@@ -28,6 +30,10 @@ from .reading import (
 #: the machine has, which passes of many lengths fill. This holds what one pass
 #: over a chunk needs.
 CACHED_BYTES = 1 << 30
+
+#: Weights that share a scale where a model is quantised as it is loaded: as
+#: many as in the published conversions.
+QUANTISED_GROUP = 64
 
 #: Width of the slices of the vocabulary the likeliest tokens are found by.
 TOP_BLOCK = 256
@@ -79,8 +85,8 @@ class Narrowed:
     """The model's body, handing on only `rows` of what it returns.
 
     Put in the body's place once, so that the model's own forward applies its
-    own head, to those rows alone. `rows` is a slice of positions, or `None`
-    for all of them.
+    own head, to those rows alone. `rows` is a slice or an array of positions,
+    or `None` for all of them.
     """
 
     def __init__(self, body: Any):
@@ -198,6 +204,16 @@ class MlxReader(Reader):
         rows = rows[0].astype(mx.float32)
         mx.eval(rows, [c.state for c in cache])
         return rows, cache
+
+    def step_at(self, ids: List[int], cache: Any, rows: List[int]) -> Tuple[Any, Any]:
+        import mlx.core as mx
+
+        if not rows:
+            return self.step(ids, cache, 0)
+        cache = self._new_cache() if cache is None else cache
+        logits = self._forward(mx.array([ids]), cache, mx.array(rows))[0].astype(mx.float32)
+        mx.eval(logits, [c.state for c in cache])
+        return logits, cache
 
     def whole(self, ids: List[int]) -> Any:
         import mlx.core as mx
@@ -520,7 +536,9 @@ class MlxReader(Reader):
                 self.layers[layer] = original
 
 
-def load(model_id: str, device: str, ignore_repo_code: bool) -> MlxReader:
+def load(
+    model_id: str, device: str, ignore_repo_code: bool, quantise: Optional[int]
+) -> MlxReader:
     import mlx.core as mx
     from mlx_lm import load as load_model
 
@@ -531,9 +549,19 @@ def load(model_id: str, device: str, ignore_repo_code: bool) -> MlxReader:
         model, tokenizer, config = load_model(
             model_id,
             return_config=True,
+            # Unread until evaluated, so that weights to be quantised are never
+            # all in memory at the size they are stored in.
+            lazy=quantise is not None,
             trust_remote_code=not ignore_repo_code,
             tokenizer_config={"trust_remote_code": not ignore_repo_code},
         )
+        if quantise is not None:
+            from mlx_lm.utils import quantize_model
+
+            # It prints what it did, and stdout is the protocol's.
+            with contextlib.redirect_stdout(sys.stderr):
+                model, config = quantize_model(model, config, QUANTISED_GROUP, quantise)
+            mx.eval(model.parameters())
     import torch
 
     # Dictionary encoders and fitting still consume Torch tensors.

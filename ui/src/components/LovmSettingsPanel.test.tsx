@@ -18,7 +18,7 @@ const DICTIONARY: DictionaryStatus = {
   width: 32_768, sparsity: 50, layers_covered: [1, 2, 3], layers: [12], size_bytes: 524_288_000, installed: false, fit: null,
 };
 const catalogueOf = (models: ReaderCapability[], patch: Partial<ReaderCatalogue> = {}): ReaderCatalogue =>
-  ({ engines: ["transformers"], memory_bytes: 24 * GB, models, dictionaries: [], ...patch });
+  ({ engines: ["transformers"], memory_bytes: 24 * GB, models, verifiers: [], dictionaries: [], ...patch });
 const REPORT: SignalReport = {
   configuration: "Qwen reader, e5 embedder",
   reference_version: 3,
@@ -32,7 +32,7 @@ const REPORT: SignalReport = {
 };
 const SETTINGS = {
   reader: { enabled: false, engine: "transformers", model: null, device: null },
-  lovm: { enabled: false, show_tentative: false, style_embedder: null, dictionary: null, baseline: ["/w/old.md"] },
+  lovm: { enabled: false, show_tentative: false, style_embedder: null, verifier: null, dictionary: null, baseline: ["/w/old.md"] },
 } as unknown as Settings;
 
 describe("LovmSettingsPanel", () => {
@@ -63,7 +63,7 @@ describe("LovmSettingsPanel", () => {
       getReaderModelSize: vi.fn().mockResolvedValue(2_147_483_648),
       loadReaderModel: vi.fn().mockResolvedValue(true),
       lovmStatus: vi.fn().mockResolvedValue({
-        reader: true, embedder: true, style_embedder: false, generator: false,
+        reader: true, embedder: true, style_embedder: false, generator: false, verifier: false,
       }),
       lovmDictionaries: vi.fn().mockResolvedValue([DICTIONARY]),
       lovmInstallDictionary: vi.fn().mockResolvedValue(undefined),
@@ -279,6 +279,71 @@ describe("LovmSettingsPanel", () => {
     expect(onUpdateSettings).toHaveBeenCalledWith({ lovm: { ...SETTINGS.lovm, style_embedder } });
   });
 
+  describe("the reasoning checker", () => {
+    const CHECKER = reader({
+      model_id: "org/checker", display_name: "Checker", is_cached: false, is_default: false, is_recommended: false,
+      size_bytes: 15 * GB, resident_bytes: 8 * GB,
+    });
+    const verifier = { engine: "transformers" as const, model: "org/checker" };
+    const lovmWith = (patch: Partial<Settings["lovm"]>) => ({ ...SETTINGS, lovm: { ...SETTINGS.lovm, ...patch } }) as Settings;
+    beforeEach(() => api.getReaderCatalogue.mockResolvedValue(catalogueOf(
+      [reader({})], { verifiers: [CHECKER, { ...CHECKER, engine: "mlx", display_name: "Checker for MLX" }] },
+    )));
+    const checkers = () => within(screen.getByRole("button", { name: /^Reasoning/ }).closest("section")!);
+
+    it("is got by saving it, and followed to the end", async () => {
+      const settings = lovmWith({ enabled: true });
+      await mount(settings);
+      unfold("Reasoning");
+      expect(checkers().queryByText("Checker for MLX")).not.toBeInTheDocument();
+      expect(checkers().getByText(/8 GB of 24 GB memory/)).toBeInTheDocument();
+      fireEvent.click(checkers().getByRole("button", { name: /^Checker/ }));
+      await act(async () => fireEvent.click(checkers().getByRole("button", { name: "Download and check with it" })));
+      expect(onUpdateSettings).toHaveBeenCalledWith({ lovm: { ...settings.lovm, verifier } });
+      act(() => handlers.progress!({ Download: { bytes_received: 1, total_bytes: 4 } } as EmbedProgress));
+      expect(checkers().getByText("25%")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Read with this model" })).toBeDisabled();
+      await act(async () => handlers.done!({ model: "org/checker" }));
+      expect(checkers().queryByText("25%")).not.toBeInTheDocument();
+    });
+
+    it("waits for nothing while drafts are not read", async () => {
+      await mount();
+      unfold("Reasoning");
+      fireEvent.click(checkers().getByRole("button", { name: /^Checker/ }));
+      await act(async () => fireEvent.click(checkers().getByRole("button", { name: "Download and check with it" })));
+      expect(onUpdateSettings).toHaveBeenCalledWith({ lovm: { ...SETTINGS.lovm, verifier } });
+      expect(checkers().queryByText("Preparing…")).not.toBeInTheDocument();
+    });
+
+    it("says that its marks are hidden, and shows them", async () => {
+      const settings = lovmWith({ enabled: true, verifier });
+      await mount(settings);
+      unfold("Reasoning");
+      await act(async () => fireEvent.click(checkers().getByRole("button", { name: "Show tentative marks" })));
+      expect(onUpdateSettings).toHaveBeenLastCalledWith({ lovm: { ...settings.lovm, show_tentative: true } });
+      await act(async () => fireEvent.click(checkers().getByRole("button", { name: "Use none" })));
+      expect(onUpdateSettings).toHaveBeenLastCalledWith({ lovm: { ...settings.lovm, verifier: null } });
+    });
+
+    it("says when it was chosen for the other engine", async () => {
+      await mount(lovmWith({ enabled: true, verifier: { ...verifier, engine: "mlx" } }));
+      unfold("Reasoning");
+      expect(checkers().getByText(/Chosen for MLX, and the reader runs on Transformers/)).toBeInTheDocument();
+      expect(checkers().queryByText(/Not ready/)).not.toBeInTheDocument();
+    });
+
+    it("does not pass for the signals having been measured", async () => {
+      api.lovmSignals.mockResolvedValue({ ...REPORT, current: false, signals: [
+        signalOf({ tier: null, score: null }),
+        signalOf({ id: "step", claim: "This does not hold", tier: "tentative", score: null, lower_bound: null, documents: 0 }),
+      ] });
+      await mount();
+      expect(steps()).toEqual(["Done", "To do"]);
+      expect(screen.getByText("This does not hold").closest("li")).toHaveTextContent("Not measured here");
+    });
+  });
+
   it("chooses the writer's earlier documents from the library", async () => {
     useSettingsStore.setState({ fileList: [{ path: "/w/essay.md", title: "My essay" }, { path: "/w/old.md" }] as never });
     await mount();
@@ -314,7 +379,7 @@ describe("LovmSettingsPanel", () => {
 
   it("cannot measure without a reader", async () => {
     api.lovmStatus.mockResolvedValue({
-      reader: false, embedder: true, style_embedder: false, generator: false,
+      reader: false, embedder: true, style_embedder: false, generator: false, verifier: false,
     });
     await mount();
     expect(steps()[0]).toBe("To do");

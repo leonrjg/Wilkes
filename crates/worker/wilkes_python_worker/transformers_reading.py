@@ -236,6 +236,18 @@ class TransformersReader(Reader):
             )
         return out.logits[0].float(), out.past_key_values
 
+    def step_at(self, ids: List[int], cache: Any, rows: List[int]) -> Tuple[Any, Any]:
+        import torch
+
+        if not rows:
+            return self.step(ids, cache, 0)
+        with torch.no_grad():
+            out = self.model(
+                input_ids=torch.tensor([ids], device=self.device), past_key_values=cache,
+                use_cache=True, logits_to_keep=torch.tensor(rows, device=self.device),
+            )
+        return out.logits[0].float(), out.past_key_values
+
     def whole(self, ids: List[int]) -> Any:
         import torch
 
@@ -431,8 +443,13 @@ class TransformersReader(Reader):
         ]
 
 
-def load(model_id: str, device: str, ignore_repo_code: bool) -> TransformersReader:
+def load(
+    model_id: str, device: str, ignore_repo_code: bool, quantise: Optional[int]
+) -> TransformersReader:
     from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    if quantise is not None:
+        raise Unsupported("Transformers reads a model at the precision it is stored in")
 
     chosen = pick_device(device)
     with watched_download(model_id):

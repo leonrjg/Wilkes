@@ -53,6 +53,8 @@ export interface ReaderCatalogue {
   memory_bytes: number;
   /** The models of every one of those engines. */
   models: ReaderCapability[];
+  /** The models that check a text step by step, on every one of them too. */
+  verifiers: ReaderCapability[];
   /** The feature dictionaries whose files are there, by id. */
   dictionaries: string[];
 }
@@ -81,12 +83,20 @@ export interface StyleEmbedder {
   dimension: number;
 }
 
+/** A model that checks a draft step by step. */
+export interface Verifier {
+  engine: ReaderEngine;
+  model: string;
+}
+
 export interface LovmSettings {
   /** Read drafts while they are edited. */
   enabled: boolean;
   /** Show events whose only support is tentative. */
   show_tentative: boolean;
   style_embedder: StyleEmbedder | null;
+  /** The second reader slot. Runs on the reader's engine. */
+  verifier: Verifier | null;
   /** The feature dictionary in use, by id. */
   dictionary: string | null;
   /** The writer's earlier documents. */
@@ -121,6 +131,7 @@ export type EventKind =
   | "tone_mismatch"
   | "voice_shift"
   | "doubt"
+  | "unsound"
   | "uncovered_claim"
   | "unused_note"
   | "missed_outline"
@@ -149,6 +160,7 @@ export type Badge =
   | "tone_mismatch"
   | "voice_shift"
   | "hanging_claim"
+  | "unsound"
   | "great"
   | "brilliant"
   | "turning_point";
@@ -163,7 +175,8 @@ export type SignalSource =
   | "features"
   | "attention"
   | "attribution"
-  | "generator";
+  | "generator"
+  | "verifier";
 
 /** One signal's part in an event. */
 export interface Support {
@@ -339,6 +352,7 @@ export interface LovmStatus {
   embedder: boolean;
   style_embedder: boolean;
   generator: boolean;
+  verifier: boolean;
 }
 
 export interface SignalStatus {

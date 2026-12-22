@@ -103,7 +103,7 @@ const MEMORY_LIMIT = 2 / 3;
 
 /** What a model will occupy beside what the machine has. Nothing while either
  *  is unknown. */
-function ModelMemory({ resident, machine, remote }: { resident: number | null; machine: number | null; remote: boolean }) {
+export function ModelMemory({ resident, machine, remote }: { resident: number | null; machine: number | null; remote: boolean }) {
   if (resident === null || machine === null) return null;
   const size = (bytes: number) => formatModelBytes(bytes).replace(".0 GB", " GB");
   const heavy = resident > machine * MEMORY_LIMIT;

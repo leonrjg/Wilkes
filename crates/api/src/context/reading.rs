@@ -1,7 +1,9 @@
-//! The reading role: attaching and detaching the reader, reading for another
-//! Wilkes, and the second embedder slot voice is measured with.
+//! The reading role: attaching and detaching the reader and the verifier
+//! beside it, reading for another Wilkes, and the second embedder slot voice is
+//! measured with.
 
 use super::*;
+use wilkes_core::read::verify::Verifier;
 
 /// The model named by a host-side read, as attached.
 pub(super) struct ModelReader {
@@ -94,7 +96,7 @@ impl AppContext {
         let last = match attached {
             Ok(attached) => {
                 let report = attached.reader.report().clone();
-                *self.model_reader.lock().await = Some(attached);
+                Self::hold(&mut *self.model_readers.lock().await, attached);
                 PrepareReaderEvent::Ready(report)
             }
             Err(error) => {
@@ -182,10 +184,10 @@ impl AppContext {
         address: &ReaderAddress,
     ) -> Result<Arc<dyn Reader>, ConsumerError> {
         let device = Self::reading_device(&self.reader_settings().await);
-        let mut held = self.model_reader.lock().await;
+        let mut held = self.model_readers.lock().await;
         if let Some(attached) = held
-            .as_ref()
-            .filter(|attached| attached.address == *address && attached.device == device)
+            .iter()
+            .find(|attached| attached.address == *address && attached.device == device)
         {
             return Ok(Arc::clone(&attached.reader));
         }
@@ -210,8 +212,14 @@ impl AppContext {
             .await
             .map_err(|error| format!("Could not load {}: {error:#}", address.model))?;
         let reader = Arc::clone(&attached.reader);
-        *held = Some(attached);
+        Self::hold(&mut held, attached);
         Ok(reader)
+    }
+
+    /// Keep `attached` in place of what was held for the same model.
+    fn hold(held: &mut Vec<ModelReader>, attached: ModelReader) {
+        held.retain(|other| other.address != attached.address);
+        held.push(attached);
     }
 
     async fn attach_model_reader(
@@ -238,10 +246,11 @@ impl AppContext {
     /// catalogue this machine sent, so one that is not in it is an engine that
     /// does not run here or a model another version of Wilkes reads with.
     async fn offered_reader(&self, address: &ReaderAddress) -> anyhow::Result<ReaderCapability> {
-        self.local_reader_catalogue()
-            .await?
+        let catalogue = self.local_reader_catalogue().await?;
+        catalogue
             .models
             .into_iter()
+            .chain(catalogue.verifiers)
             .find(|model| model.engine == address.engine && model.model_id == address.model)
             .ok_or_else(|| {
                 anyhow::anyhow!(
@@ -337,21 +346,105 @@ impl AppContext {
         }
     }
 
-    /// Detach the reader, stop what is using it and reap its process, or let
-    /// go of the host it runs on.
+    /// The verifier the settings ask for. None while drafts are not read: it
+    /// does nothing else, and takes gigabytes.
+    pub(super) fn chosen_verifier(settings: &Settings) -> Option<&ReaderAddress> {
+        settings
+            .lovm
+            .verifier
+            .as_ref()
+            .filter(|_| settings.lovm.enabled)
+    }
+
+    /// Attach the model that judges drafts step by step: a second model in the
+    /// reading worker, downloaded and measured first if it has to be.
+    ///
+    /// It shares the reader's process, and an engine with another environment
+    /// would restart that on every alternation between the two.
+    pub async fn load_verifier(self: &Arc<Self>) -> anyhow::Result<bool> {
+        let epoch = self.verifier_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let _serialized = self.verifier_load_lock.lock().await;
+        let superseded = || self.verifier_epoch.load(Ordering::SeqCst) != epoch;
+        if superseded() {
+            info!("verifier load superseded before it started");
+            return Ok(false);
+        }
+        let settings = self.settings().await;
+        let Some(address) = Self::chosen_verifier(&settings).cloned() else {
+            *self.verifier.lock() = None;
+            return Ok(false);
+        };
+        anyhow::ensure!(
+            !settings.reader.enabled || settings.reader.engine == address.engine,
+            "{} runs on another engine than the reader ({}), and the two would take turns \
+             restarting its worker. Choose one on the reader's engine.",
+            address.model,
+            settings.reader.engine.as_str()
+        );
+        let (progress_tx, progress_rx) = mpsc::channel::<EmbedProgress>(64);
+        let forward = tokio::spawn(Self::forward_reader_progress(
+            Arc::clone(&self.events),
+            progress_rx,
+        ));
+        let attached = async {
+            let location = self.reading_location(&settings)?;
+            let reader =
+                read_dispatch::attach_reader(&location, address.clone(), progress_tx).await?;
+            Verifier::of(reader)
+        }
+        .await;
+        if let Err(error) = forward.await {
+            warn!("verifier progress forwarding failed: {error}");
+        }
+        if superseded() {
+            // Its worker may have been stopped under it, which is no failure.
+            info!("verifier '{}' was superseded: {:?}", address.model, attached.err());
+            return Ok(false);
+        }
+        *self.verifier.lock() = Some(attached?);
+        self.emit_reader_done(&address.model);
+        self.lovm_configuration_changed();
+        Ok(true)
+    }
+
+    pub(super) fn spawn_verifier_load(self: &Arc<Self>) {
+        let ctx = Arc::clone(self);
+        tokio::spawn(async move {
+            match ctx.load_verifier().await {
+                Ok(true) => info!("verifier attached"),
+                Ok(false) => info!("no verifier attached: none configured, or superseded"),
+                Err(error) => ctx.emit_reader_error(format!("Reasoning checker: {error:#}")),
+            }
+        });
+    }
+
+    /// Let go of the verifier. Its weights leave memory with the process they
+    /// share with the reader's, which comes back when it is next read with.
+    fn unload_verifier(&self) {
+        self.verifier_epoch.fetch_add(1, Ordering::SeqCst);
+        self.cancel_lovm_work();
+        *self.verifier.lock() = None;
+        self.read_manager.request_shutdown();
+    }
+
+    /// Detach the reader and the verifier, stop what is using them and reap
+    /// their process, or let go of the host they run on.
     pub fn unload_reader(&self) {
         self.reader_epoch.fetch_add(1, Ordering::SeqCst);
+        self.verifier_epoch.fetch_add(1, Ordering::SeqCst);
         self.cancel_lovm_work();
         *self.reader.lock() = None;
+        *self.verifier.lock() = None;
         self.read_manager.request_shutdown();
         self.remote_reading_seal.interrupt();
     }
 
-    /// Detach the reader after the place it runs has changed, and load it
-    /// again from there.
+    /// Detach the reader and the verifier after the place they run has changed,
+    /// and load them again from there.
     pub fn reading_location_changed(self: &Arc<Self>) {
         self.unload_reader();
         self.spawn_reader_load();
+        self.spawn_verifier_load();
     }
 
     fn spawn_reader_load(self: &Arc<Self>) {
@@ -386,6 +479,11 @@ impl AppContext {
             // Detached with the settings, so that nothing is read with a model
             // the settings no longer name.
             self.reading_location_changed();
+        } else if Self::chosen_verifier(before) != Self::chosen_verifier(after) {
+            if Self::chosen_verifier(before).is_some() {
+                self.unload_verifier();
+            }
+            self.spawn_verifier_load();
         }
         if before.lovm.style_embedder != after.lovm.style_embedder {
             self.reload_style_embedder();

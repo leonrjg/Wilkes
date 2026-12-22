@@ -155,6 +155,110 @@ async fn a_draft_is_read_as_it_is_typed_and_an_old_edit_does_not_come_back() {
     assert!(analyses(&events).iter().all(|a| a.revision != 1));
 }
 
+/// Doubts every sentence with "library" in it.
+struct Doubting(ReaderReport);
+
+const VERIFIER: &str = "ryokamoi/Qwen-2.5-7B-FoVer-PRM-2026";
+
+impl Reader for Doubting {
+    fn perform_reporting(
+        &self,
+        operation: ReadOperation,
+        _progress: Option<&wilkes_core::models::progress::ProgressTx>,
+        _cancel: &CancellationToken,
+    ) -> anyhow::Result<ReadResult> {
+        let ReadOperation::Judgements { items, .. } = operation else {
+            anyhow::bail!("only judges");
+        };
+        let judge = |item: &wilkes_core::read::JudgedText| {
+            let mut from = 0;
+            let mut scores = Vec::new();
+            for &place in &item.places {
+                let step: String = item.text.chars().skip(from).take(place - from).collect();
+                scores.push(if step.contains("library") { 3.0 } else { -3.0 });
+                from = place;
+            }
+            scores
+        };
+        Ok(ReadResult::Judgements {
+            items: items.iter().map(judge).collect(),
+        })
+    }
+
+    fn model_id(&self) -> &str {
+        VERIFIER
+    }
+
+    fn report(&self) -> &ReaderReport {
+        &self.0
+    }
+
+    fn identity(&self) -> ReaderIdentity {
+        ReaderIdentity::of(ReaderEngine::Transformers, VERIFIER, &self.0)
+    }
+}
+
+/// What judges the draft needs no measuring, and changes nothing about what
+/// was measured of the reader.
+#[tokio::test]
+async fn a_doubted_sentence_is_marked_while_a_verifier_is_attached() {
+    use wilkes_core::lovm::types::{EventKind, Tier};
+    use wilkes_core::read::verify::Verifier;
+    let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
+    let path = library.path().canonicalize().unwrap().join("draft.md");
+    std::fs::write(&path, TEXT).unwrap();
+    let events: Recorded = Default::default();
+    let (ctx, asked) = reading_ctx(dir.path(), path.parent().unwrap(), &events).await;
+    let before = ctx.lovm_signals().await.unwrap();
+    let tier = |report: &wilkes_core::lovm::types::SignalReport| {
+        let found = report.signals.iter().find(|s| s.id == "step.unsound");
+        found.map(|s| (s.available, s.tier, s.score)).unwrap()
+    };
+    assert_eq!(tier(&before), (false, None, None));
+
+    let report = FlatReader::new(asked).report;
+    *ctx.verifier.lock() = Some(Verifier::of(Arc::new(Doubting(report))).unwrap());
+    let after = ctx.lovm_signals().await.unwrap();
+    assert_eq!(tier(&after), (true, Some(Tier::Tentative), None));
+    assert_eq!(after.configuration, before.configuration);
+    assert!(ctx.lovm_status().await.unwrap().verifier);
+
+    ctx.lovm_open(path.clone(), TEXT.into()).await.unwrap();
+    ctx.lovm_run_idle(path.clone()).unwrap();
+    let marked = wait_for(&events, |a| !a.verdicts.is_empty()).await;
+    assert_eq!(marked.verdicts.len(), 1);
+    let verdict = &marked.verdicts[0];
+    assert_eq!((verdict.badge, verdict.tentative), (Badge::Unsound, true));
+    assert_eq!(verdict.sentence, marked.sentences[2].id);
+    assert_eq!(marked.events[0].kind, EventKind::Unsound);
+
+    // Detached: what it said goes with it.
+    *ctx.verifier.lock() = None;
+    events.lock().unwrap().clear();
+    ctx.lovm_run_idle(path).unwrap();
+    let cleared = wait_for(&events, |a| a.running.is_empty()).await;
+    assert!(cleared.verdicts.is_empty());
+}
+
+#[tokio::test]
+async fn a_verifier_is_refused_on_another_engine_than_the_reader() {
+    let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
+    let events: Recorded = Default::default();
+    let (ctx, _) = reading_ctx(dir.path(), library.path(), &events).await;
+    assert!(!ctx.load_verifier().await.unwrap());
+    let choose = |enabled: bool| {
+        serde_json::json!({
+            "lovm": { "enabled": enabled, "verifier": { "engine": "mlx", "model": VERIFIER } }
+        })
+    };
+    update_settings(&ctx.settings_path, choose(true)).await.unwrap();
+    let error = ctx.load_verifier().await.unwrap_err();
+    assert!(error.to_string().contains("another engine"), "{error}");
+    // Nor is one attached for drafts nobody reads.
+    update_settings(&ctx.settings_path, choose(false)).await.unwrap();
+    assert!(!ctx.load_verifier().await.unwrap());
+}
+
 /// Or the editor would show what the quick pass found as all there is.
 #[tokio::test]
 async fn a_slow_pass_is_announced_before_it_reads() {

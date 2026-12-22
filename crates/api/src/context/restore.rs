@@ -368,6 +368,9 @@ impl AppContext {
                 }
             });
         }
+        if Self::chosen_verifier(&settings).is_some() {
+            self.spawn_verifier_load();
+        }
         if settings.lovm.enabled && settings.lovm.style_embedder.is_some() {
             let ctx = Arc::clone(&self);
             tokio::spawn(async move {

@@ -51,6 +51,9 @@ pub(super) struct OpenDraft {
 /// What every pass reads the same of: the models' fitted parts and the tiers.
 struct Configured {
     configuration: Configuration,
+    /// Not part of what was measured: the tiers of the other signals hold
+    /// whichever verifier is attached.
+    verifier: Option<String>,
     fitted: Fitted,
     calibrations: Calibrations,
 }
@@ -123,6 +126,7 @@ fn describe(kind: EventKind) -> &'static str {
         EventKind::ToneMismatch => "the tone here pulls away from the tone in the brief",
         EventKind::VoiceShift => "this does not sound like the rest",
         EventKind::Doubt => "the reader doubts this claim",
+        EventKind::Unsound => "this does not seem to hold, or to follow from what comes before it",
         EventKind::UncoveredClaim => "nothing in the notes or the library backs this claim",
         EventKind::UnusedNote => "a note is not used anywhere",
         EventKind::MissedOutline => "an outline point is not covered anywhere",
@@ -148,6 +152,7 @@ impl AppContext {
             embedder: self.embedder.lock().is_some(),
             style_embedder: self.style_embedder.lock().is_some(),
             generator,
+            verifier: self.verifier.lock().is_some(),
         })
     }
 
@@ -184,6 +189,7 @@ impl AppContext {
             style: self.style_embedder.lock().clone(),
             reader,
             generator,
+            verifier: self.verifier.lock().clone(),
             library,
             fitted: Fitted::default(),
         };
@@ -199,8 +205,10 @@ impl AppContext {
     ) -> anyhow::Result<Arc<Configured>> {
         let chosen = Self::selected_dictionary(settings, dependencies.reader.as_ref());
         let configuration = Configuration::of(dependencies, chosen.map(|d| d.id));
+        let verifier = dependencies.verifier.as_ref().map(|v| v.identity().id());
+        let given = dependencies.given();
         if let Some(held) = self.lovm.configured.lock().as_ref() {
-            if held.configuration == configuration {
+            if held.configuration == configuration && held.verifier == verifier {
                 return Ok(Arc::clone(held));
             }
         }
@@ -223,7 +231,7 @@ impl AppContext {
             };
             let validation = validation::load(&dir, &held)?
                 .filter(|v| v.reference_version == version);
-            let calibrations = match &validation {
+            let mut calibrations = match &validation {
                 Some(validation) => {
                     let writer = writer_hosts(&hosts)?;
                     let baseline =
@@ -232,8 +240,10 @@ impl AppContext {
                 }
                 None => Calibrations::new(),
             };
+            calibrations.extend(given);
             Ok(Configured {
                 configuration: held,
+                verifier,
                 fitted,
                 calibrations,
             })
@@ -1055,7 +1065,7 @@ impl ValidationRun {
         };
         let mut planted = PlantedTexts::default();
         let available: Vec<_> = registry()
-            .filter(|s| s.missing(&self.dependencies).is_empty())
+            .filter(|s| s.is_tried() && s.missing(&self.dependencies).is_empty())
             .collect();
         validator.measure(&available, &mut planted, &mut |host, done, total| {
             progress(ValidationPhase::Signals, Some(host), done, total, None)

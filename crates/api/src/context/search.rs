@@ -382,6 +382,12 @@ pub struct AppContext {
     /// Serialise and date reader loads, as the generator's are.
     pub(super) reader_load_lock: tokio::sync::Mutex<()>,
     pub(super) reader_epoch: AtomicU64,
+    /// The second reader slot: what judges a draft step by step, in the same
+    /// worker as the reader. Its loads are serialised and dated as the
+    /// reader's are.
+    pub(super) verifier: PLMutex<Option<wilkes_core::read::verify::Verifier>>,
+    pub(super) verifier_load_lock: tokio::sync::Mutex<()>,
+    pub(super) verifier_epoch: AtomicU64,
     /// The second embedder slot: what voice is measured with. Never the index's.
     pub(super) style_embedder: PLMutex<Option<Arc<dyn Embedder>>>,
     pub(super) lovm: super::lovm::LovmRuntime,
@@ -456,8 +462,10 @@ pub struct AppContext {
     /// `model_embedders` are: a handle on this context's own generation worker
     /// or Ollama, never the generator this workspace has attached.
     pub(super) model_generator: tokio::sync::Mutex<Option<ModelGenerator>>,
-    /// The reader that answers another instance's reads, in the same way.
-    pub(super) model_reader: tokio::sync::Mutex<Option<super::reading::ModelReader>>,
+    /// The readers that answer another instance's reads, in the same way: one
+    /// for each model asked for, because an instance reads with two in turn,
+    /// its reader and the one that judges after it.
+    pub(super) model_readers: tokio::sync::Mutex<Vec<super::reading::ModelReader>>,
 }
 
 impl AppContext {

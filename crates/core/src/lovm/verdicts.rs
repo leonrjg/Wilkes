@@ -17,7 +17,7 @@ const SURPRISING: f64 = 0.7;
 
 /// The badges a sentence may earn, worst news first. A sentence gets one: what
 /// stopped the reader matters more than what they enjoyed on the way.
-const PRECEDENCE: [Badge; 22] = [
+const PRECEDENCE: [Badge; 23] = [
     Badge::Dangling,
     Badge::AgainstThesis,
     Badge::OffThesis,
@@ -26,6 +26,7 @@ const PRECEDENCE: [Badge; 22] = [
     Badge::WrongLink,
     Badge::SaidAlready,
     Badge::Stumble,
+    Badge::Unsound,
     Badge::HangingClaim,
     Badge::MissingLink,
     Badge::BreakHere,
@@ -113,6 +114,7 @@ fn sentence_badges<'a>(
         (EventKind::WrongLink, Badge::WrongLink),
         (EventKind::MissingLink, Badge::MissingLink),
         (EventKind::MissingBreak, Badge::BreakHere),
+        (EventKind::Unsound, Badge::Unsound),
         (EventKind::PromiseOpened, Badge::SetsUp),
         (EventKind::PromiseDelivered, Badge::PaysOff),
         (EventKind::PromiseDangling, Badge::Dangling),
@@ -322,6 +324,7 @@ pub mod line_weights {
         (EventKind::ToneMismatch, -0.2),
         (EventKind::PredictableRun, -0.2),
         (EventKind::Doubt, -0.3),
+        (EventKind::Unsound, -0.3),
         (EventKind::PromiseDangling, -0.6),
         (EventKind::EndingOffTopic, -0.5),
         (EventKind::EndingDisagrees, -0.6),

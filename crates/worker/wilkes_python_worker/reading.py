@@ -327,6 +327,10 @@ class Reader:
         logits are `None`."""
         raise NotImplementedError
 
+    def step_at(self, ids: List[int], cache: Any, rows: List[int]) -> Tuple[Any, Any]:
+        """As [`step`], with the logits of the chosen `rows` of `ids`."""
+        raise NotImplementedError
+
     def whole(self, ids: List[int]) -> Any:
         """Logits of each of `ids`, keeping no state."""
         raise NotImplementedError
@@ -731,6 +735,53 @@ class Reader:
         fork = Checkpoint(None, prefix, shared, self.saved(cache, 0), logits)
         return [scored(fork, ids, first) for ids, first in encoded]
 
+    def judgements(self, items: List[dict], answers: Tuple[str, str]) -> List[List[float]]:
+        """Per item and place, how much likelier the first answer is there than
+        the second, in log-odds. Each answer is told by its first token.
+
+        The text is read as it stands, with no anchor before it: its format
+        says how a text starts. What precedes the places is kept, so that a
+        text that goes on differently from some point is read from there.
+        """
+        first, second = (
+            self.tokenizer(answer, add_special_tokens=False)["input_ids"][0]
+            for answer in answers
+        )
+        if first == second:
+            raise ValueError(f"The answers {answers} start with the same token")
+        results = []
+        for item in items:
+            cancel_token.check()
+            ids, offsets = self.encode(item["text"])
+            ids, offsets = ids[1:], offsets[1:]
+            wanted = [tokens_before(offsets, place) for place in item["places"]]
+            if not wanted or sorted(set(wanted)) != wanted:
+                raise ValueError("The places to judge at must be given in order, and at least one")
+            odds: List[float] = []
+
+            def judge(logits: Any) -> None:
+                odds.extend((logits[:, first] - logits[:, second]).tolist())
+
+            if not self.prefix_reuse:
+                rows = self.whole(ids[: wanted[-1]])
+                judge(self.stack([rows[count - 1] for count in wanted]))
+                results.append(odds)
+                continue
+            start = self.checkpoints.nearest(ids, wanted[0] - 1)
+            position = start.length
+            cache = self.restored(start.states()) if position else None
+            while position < wanted[-1]:
+                cancel_token.check()
+                end = min(position + QUIET_CHUNK_TOKENS, wanted[-1])
+                rows = [count - 1 - position for count in wanted if position < count <= end]
+                logits, cache = self.step_at(ids[position:end], cache, rows)
+                if rows:
+                    judge(logits)
+                position = end
+                start = self.checkpoints.add(start, ids[start.length : position], cache, None)
+            results.append(odds)
+        return results
+
     def _batches(self, entries: List[tuple], limit: int) -> List[List[tuple]]:
         """Entries `(_, ids, ...)` grouped so that no batch of several holds
         more than `limit` tokens, padding included."""
@@ -758,6 +809,14 @@ class Reader:
 
         self.span_states(items, layers, visit)
         return results
+
+
+def tokens_before(offsets: Sequence[Span], place: int) -> int:
+    """How many tokens come before `place`, which has to part two of them."""
+    count = bisect_right([end for _, end in offsets], place)
+    if not count or offsets[count - 1][1] != place:
+        raise ValueError(f"The place {place} is inside a token")
+    return count
 
 
 def span_tokens(offsets: List[Span], span: Span) -> List[int]:
@@ -788,13 +847,20 @@ def loaded_revision(model_id: str) -> str:
     return os.path.basename(os.path.dirname(path))
 
 
-def load_reader(engine: str, model_id: str, device: str, ignore_repo_code: bool) -> Reader:
-    """The reader of `engine`. Each backend's library is imported only when it
-    is the one asked for: an environment holds what its engine needs."""
+def load_reader(
+    engine: str,
+    model_id: str,
+    device: str,
+    ignore_repo_code: bool,
+    quantise: Optional[int] = None,
+) -> Reader:
+    """The reader of `engine`, its weights taken down to `quantise` bits where
+    that is asked for. Each backend's library is imported only when it is the
+    one asked for: an environment holds what its engine needs."""
     if engine == "transformers":
         from .transformers_reading import load
     elif engine == "mlx":
         from .mlx_reading import load
     else:
         raise ValueError(f"Unknown reader engine {engine!r}")
-    return load(model_id, device, ignore_repo_code)
+    return load(model_id, device, ignore_repo_code, quantise)

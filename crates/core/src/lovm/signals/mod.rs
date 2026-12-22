@@ -6,6 +6,7 @@
 //! settings list — is read from here.
 
 mod embedding;
+mod judging;
 mod reading;
 mod states;
 
@@ -17,10 +18,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::reference::{Axis, StatementKind};
 use super::segment::{content_key, Document};
-use super::types::{Brief, Cadence, EventKind, LensAvailability, SignalUnit, Span};
+use super::events::{Calibration, Calibrations};
+use super::types::{Brief, Cadence, EventKind, LensAvailability, SignalUnit, Span, Tier};
 use super::windows::{budget_characters, local_windows};
 use crate::embed::Embedder;
 use crate::generate::Generator;
+use crate::read::verify::Verifier;
 use crate::read::{
     BoundFeatures, LinearReadout, ReadCancelled, Reader, ReaderOperation, TokenLogprob,
 };
@@ -70,6 +73,8 @@ pub enum Need {
     Embedder,
     StyleEmbedder,
     Generator,
+    /// A model that judges a text step by step.
+    Verifier,
     Reader(ReaderOperation),
     Readout(Concept),
     Binding(Concept),
@@ -97,6 +102,7 @@ impl Need {
             Need::Embedder => "an embedding model".into(),
             Need::StyleEmbedder => "a style embedding model".into(),
             Need::Generator => "a generation model".into(),
+            Need::Verifier => "a reasoning checker".into(),
             Need::Reader(operation) => format!("a reader that provides {}", operation.describe()),
             Need::Readout(concept) => format!("a fitted readout for {}", concept.id()),
             Need::Binding(concept) => {
@@ -140,16 +146,37 @@ pub struct Dependencies {
     pub style: Option<Arc<dyn Embedder>>,
     pub reader: Option<Arc<dyn Reader>>,
     pub generator: Option<Arc<dyn Generator>>,
+    pub verifier: Option<Verifier>,
     pub library: Option<Arc<dyn Library>>,
     pub fitted: Fitted,
 }
 
 impl Dependencies {
+    /// How far the signals are trusted that are not put to the test here, by
+    /// signal id: at what their model came with, and never on their own word.
+    pub fn given(&self) -> Calibrations {
+        let Some(verifier) = &self.verifier else {
+            return Calibrations::new();
+        };
+        registry()
+            .filter(|signal| signal.trial == Trial::Given)
+            .map(|signal| {
+                let calibration = Calibration {
+                    tier: Tier::Tentative,
+                    threshold: verifier.doubted_above(),
+                    baseline: None,
+                };
+                (signal.id.to_string(), calibration)
+            })
+            .collect()
+    }
+
     fn has(&self, need: &Need) -> bool {
         match need {
             Need::Embedder => self.embedder.is_some(),
             Need::StyleEmbedder => self.style.is_some(),
             Need::Generator => self.generator.is_some(),
+            Need::Verifier => self.verifier.is_some(),
             Need::Reader(operation) => self
                 .reader
                 .as_ref()
@@ -526,6 +553,9 @@ pub enum Trial {
     HeldOut(Concept),
     /// Doubt, tested on the held-out statements of one kind.
     HeldOutStatements(StatementKind),
+    /// None here: the model that judges comes with the score to doubt at, and
+    /// what it marks is tentative. See [`Dependencies::given`].
+    Given,
 }
 
 type Compute = fn(&Pass<'_>) -> anyhow::Result<Vec<Scored>>;
@@ -550,6 +580,11 @@ pub struct Signal {
 }
 
 impl Signal {
+    /// Whether measuring the signals puts this one to the test.
+    pub fn is_tried(&self) -> bool {
+        self.trial != Trial::Given
+    }
+
     /// What this configuration lacks for the signal, worded for a person.
     pub fn missing(&self, dependencies: &Dependencies) -> Vec<String> {
         self.needs
@@ -588,8 +623,9 @@ impl Signal {
 
 /// Every signal, in the order the settings list them.
 pub fn registry() -> impl Iterator<Item = &'static Signal> {
-    reading::SIGNALS
+    judging::SIGNALS
         .iter()
+        .chain(reading::SIGNALS)
         .chain(states::SIGNALS)
         .chain(embedding::SIGNALS)
 }

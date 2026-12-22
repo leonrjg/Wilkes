@@ -17,6 +17,7 @@ class ReadRequest(TypedDict, total=False):
     which of the other fields each one carries."""
     id: int                         # what a cancel names
     op: str                         # one of read_handlers.OPERATIONS
+    quantise: int                   # bits to load the weights at; absent: as they are stored
 
 
 class WorkerRequest(TypedDict):

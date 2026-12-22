@@ -259,13 +259,15 @@ pub fn calibrations(validation: &Validation, baseline: Option<&Baseline>) -> Cal
         .collect()
 }
 
-/// The registry against this configuration, as the settings list it.
+/// The registry against this configuration, as the settings list it. A signal
+/// that is not measured has the tier its model gives it.
 pub fn report(
     dependencies: &Dependencies,
     configuration: &Configuration,
     validation: Option<&Validation>,
     version: u32,
 ) -> SignalReport {
+    let given = dependencies.given();
     let current = validation.is_some_and(|v| v.reference_version == version && v.complete);
     SignalReport {
         configuration: configuration.id(),
@@ -289,7 +291,9 @@ pub fn report(
                     score: grade.map(|g| g.score),
                     lower_bound: grade.map(|g| g.lower_bound),
                     documents: grade.map_or(0, |g| g.documents),
-                    tier: grade.map(|g| g.tier),
+                    tier: grade
+                        .map(|g| g.tier)
+                        .or_else(|| given.get(signal.id).map(|c| c.tier)),
                 }
             })
             .collect(),
@@ -450,7 +454,7 @@ impl Validator<'_> {
             Ok(found)
         };
         let mut found = match signal.trial {
-            Trial::HeldOut(_) | Trial::HeldOutStatements(_) => Vec::new(),
+            Trial::HeldOut(_) | Trial::HeldOutStatements(_) | Trial::Given => Vec::new(),
             Trial::Labelled(set) => self
                 .labelled_texts(set)
                 .into_iter()
@@ -620,6 +624,7 @@ impl Validator<'_> {
         let (estimate, documents, chance) = match signal.trial {
             Trial::HeldOut(concept) => self.held_out(signal, concept, None)?,
             Trial::HeldOutStatements(kind) => self.held_out(signal, Concept::Doubt, Some(kind))?,
+            Trial::Given => anyhow::bail!("its model came with what it is worth"),
             Trial::Labelled(set) => {
                 let items = self.labelled(signal, set)?;
                 let estimate = pooled(&items)
@@ -1033,7 +1038,7 @@ impl Validator<'_> {
                 brief: Brief::default(),
             };
             let outcome = registry()
-                .filter(|s| s.applies(self.dependencies, &subject.brief))
+                .filter(|s| s.is_tried() && s.applies(self.dependencies, &subject.brief))
                 .try_for_each(|signal| {
                     let scores = self.scores(signal, &subject)?;
                     let own = values.entry(signal.id).or_default();

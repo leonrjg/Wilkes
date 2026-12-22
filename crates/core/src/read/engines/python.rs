@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use super::dispatch::readers_dir;
 use crate::models::hf_hub::is_model_cached;
 use crate::models::progress::ProgressTx;
+use crate::read::verify::StepFormat;
 use crate::read::worker::{submit, ReadTarget, WorkerReader};
 use crate::read::{
     unexpected, ReadOperation, ReadResult, Reader, ReaderCapability, ReaderEngine, ReaderOperation,
@@ -62,7 +63,8 @@ struct ModelInfo {
     attention: Attention,
     context_length: usize,
     size_bytes: u64,
-    /// Of the weight files alone.
+    /// Of the weight files alone, or of the weights as they are quantised on
+    /// loading.
     weight_bytes: u64,
     /// The full-precision model these are the weights of, for a quantised one.
     quantised_from: Option<&'static str>,
@@ -178,6 +180,101 @@ const MODELS: &[ModelInfo] = &[
     },
 ];
 
+struct VerifierInfo {
+    model: ModelInfo,
+    /// See [`crate::read::ReadRequest::quantise`].
+    quantise: Option<u8>,
+    format: StepFormat,
+}
+
+const FOVER: &str = "ryokamoi/Qwen-2.5-7B-FoVer-PRM-2026";
+
+/// The format of `src/prm/preprocessing.py` in `psunlpgroup/FoVer`, misspelling
+/// included: it is what the model was trained on. The question and the first
+/// step are ours. Without a step before it the first sentence of a text was
+/// doubted for standing first.
+const FOVER_FORMAT: StepFormat = StepFormat {
+    opening: "<|im_start|>system\n\
+You are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n\
+<|im_start|>user\n\
+** Problem **\n\
+Is every statement in this text true, and does each one follow from the ones before it?\n\n\
+** Task **\n\
+Your task is to evaluate the accuracy of each step in the provided solution to the above question. \
+For each step, respond with \"correct\" if the reasoning is logically valid and mathematically sound, \
+or if the step is a general statement or transition that does not contain reasoning. \
+Respond with \"incorrect\" if the step includes any errors or flawed logic.\n\n\
+** Sotluion **\n\
+The text begins here.<|im_end|>\n\
+<|im_start|>assistant\n\
+correct<|im_end|>\n\
+<|im_start|>user\n",
+    before_step: "<|im_start|>user\n",
+    after_step: "<|im_end|>\n<|im_start|>assistant\n",
+    filled: "correct<|im_end|>\n",
+    holds: "correct",
+    fails: "incorrect",
+    // Set on six texts after seeing how it did on them: at one in two, about
+    // half of what it doubted was sound.
+    doubted_below: 0.2,
+};
+
+/// Models that judge a text step by step, see [`crate::read::verify`]. Listed
+/// apart from the readers: they are trained away from reading as a person does.
+const VERIFIERS: &[VerifierInfo] = &[
+    VerifierInfo {
+        model: ModelInfo {
+            engine: ReaderEngine::Mlx,
+            model_id: FOVER,
+            display_name: "FoVer 7B, 8-bit",
+            description: "Finds the sentence where reasoning goes wrong",
+            layers: 28,
+            attention: Attention::Unread,
+            context_length: 32_768,
+            size_bytes: 15_247_886_486,
+            weight_bytes: 8_091_905_024,
+            quantised_from: None,
+            is_recommended: false,
+        },
+        // Published at full precision only. At 4 bits it lost a sound doubt
+        // and gained two unsound ones on the same six texts.
+        quantise: Some(8),
+        format: FOVER_FORMAT,
+    },
+    VerifierInfo {
+        model: ModelInfo {
+            engine: ReaderEngine::Transformers,
+            model_id: FOVER,
+            display_name: "FoVer 7B",
+            description: "Finds the sentence where reasoning goes wrong",
+            layers: 28,
+            attention: Attention::Every,
+            context_length: 32_768,
+            size_bytes: 15_247_886_486,
+            weight_bytes: 15_231_271_864,
+            quantised_from: None,
+            is_recommended: false,
+        },
+        quantise: None,
+        format: FOVER_FORMAT,
+    },
+];
+
+pub(super) fn step_format(model_id: &str) -> Option<&'static StepFormat> {
+    VERIFIERS
+        .iter()
+        .find(|verifier| verifier.model.model_id == model_id)
+        .map(|verifier| &verifier.format)
+}
+
+/// What `model_id` is quantised to as `engine` loads it.
+fn quantised_to(engine: ReaderEngine, model_id: &str) -> Option<u8> {
+    VERIFIERS
+        .iter()
+        .find(|v| v.model.engine == engine && v.model.model_id == model_id)
+        .and_then(|verifier| verifier.quantise)
+}
+
 impl ModelInfo {
     fn attention_layers(&self) -> Vec<usize> {
         match self.attention {
@@ -202,6 +299,9 @@ pub(super) fn full_precision(model_id: &str) -> &str {
 #[derive(Debug, Serialize, Deserialize)]
 struct Installed {
     model_id: String,
+    /// Absent in records from before one model could be on two engines.
+    #[serde(default)]
+    engine: Option<ReaderEngine>,
     requested_device: String,
     report: ReaderReport,
     needs: Option<EnvNeeds>,
@@ -211,8 +311,15 @@ fn record_path(paths: &WorkerPaths, model_id: &str) -> PathBuf {
     readers_dir(&paths.data_dir).join(format!("{}.json", model_id.replace('/', "--")))
 }
 
-fn recorded(paths: &WorkerPaths, model_id: &str) -> anyhow::Result<Option<Installed>> {
-    crate::read::store::read_json(&record_path(paths, model_id))
+/// What is recorded of `model_id` on `engine`: the other one loads it at
+/// another precision, and what it measured is not true here.
+fn recorded(
+    paths: &WorkerPaths,
+    engine: ReaderEngine,
+    model_id: &str,
+) -> anyhow::Result<Option<Installed>> {
+    let found: Option<Installed> = crate::read::store::read_json(&record_path(paths, model_id))?;
+    Ok(found.filter(|record| record.engine.is_none_or(|e| e == engine)))
 }
 
 /// The commit a load of `model_id` would use, if the cache has one.
@@ -230,12 +337,26 @@ pub(super) fn list_models(
     engine: ReaderEngine,
     paths: &WorkerPaths,
 ) -> anyhow::Result<Vec<ReaderCapability>> {
+    list(engine, paths, MODELS.iter())
+}
+
+pub(super) fn list_verifiers(
+    engine: ReaderEngine,
+    paths: &WorkerPaths,
+) -> anyhow::Result<Vec<ReaderCapability>> {
+    list(engine, paths, VERIFIERS.iter().map(|verifier| &verifier.model))
+}
+
+fn list(
+    engine: ReaderEngine,
+    paths: &WorkerPaths,
+    models: impl Iterator<Item = &'static ModelInfo>,
+) -> anyhow::Result<Vec<ReaderCapability>> {
     let cache = paths.hub_cache();
-    MODELS
-        .iter()
+    models
         .filter(|info| info.engine == engine)
         .map(|info| {
-            let measured = recorded(paths, info.model_id)?.map(|r| r.report.resident_bytes);
+            let measured = recorded(paths, engine, info.model_id)?.map(|r| r.report.resident_bytes);
             Ok(ReaderCapability {
                 engine,
                 model_id: info.model_id.to_string(),
@@ -269,7 +390,7 @@ pub(super) async fn attach(
     };
     let paths = manager.paths().clone();
     let current = cached_revision(&paths, model_id);
-    let known = recorded(&paths, model_id)?.filter(|record| {
+    let known = recorded(&paths, engine, model_id)?.filter(|record| {
         record.requested_device == device && current.as_deref() == Some(&record.report.revision)
     });
     let installed = match known {
@@ -283,6 +404,7 @@ pub(super) async fn attach(
             model_id: model_id.to_string(),
             device,
             python_env: installed.needs,
+            quantise: quantised_to(engine, model_id),
         },
         installed.report,
     )))
@@ -301,6 +423,7 @@ async fn install(
             model_id: model_id.to_string(),
             device: device.to_string(),
             python_env,
+            quantise: quantised_to(engine, model_id),
         };
         // Nothing withdraws an install: what ends one early is the worker
         // being killed, which the read reports.
@@ -321,6 +444,7 @@ async fn install(
     let (report, needs) = settle_model_env(manager, model_id, packages(engine), probe).await?;
     let installed = Installed {
         model_id: model_id.to_string(),
+        engine: Some(engine),
         requested_device: device.to_string(),
         report,
         needs,
@@ -383,6 +507,28 @@ mod tests {
             .iter()
             .all(|m| !m.operations.contains(&ReaderOperation::Attention)
                 && m.attention_layers.is_empty()));
+    }
+
+    #[test]
+    fn a_verifier_is_listed_apart_and_has_one_format_on_every_engine() {
+        let dir = tempdir().unwrap();
+        let paths = paths(dir.path());
+        for engine in [ReaderEngine::Transformers, ReaderEngine::Mlx] {
+            let readers = list_models(engine, &paths).unwrap();
+            let verifiers = list_verifiers(engine, &paths).unwrap();
+            assert!(!verifiers.is_empty());
+            for verifier in &verifiers {
+                assert!(readers.iter().all(|r| r.model_id != verifier.model_id));
+                assert!(verifier.resident_bytes <= verifier.size_bytes);
+                let format = step_format(&verifier.model_id).unwrap();
+                assert!((0.0..1.0).contains(&format.doubted_below));
+                assert!(VERIFIERS
+                    .iter()
+                    .filter(|v| v.model.model_id == verifier.model_id)
+                    .all(|v| v.format == *format));
+            }
+            assert!(readers.iter().all(|r| step_format(&r.model_id).is_none()));
+        }
     }
 
     /// A stand-in `uv` whose Python answers reads the way the worker does, and
@@ -495,7 +641,9 @@ esac
             .await
             .unwrap();
         }
-        let record = recorded(&paths, "org/reader").unwrap().unwrap();
+        let record = recorded(&paths, ReaderEngine::Mlx, "org/reader")
+            .unwrap()
+            .unwrap();
         assert_eq!(record.requested_device, "auto");
         let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
         assert_eq!(asked.lines().count(), 1);

@@ -147,6 +147,9 @@ export default function LovmSignals({ report }: { report: SignalReport }) {
                   <p className="text-[var(--text-muted)]">Needs {signal.missing.join(", ")}</p>
                 )}
                 {signal.score !== null && <p className="text-[var(--text-muted)]">{scoreLabel(signal)}</p>}
+                {signal.score === null && signal.tier !== null && (
+                  <p className="text-[var(--text-muted)]">Not measured here: marks what its own model is sure enough of</p>
+                )}
                 <p className="selectable text-[var(--text-dim)]">
                   {signal.id} · per {signal.unit} · {CADENCES[signal.cadence]}
                 </p>

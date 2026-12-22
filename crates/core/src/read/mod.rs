@@ -9,6 +9,7 @@
 pub mod dictionaries;
 pub mod engines;
 pub(crate) mod store;
+pub mod verify;
 pub mod worker;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -113,6 +114,10 @@ pub struct ReaderCatalogue {
     pub memory_bytes: u64,
     /// The models of every one of those engines.
     pub models: Vec<ReaderCapability>,
+    /// The models that judge a text step by step, see [`verify`]. None from a
+    /// host whose Wilkes is older than they are.
+    #[serde(default)]
+    pub verifiers: Vec<ReaderCapability>,
     /// The feature dictionaries whose files are there, by catalogue id.
     pub dictionaries: Vec<String>,
 }
@@ -211,6 +216,14 @@ pub struct ContinuationItem {
     pub candidates: Vec<String>,
 }
 
+/// A text, and the places in it where an answer is read off: each a number of
+/// code points, between two tokens, in order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JudgedText {
+    pub text: String,
+    pub places: Vec<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpannedText {
     pub text: String,
@@ -290,6 +303,12 @@ pub enum ReadOperation {
     Continuations {
         items: Vec<ContinuationItem>,
     },
+    /// How much likelier the first answer is than the second at each place of
+    /// each text. The texts are read as they stand, in the model's own format.
+    Judgements {
+        items: Vec<JudgedText>,
+        answers: (String, String),
+    },
     /// The likeliest continuation of each context, up to `tokens` of them or
     /// the end of a line.
     Expectations {
@@ -350,9 +369,9 @@ impl ReadOperation {
     pub fn requires(&self) -> Option<ReaderOperation> {
         match self {
             ReadOperation::Capability | ReadOperation::DictionaryInstall { .. } => None,
-            ReadOperation::TokenLogprobs { .. } | ReadOperation::Expectations { .. } => {
-                Some(ReaderOperation::TokenLogprobs)
-            }
+            ReadOperation::TokenLogprobs { .. }
+            | ReadOperation::Expectations { .. }
+            | ReadOperation::Judgements { .. } => Some(ReaderOperation::TokenLogprobs),
             ReadOperation::Continuations { .. } => Some(ReaderOperation::Continuations),
             ReadOperation::HiddenStates { .. }
             | ReadOperation::Measure { .. }
@@ -371,6 +390,10 @@ impl ReadOperation {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReadRequest {
     pub id: u64,
+    /// Bits to take the weights down to as they are loaded, for a model that
+    /// is not published at the precision it is read at here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantise: Option<u8>,
     #[serde(flatten)]
     pub operation: ReadOperation,
 }
@@ -382,6 +405,7 @@ impl ReadRequest {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
+            quantise: None,
             operation,
         }
     }
@@ -418,6 +442,13 @@ impl ReadRequest {
                     context: format!("<{} context(s)>", items.len()),
                     candidates: Vec::new(),
                 }],
+            },
+            ReadOperation::Judgements { items, answers } => ReadOperation::Judgements {
+                items: vec![JudgedText {
+                    text: format!("<{} text(s)>", items.len()),
+                    places: Vec::new(),
+                }],
+                answers: answers.clone(),
             },
             ReadOperation::Expectations { contexts, tokens } => ReadOperation::Expectations {
                 contexts: vec![format!("<{} context(s)>", contexts.len())],
@@ -495,6 +526,7 @@ impl ReadRequest {
         };
         Self {
             id: self.id,
+            quantise: self.quantise,
             operation,
         }
     }
@@ -561,6 +593,10 @@ pub enum ReadResult {
     /// Per item, per candidate.
     Continuations {
         items: Vec<Vec<ScoredContinuation>>,
+    },
+    /// Per text, per place, in log-odds.
+    Judgements {
+        items: Vec<Vec<f64>>,
     },
     /// Per context: nothing for one the reader would rather end there.
     Expectations {
@@ -684,6 +720,30 @@ pub trait Reader: Send + Sync {
                 anyhow::ensure!(
                     items.iter().map(Vec::len).eq(expected.iter().copied()),
                     "The reader did not score every continuation"
+                );
+                Ok(items)
+            }
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Per text and place: how much likelier `answers.0` is there than
+    /// `answers.1`, in log-odds.
+    fn judgements(
+        &self,
+        items: Vec<JudgedText>,
+        answers: (String, String),
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<Vec<Vec<f64>>> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let expected: Vec<usize> = items.iter().map(|item| item.places.len()).collect();
+        match self.perform(ReadOperation::Judgements { items, answers }, cancel)? {
+            ReadResult::Judgements { items } => {
+                anyhow::ensure!(
+                    items.iter().map(Vec::len).eq(expected.iter().copied()),
+                    "The reader did not judge every place"
                 );
                 Ok(items)
             }
@@ -909,6 +969,7 @@ mod tests {
     fn requests_cross_as_the_worker_reads_them() {
         let request = ReadRequest {
             id: 7,
+            quantise: None,
             operation: ReadOperation::Measure {
                 items: vec![SpannedText {
                     text: "the ice".into(),
@@ -934,7 +995,24 @@ mod tests {
         let dictionary = &json["bindings"][0]["dictionary"];
         assert_eq!(dictionary["files"]["3"], "layer3.sae.pt");
         assert_eq!(dictionary["layout"], "qwen_topk");
+        assert!(json.get("quantise").is_none());
         assert_eq!(serde_json::from_value::<ReadRequest>(json).unwrap(), request);
+
+        let judged = ReadRequest {
+            id: 8,
+            quantise: Some(8),
+            operation: ReadOperation::Judgements {
+                items: vec![JudgedText {
+                    text: "the ice".into(),
+                    places: vec![3, 7],
+                }],
+                answers: ("no".into(), "yes".into()),
+            },
+        };
+        let json = serde_json::to_value(&judged).unwrap();
+        assert_eq!((&json["op"], &json["quantise"]), (&"judgements".into(), &8.into()));
+        assert_eq!(json["items"][0]["places"], serde_json::json!([3, 7]));
+        assert_eq!(json["answers"], serde_json::json!(["no", "yes"]));
     }
 
     #[test]

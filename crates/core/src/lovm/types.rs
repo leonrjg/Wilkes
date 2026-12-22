@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::read::engines::remote::ReaderAddress;
 use crate::types::SelectedEmbedder;
 
 /// `[start, end)` in Unicode code points into the text of one revision.
@@ -59,6 +60,9 @@ pub struct LovmSettings {
     /// The second embedder slot: the model voice is measured with. Separate
     /// from the semantic index, which never sees its vectors.
     pub style_embedder: Option<SelectedEmbedder>,
+    /// The second reader slot: the model that judges a draft step by step. It
+    /// loads beside the reader, so it runs on the same engine.
+    pub verifier: Option<ReaderAddress>,
     /// The feature dictionary in use, by catalogue id.
     pub dictionary: Option<String>,
     /// The writer's earlier documents.
@@ -121,6 +125,7 @@ pub enum EventKind {
     ToneMismatch,
     VoiceShift,
     Doubt,
+    Unsound,
     UncoveredClaim,
     UnusedNote,
     MissedOutline,
@@ -152,6 +157,7 @@ pub enum Badge {
     ToneMismatch,
     VoiceShift,
     HangingClaim,
+    Unsound,
     Great,
     Brilliant,
     TurningPoint,
@@ -170,6 +176,7 @@ pub enum Source {
     Attention,
     Attribution,
     Generator,
+    Verifier,
 }
 
 /// One signal's part in an event.
@@ -390,6 +397,7 @@ pub struct LovmStatus {
     pub embedder: bool,
     pub style_embedder: bool,
     pub generator: bool,
+    pub verifier: bool,
 }
 
 /// How a signal is scored in validation.
@@ -411,6 +419,8 @@ pub struct SignalStatus {
     /// What it needs and this configuration lacks, worded for a person.
     pub missing: Vec<String>,
     pub metric: Metric,
+    /// `None` for one that was not measured, and for one that is not measured
+    /// here because its model came with what it is worth: that has a tier.
     pub score: Option<f64>,
     pub lower_bound: Option<f64>,
     pub documents: usize,

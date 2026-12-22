@@ -2,7 +2,7 @@
 
 import traceback
 from functools import lru_cache
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -20,9 +20,12 @@ from .protocol import (
 from .reading import Cancelled, Reader, cancel_token, load_reader, span_tokens
 
 
-@lru_cache(maxsize=1)
-def get_reader(engine: str, model_id: str, device: str, ignore_repo_code: bool) -> Reader:
-    return load_reader(engine, model_id, device, ignore_repo_code)
+#: The reader, and the verifier beside it: a draft is put to one after the other.
+@lru_cache(maxsize=2)
+def get_reader(
+    engine: str, model_id: str, device: str, ignore_repo_code: bool, quantise: Optional[int]
+) -> Reader:
+    return load_reader(engine, model_id, device, ignore_repo_code, quantise)
 
 
 def read(request: WorkerRequest) -> None:
@@ -36,6 +39,7 @@ def read(request: WorkerRequest) -> None:
             reader = get_reader(
                 request["engine"]["Read"], request["model"],
                 request.get("device", "auto"), request["ignore_repo_code"],
+                operation.get("quantise"),
             )
             result = OPERATIONS[operation["op"]](reader, operation)
     except Cancelled:
@@ -66,6 +70,13 @@ def continuations(reader: Reader, request: ReadRequest) -> dict:
     return {
         "kind": "continuations",
         "items": reader.continuations(request["items"]),
+    }
+
+
+def judgements(reader: Reader, request: ReadRequest) -> dict:
+    return {
+        "kind": "judgements",
+        "items": reader.judgements(request["items"], request["answers"]),
     }
 
 
@@ -227,6 +238,7 @@ OPERATIONS = {
     "capability": capability,
     "token_logprobs": token_logprobs,
     "continuations": continuations,
+    "judgements": judgements,
     "expectations": expectations,
     "hidden_states": hidden_states,
     "attention": attention,

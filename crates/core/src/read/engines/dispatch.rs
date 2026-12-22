@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::models::progress::ProgressTx;
 use crate::read::dictionaries::DICTIONARIES;
+use crate::read::verify::StepFormat;
 use crate::read::{Reader, ReaderCapability, ReaderCatalogue, ReaderEngine};
 use crate::remote::{RemoteHost, RemoteSeal};
 use crate::worker::manager::{WorkerManager, WorkerPaths};
@@ -42,14 +43,20 @@ pub async fn catalogue(location: &ReadingLocation) -> anyhow::Result<ReaderCatal
 
 fn local_catalogue(paths: &WorkerPaths) -> anyhow::Result<ReaderCatalogue> {
     let engines = ReaderEngine::supported();
-    let models: Vec<Vec<ReaderCapability>> = engines
-        .iter()
-        .map(|engine| super::python::list_models(*engine, paths))
-        .collect::<anyhow::Result<_>>()?;
+    let listed = |list: fn(ReaderEngine, &WorkerPaths) -> anyhow::Result<Vec<ReaderCapability>>| {
+        let of_each: Vec<Vec<ReaderCapability>> = engines
+            .iter()
+            .map(|engine| list(*engine, paths))
+            .collect::<anyhow::Result<_>>()?;
+        anyhow::Ok(of_each.into_iter().flatten().collect())
+    };
+    let models = listed(super::python::list_models)?;
+    let verifiers = listed(super::python::list_verifiers)?;
     Ok(ReaderCatalogue {
         engines,
         memory_bytes: crate::memory::total_bytes()?,
-        models: models.into_iter().flatten().collect(),
+        models,
+        verifiers,
         dictionaries: DICTIONARIES
             .iter()
             .filter(|dictionary| dictionary.is_installed(paths))
@@ -100,6 +107,11 @@ pub fn uninstall(engine: ReaderEngine, model_id: &str, paths: &WorkerPaths) -> a
 /// a dictionary names when it says which reader it was trained on.
 pub fn full_precision(model_id: &str) -> &str {
     super::python::full_precision(model_id)
+}
+
+/// How `model_id` is asked to judge the steps of a text, if it can be.
+pub fn step_format(model_id: &str) -> Option<&'static StepFormat> {
+    super::python::step_format(model_id)
 }
 
 /// Where per-reader records live, under the installation's data directory.
