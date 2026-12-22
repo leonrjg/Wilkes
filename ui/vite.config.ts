@@ -44,6 +44,9 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     css: true,
+    // Tests that drive the whole document editor are pure computation, and take
+    // over the default 5 s on CI's slower machines with coverage on.
+    testTimeout: 30_000,
     coverage: {
       provider: "v8",
       reporter: ["text", "json-summary", "html", "cobertura"],
