@@ -299,7 +299,7 @@ export default function SearchBar({
 
         <div
           data-tauri-drag-region={controls ? "false" : undefined}
-          className="@container flex h-7 min-w-[min(20rem,40vw)] max-w-[52rem] flex-1 items-center gap-0.5 rounded-md border border-[var(--border-main)] bg-[var(--bg-input)] pr-[3px] transition-colors focus-within:border-[var(--accent-blue)]"
+          className={`@container flex h-7 min-w-[min(20rem,40vw)] flex-1 items-center gap-0.5 rounded-md border border-[var(--border-main)] bg-[var(--bg-input)] pr-[3px] transition-colors focus-within:border-[var(--accent-blue)] ${controls ? "max-w-[52rem]" : ""}`}
         >
           <Search size={14} aria-hidden="true" className="ml-2 shrink-0 text-[var(--text-dim)]" />
           <div className="relative min-w-0 max-w-full flex-shrink overflow-hidden">
@@ -444,10 +444,11 @@ export default function SearchBar({
           </div>
         </div>
 
-        {/* At the far end, past whatever the field at its widest leaves over.
-            The gap is never nothing: with the sidebar closed it is what there
-            is to move the window by. */}
-        <div className="ml-auto shrink-0 pl-4">{settingsSlot}</div>
+        {/* Where this row is the window's title bar, the field stops growing at
+            some width and what it leaves over is there to move the window by.
+            The gap is never nothing: with the sidebar closed it is all there
+            is. Anywhere else the field takes the whole row. */}
+        <div className={`ml-auto shrink-0 ${controls ? "pl-4" : ""}`}>{settingsSlot}</div>
       </div>
 
       <div id="source-row" className={sourceHidden ? "hidden" : "flex flex-wrap items-center gap-2 px-2 pb-2"}>

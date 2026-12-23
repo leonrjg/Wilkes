@@ -35,6 +35,17 @@ fn test_status_default() {
 }
 
 #[test]
+fn test_read_status_from_path_tells_no_index_from_an_unreadable_one() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(SemanticIndex::read_status_from_path(dir.path())
+        .unwrap()
+        .is_none());
+
+    std::fs::write(db_path(dir.path()), "not a database, but there").unwrap();
+    assert!(SemanticIndex::read_status_from_path(dir.path()).is_err());
+}
+
+#[test]
 fn test_read_status_from_path() {
     let dir = tempfile::tempdir().unwrap();
     let conn = Connection::open(db_path(dir.path())).unwrap();
@@ -67,7 +78,9 @@ fn test_read_status_from_path() {
     .unwrap();
     drop(conn);
 
-    let status = SemanticIndex::read_status_from_path(dir.path()).unwrap();
+    let status = SemanticIndex::read_status_from_path(dir.path())
+        .unwrap()
+        .unwrap();
     assert_eq!(status.model_id, "m1");
     assert_eq!(status.dimension, 512);
 }
@@ -116,7 +129,9 @@ fn test_read_status_from_path_retries_locked_db() {
 
     std::thread::sleep(Duration::from_millis(50));
 
-    let status = SemanticIndex::read_status_from_path(dir.path()).unwrap();
+    let status = SemanticIndex::read_status_from_path(dir.path())
+        .unwrap()
+        .unwrap();
     assert_eq!(status.model_id, "m1");
 
     lock_handle.join().unwrap();

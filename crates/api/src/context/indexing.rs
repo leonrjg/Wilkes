@@ -486,13 +486,13 @@ impl AppContext {
         root: &Path,
         selected: &SelectedEmbedder,
     ) -> Result<(), String> {
-        if !self.data_dir.join("semantic_index.db").exists() {
-            return Ok(());
-        }
-        let status =
+        let Some(status) =
             crate::commands::embed::get_index_status(&self.data_dir, Some(root.to_path_buf()))
                 .await
-                .map_err(|e| format!("{e:#}"))?;
+                .map_err(|e| format!("{e:#}"))?
+        else {
+            return Ok(());
+        };
         if status.engine != selected.engine
             || status.model_id != selected.model.model_id()
             || status.dimension != selected.dimension
@@ -1329,7 +1329,11 @@ impl AppContext {
         }
         Ok(())
     }
-    pub async fn get_index_status(&self, root: Option<PathBuf>) -> anyhow::Result<IndexStatus> {
+    /// `None` when nothing has been indexed yet.
+    pub async fn get_index_status(
+        &self,
+        root: Option<PathBuf>,
+    ) -> anyhow::Result<Option<IndexStatus>> {
         crate::commands::embed::get_index_status(&self.data_dir, root).await
     }
     /// How much of each of `roots` the semantic index covers.

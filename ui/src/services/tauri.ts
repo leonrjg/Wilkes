@@ -772,8 +772,8 @@ export class TauriSearchApi implements SearchApi {
     return invoke("cancel_embed");
   }
 
-  async getIndexStatus(root?: string): Promise<IndexStatus> {
-    return invoke<IndexStatus>("get_index_status", { root: root ?? null });
+  async getIndexStatus(root?: string): Promise<IndexStatus | null> {
+    return invoke<IndexStatus | null>("get_index_status", { root: root ?? null });
   }
 
   async indexCoverage(roots: string[]): Promise<RootCoverage[]> {

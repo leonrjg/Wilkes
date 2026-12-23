@@ -233,7 +233,7 @@ async fn test_worker_status_timeout_and_delete_index_wrapper() {
     let index_path = data_dir.join("semantic_index.db");
     assert!(index_path.exists());
 
-    let status = ctx.get_index_status(None).await.unwrap();
+    let status = ctx.get_index_status(None).await.unwrap().unwrap();
     assert_eq!(status.model_id, "test-model");
 
     ctx.delete_index(None).await.unwrap();

@@ -74,6 +74,9 @@ describe("SearchBar", () => {
     const row = screen.getByTestId("title-row");
     expect(row).not.toHaveAttribute("data-tauri-drag-region");
     expect(row.style.height).toBe("");
+    const field = screen.getByPlaceholderText("Search…").parentElement!.parentElement!;
+    // Nothing to move there, so the field takes the whole row.
+    expect(field.className).not.toMatch(/max-w-/);
 
     act(() => useWindowControlsStore.setState({ controls: { width: 86, height: 38 } }));
     // As tall as the controls ask for, which is what puts them in its middle.
@@ -81,8 +84,9 @@ describe("SearchBar", () => {
     // All of it moves the window, but for the field: its empty space is
     // somewhere to click to type.
     expect(row).toHaveAttribute("data-tauri-drag-region", "deep");
-    const field = screen.getByPlaceholderText("Search…").parentElement!.parentElement!;
     expect(field).toHaveAttribute("data-tauri-drag-region", "false");
+    // It stops growing, to leave some of the row to move the window by.
+    expect(field.className).toMatch(/max-w-/);
   });
 
   it("updates pattern and triggers search after debounce", async () => {

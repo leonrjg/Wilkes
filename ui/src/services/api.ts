@@ -596,7 +596,8 @@ export interface SearchApi {
    *  `indexCoverage` counts as missing — and nothing else. */
   indexMissingDocuments(root: string, selected: SelectedEmbedder): Promise<void>;
   cancelEmbed(): Promise<void>;
-  getIndexStatus(root?: string): Promise<IndexStatus>;
+  /** Null when nothing has been indexed yet. */
+  getIndexStatus(root?: string): Promise<IndexStatus | null>;
   /** How much of each root the index covers, so the interface can say which
    *  roots are indexed without starting a build to find out. */
   indexCoverage(roots: string[]): Promise<RootCoverage[]>;

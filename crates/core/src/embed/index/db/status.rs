@@ -114,17 +114,22 @@ impl SemanticIndex {
     }
     /// Read index status directly from the DB file without opening a full SemanticIndex.
     /// Does not validate model_id/dimension against any embedder.
-    pub fn read_status_from_path(data_dir: &Path) -> anyhow::Result<IndexStatus> {
+    ///
+    /// `None` when nothing has been indexed yet, which is how every library
+    /// starts. An error is an index that is there and cannot be read.
+    pub fn read_status_from_path(data_dir: &Path) -> anyhow::Result<Option<IndexStatus>> {
         Self::read_status_from_path_for_root(data_dir, None)
     }
     pub fn read_status_from_path_for_root(
         data_dir: &Path,
         root: Option<&Path>,
-    ) -> anyhow::Result<IndexStatus> {
+    ) -> anyhow::Result<Option<IndexStatus>> {
         load_sqlite_vec();
         recover_interrupted_index_replacement(data_dir)?;
         let path = db_path(data_dir);
-        anyhow::ensure!(path.exists(), "No semantic index found");
+        if !path.exists() {
+            return Ok(None);
+        }
         let conn = Connection::open(&path)
             .with_context(|| format!("Failed to open index at {}", path.display()))?;
         configure_connection(&conn, &path)?;
@@ -290,7 +295,7 @@ impl SemanticIndex {
             (indexed_files, total_chunks)
         };
 
-        Ok(IndexStatus {
+        Ok(Some(IndexStatus {
             indexed_files,
             total_chunks,
             built_at,
@@ -300,7 +305,7 @@ impl SemanticIndex {
             dimension,
             root_path,
             db_size_bytes,
-        })
+        }))
     }
     /// Delete the index from disk. Consumes `self` so it cannot be used after deletion.
     pub fn delete(self, data_dir: &Path) -> anyhow::Result<()> {

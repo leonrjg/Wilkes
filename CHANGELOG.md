@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- In a browser, the search bar takes the full width of its row in a wide window.
+- A library that has not been indexed yet no longer logs "getIndexStatus failed: 500" on every visit. `GET /api/embed/status` answers `null` for it, and an error only for an index that cannot be read.
+
 ## 1.0.9 - 2026-12-22
 
 Released as a container image only; the desktop apps stay at 1.0.1.

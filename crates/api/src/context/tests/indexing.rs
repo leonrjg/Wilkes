@@ -1128,8 +1128,8 @@ async fn test_get_index_status() {
         emitter,
     );
 
-    let res = ctx.get_index_status(None).await;
-    assert!(res.is_err()); // No index exists
+    let status = ctx.get_index_status(None).await.unwrap();
+    assert!(status.is_none());
 }
 
 #[tokio::test]
@@ -1315,8 +1315,8 @@ async fn test_get_index_status_not_found() {
         }),
     );
 
-    let res = ctx.get_index_status(None).await;
-    assert!(res.is_err());
+    let status = ctx.get_index_status(None).await.unwrap();
+    assert!(status.is_none());
 }
 
 #[tokio::test]

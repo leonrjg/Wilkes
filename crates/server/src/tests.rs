@@ -1281,8 +1281,17 @@ async fn test_more_server_handlers() {
     // test set_worker_timeout_handler
     let _ = set_worker_timeout_handler(State(state.clone()), Json(TimeoutBody { secs: 10 })).await;
 
-    // test get_index_status_handler (will fail but covers the handler)
-    let _ = get_index_status_handler(State(state.clone()), Query(RootQuery { root: None })).await;
+    // A library nobody has indexed is an answer, not a server error.
+    let response = get_index_status_handler(State(state.clone()), Query(RootQuery { root: None }))
+        .await
+        .map_err(|(status, _)| status)
+        .unwrap()
+        .into_response();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"null");
 
     // test cancel_embed_handler
     let _ = cancel_embed_handler(State(state.clone())).await;

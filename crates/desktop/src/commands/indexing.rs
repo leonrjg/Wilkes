@@ -104,7 +104,7 @@ pub(crate) async fn cancel_embed_for_ctx(ctx: Arc<AppContext>) -> Result<(), Str
 pub(crate) async fn get_index_status_for_ctx(
     ctx: Arc<AppContext>,
     root: Option<String>,
-) -> Result<IndexStatus, String> {
+) -> Result<Option<IndexStatus>, String> {
     ctx.get_index_status(root.map(Into::into))
         .await
         .map_err(|e| e.to_string())
@@ -233,7 +233,7 @@ pub(crate) async fn cancel_embed(window: tauri::Window) -> Result<(), String> {
 pub(crate) async fn get_index_status(
     root: Option<String>,
     window: tauri::Window,
-) -> Result<IndexStatus, String> {
+) -> Result<Option<IndexStatus>, String> {
     get_index_status_for_ctx(window_context(&window), root).await
 }
 

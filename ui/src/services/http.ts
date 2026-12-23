@@ -824,11 +824,11 @@ export class HttpSearchApi implements SearchApi {
     if (!res.ok && res.status !== 204) throw new Error(`cancelEmbed failed: ${res.status}`);
   }
 
-  async getIndexStatus(root?: string): Promise<IndexStatus> {
+  async getIndexStatus(root?: string): Promise<IndexStatus | null> {
     const query = root ? `?root=${encodeURIComponent(root)}` : "";
     const res = await fetch(`/api/embed/status${query}`);
     if (!res.ok) throw new Error(`getIndexStatus failed: ${res.status}`);
-    return res.json() as Promise<IndexStatus>;
+    return res.json() as Promise<IndexStatus | null>;
   }
 
   async indexCoverage(roots: string[]): Promise<RootCoverage[]> {

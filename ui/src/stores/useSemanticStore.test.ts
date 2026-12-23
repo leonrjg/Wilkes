@@ -100,10 +100,14 @@ describe("useSemanticStore", () => {
     });
 
     it("does not walk any directory when no index exists to cover them", async () => {
-      (api.getIndexStatus as any).mockRejectedValue(new Error("No semantic index found"));
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      (api.getIndexStatus as any).mockResolvedValue(null);
 
       await useSemanticStore.getState().refreshCoverage(["/a"]);
 
+      // Nothing indexed yet is where every library starts, not a failure.
+      expect(logged).not.toHaveBeenCalled();
+      logged.mockRestore();
       expect(api.indexCoverage).not.toHaveBeenCalled();
       expect(useSemanticStore.getState().coverage).toEqual({});
     });

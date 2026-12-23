@@ -150,7 +150,7 @@ export const useSemanticStore = create<SemanticStore>((set, get) => ({
     const { preferSemantic, semantic } = useSettingsStore.getState();
     if (!preferSemantic || !semantic) return 0;
     const status = await api.getIndexStatus(root);
-    if (!isUsableSemanticIndex(status, root)) return 0;
+    if (!status || !isUsableSemanticIndex(status, root)) return 0;
     if (status.engine !== semantic.selected.engine || status.model_id !== semantic.selected.model) {
       return 0;
     }

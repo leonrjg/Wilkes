@@ -167,11 +167,12 @@ pub async fn search_custom_models(
     .await?
 }
 
-/// Read index status from disk without opening the full index.
+/// Read index status from disk without opening the full index. `None` when
+/// nothing has been indexed yet.
 pub async fn get_index_status(
     data_dir: &Path,
     root: Option<PathBuf>,
-) -> anyhow::Result<IndexStatus> {
+) -> anyhow::Result<Option<IndexStatus>> {
     let data_dir = data_dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
         SemanticIndex::read_status_from_path_for_root(&data_dir, root.as_deref())
@@ -295,8 +296,8 @@ mod tests {
     #[tokio::test]
     async fn test_get_index_status_missing() {
         let dir = tempdir().unwrap();
-        let res = get_index_status(dir.path(), None).await;
-        assert!(res.is_err());
+        let status = get_index_status(dir.path(), None).await.unwrap();
+        assert!(status.is_none());
     }
 
     #[tokio::test]

@@ -104,9 +104,12 @@ impl AppContext {
         })
         .await
         {
-            Ok(Ok(status)) => Some(status),
-            Ok(Err(err)) => {
-                info!("restore_state: no index DB ({err:#}), nothing to restore");
+            Ok(Ok(Some(status))) => Some(status),
+            Ok(outcome) => {
+                match outcome {
+                    Err(err) => error!("restore_state: the index cannot be read: {err:#}"),
+                    _ => info!("restore_state: no index DB, nothing to restore"),
+                }
                 if Self::restore_state_needs_reset(settings, None) {
                     self.clear_restore_state_settings().await;
                 }

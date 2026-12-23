@@ -167,8 +167,8 @@ async fn test_delete_index_for_ctx_removes_db() {
 #[tokio::test]
 async fn test_get_index_status_for_ctx_missing() {
     let (_dir, ctx) = test_ctx();
-    let result = get_index_status_for_ctx(ctx, None).await;
-    assert!(result.is_err());
+    let status = get_index_status_for_ctx(ctx, None).await.unwrap();
+    assert!(status.is_none());
 }
 
 #[tokio::test]
