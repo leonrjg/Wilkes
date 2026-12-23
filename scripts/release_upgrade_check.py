@@ -86,7 +86,10 @@ def build(sha: str, cache: Path) -> Path:
     subprocess.run(["tar", "-xmf", str(archive), "-C", str(source)], check=True)
     archive.unlink()
     command = ["cargo", "build", "--release", "--locked"] + [arg for name in BINARIES for arg in ("--bin", name)]
-    if subprocess.run(command, cwd=source, env={**os.environ, "CARGO_TARGET_DIR": str(target)}).returncode:
+    env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
+    if WINDOWS:  # The C runtime the release is built with (.github/workflows/build.yml).
+        env.update(CFLAGS="/MD", CXXFLAGS="/MD")
+    if subprocess.run(command, cwd=source, env=env).returncode:
         raise CheckFailed(f"{sha[:7]} did not build")
     out.mkdir(parents=True, exist_ok=True)
     for name in names:
@@ -642,6 +645,7 @@ def main() -> int:
     parser.add_argument("--cache", type=Path, default=default_cache(), help="where builds and reports are kept")
     parser.add_argument("--keep", action="store_true", help="keep the data folder of the run")
     args = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")  # A Windows console's own encoding lacks some of the report.
     try:
         if args.state and not MACOS:
             raise CheckFailed("--state needs macOS, where the servers can be kept from writing to the real library")

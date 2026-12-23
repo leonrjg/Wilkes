@@ -157,6 +157,15 @@ only reads: the servers can write only to the run's own folder and reach no netw
 The report then leaves values out. Give the folder's own version as `--old` if it is
 not the last release. macOS only.
 
+On Windows, run the script itself in a clone, in place or over SSH. It needs Git,
+Python 3.11, and Rust with the Visual Studio C++ tools and LLVM; the servers are not
+kept offline there. Paths and file locking differ, so a release with desktop packages
+should pass through both:
+
+```sh
+ssh <windows machine> 'cd <clone> && git pull --tags && python scripts\release_upgrade_check.py'
+```
+
 The report lists findings; it never fails the release. It is written to the run's
 folder, named on the last line. Evaluate each finding that is not an addition in
 `docs/upgrades/<new version>.toml`, and run the check again to see it there:
