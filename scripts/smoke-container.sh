@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run a freshly built native image without downloading any models.
 set -euo pipefail
-# --visit-page also opens the web UI in headless Chrome, which has no Linux build
-# for arm64; the page is the same in both images.
+# --visit-page also opens the web UI in headless Chrome, which GitHub's arm64
+# machines do not have; the page is the same in both images.
 image="${1:?usage: smoke-container.sh IMAGE [--visit-page]}"
 visit_page() {
   if [[ "$option" == --visit-page ]]; then
