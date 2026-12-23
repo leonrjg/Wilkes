@@ -1152,6 +1152,13 @@ impl WorkspaceManager {
         // Before anything reads or writes the directory: a second opener must
         // be turned away before it can touch the registry it would share.
         let installation = crate::installation::InstallationLock::acquire(&app_data_dir)?;
+        // Not worth refusing to start for: a model still missing says so where
+        // it is asked for, and can be downloaded there.
+        if let Err(error) =
+            wilkes_core::embed::engines::fastembed::adopt_misplaced_models(&app_data_dir)
+        {
+            tracing::error!("could not move downloaded models into place: {error:#}");
+        }
         let id = initialize_workspace_registry(&app_data_dir, &settings_path)?;
         // The primary view shows the default workspace: the one shown by the
         // window focused last when the installation was last open.

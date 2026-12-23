@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- In the container, semantic search with a FastEmbed model works again after a restart. The model was downloaded to a folder where it was not looked for again. One already downloaded is moved into place at the next start, and indexes are kept. The same happened anywhere `HF_HOME` was set.
 - In a browser, the search bar takes the full width of its row in a wide window.
 - A library that has not been indexed yet no longer logs "getIndexStatus failed: 500" on every visit. `GET /api/embed/status` answers `null` for it, and an error only for an index that cannot be read.
 

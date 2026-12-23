@@ -118,7 +118,13 @@ pub(super) type ProcessCommand = std::process::Command;
 
 pub(super) fn apply_command_plan(plan: &ProcessCommandPlan) -> ProcessCommand {
     let mut command = match plan {
-        ProcessCommandPlan::WorkerBin { worker_bin } => ProcessCommand::new(worker_bin),
+        ProcessCommandPlan::WorkerBin { worker_bin } => {
+            let mut command = ProcessCommand::new(worker_bin);
+            // fastembed prefers it to the folder each request names, which is
+            // where the model was installed.
+            command.env_remove("HF_HOME");
+            command
+        }
         ProcessCommandPlan::Sbert {
             python,
             package_dir,
@@ -180,6 +186,18 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::AtomicU32;
     use tempfile::tempdir;
+
+    #[test]
+    fn the_rust_worker_does_not_inherit_a_hugging_face_home() {
+        let command = apply_command_plan(&ProcessCommandPlan::WorkerBin {
+            worker_bin: "worker".into(),
+        });
+        #[cfg(not(windows))]
+        let command = command.as_std();
+        assert!(command
+            .get_envs()
+            .any(|(name, value)| name == "HF_HOME" && value.is_none()));
+    }
 
     fn write_executable(path: &Path, content: &str) {
         std::fs::write(path, content).unwrap();

@@ -104,12 +104,22 @@ fn build_text_init_request(
     }
 }
 
-pub fn install_local(data_dir: &Path, model: &EmbedderModel, device: &str) -> anyhow::Result<()> {
+/// What fastembed reads beside the model itself.
+const TOKENIZER_FILES: [&str; 4] = [
+    "tokenizer.json",
+    "config.json",
+    "special_tokens_map.json",
+    "tokenizer_config.json",
+];
+
+/// Download a model's files into `data_dir`, where every other lookup expects
+/// them. Not through fastembed, which downloads into `HF_HOME` when that is set
+/// and would load the model here only to have it downloaded.
+pub fn install_local(data_dir: &Path, model: &EmbedderModel) -> anyhow::Result<()> {
     let info = find_model_info(&model.0)?;
     tracing::info!(
-        "[fastembed] install_local start: model={}, device={}, data_dir={}",
+        "[fastembed] install_local start: model={}, data_dir={}",
         model.model_id(),
-        device,
         data_dir.display()
     );
     let cached = hf_hub::Cache::new(data_dir.to_path_buf())
@@ -121,20 +131,72 @@ pub fn install_local(data_dir: &Path, model: &EmbedderModel, device: &str) -> an
         return Ok(());
     }
 
-    let request = build_text_init_request(info.clone(), data_dir.to_path_buf(), device);
-    let factory = RealFastembedRuntimeFactory;
-    tracing::info!("[fastembed] install_local: initializing runtime");
-    factory
-        .try_new(request)
-        .map(|_| ())
-        .map_err(|e| anyhow::anyhow!("fastembed install: {e}"))?;
-    tracing::info!("[fastembed] install_local: runtime initialized");
+    let mut api = hf_hub::api::sync::ApiBuilder::new().with_cache_dir(data_dir.to_path_buf());
+    if let Ok(endpoint) = std::env::var("HF_ENDPOINT") {
+        api = api.with_endpoint(endpoint);
+    }
+    let repo = api
+        .build()
+        .context("Failed to initialise HF hub API")?
+        .model(info.model_code.clone());
+    // The model last: it is what says the model is installed.
+    let files = TOKENIZER_FILES
+        .into_iter()
+        .chain(info.additional_files.iter().map(String::as_str))
+        .chain([info.model_file.as_str()]);
+    for file in files {
+        repo.get(file)
+            .with_context(|| format!("Failed to download '{file}' for '{}'", info.model_code))?;
+    }
+    tracing::info!("[fastembed] install_local: model files downloaded");
 
     // The repository id, not the catalogue's enum name: `hf_hub` keys the
     // cache by repo, so fetching under "AllMiniLML6V2" wrote the config into a
     // directory `load_prefixes` and the artifact fingerprint both look past.
     super::aux_config::fetch_aux_configs(data_dir, &info.model_code);
     tracing::info!("[fastembed] install_local: aux configs fetched");
+    Ok(())
+}
+
+/// Move models an earlier version downloaded into `<app data>/huggingface` to
+/// `<app data>/models`. The container image sets `HF_HOME` to the former, which
+/// fastembed preferred to the folder it was given, so after a restart the model
+/// was looked for where it was not. Models under `huggingface/hub` are the
+/// Python worker's, and stay.
+pub fn adopt_misplaced_models(app_data_dir: &Path) -> anyhow::Result<()> {
+    let misplaced = app_data_dir.join("huggingface");
+    if !misplaced.is_dir() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(&misplaced)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !entry.file_type()?.is_dir() || !name.to_string_lossy().starts_with("models--") {
+            continue;
+        }
+        let destination = app_data_dir.join("models").join(&name);
+        move_missing(&entry.path(), &destination)
+            .with_context(|| format!("Failed to move {}", entry.path().display()))?;
+        // What is left was at the destination already.
+        std::fs::remove_dir_all(entry.path())?;
+        tracing::info!("[fastembed] moved a model to {}", destination.display());
+    }
+    Ok(())
+}
+
+/// Move everything under `from` that `to` does not have. Links are moved as
+/// links: a snapshot's point to its model's own blobs.
+fn move_missing(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let destination = to.join(entry.file_name());
+        if destination.symlink_metadata().is_err() {
+            std::fs::rename(entry.path(), destination)?;
+        } else if entry.file_type()?.is_dir() {
+            move_missing(&entry.path(), &destination)?;
+        }
+    }
     Ok(())
 }
 
@@ -426,9 +488,8 @@ impl EmbedderInstaller for FastembedInstaller {
             .await;
 
         let model = self.model.clone();
-        let device = self.device.clone();
         let data_dir = data_dir.to_path_buf();
-        tokio::task::spawn_blocking(move || install_local(&data_dir, &model, &device)).await??;
+        tokio::task::spawn_blocking(move || install_local(&data_dir, &model)).await??;
 
         let _ = tx
             .send(EmbedProgress::Download(DownloadProgress {
@@ -792,6 +853,50 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("is not supported by fastembed"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn adopt_misplaced_models_moves_the_containers_downloads_and_keeps_the_python_workers() {
+        let dir = tempdir().unwrap();
+        let info = find_model_info("AllMiniLML6V2").unwrap();
+        let name = format!("models--{}", info.model_code.replace('/', "--"));
+        let write = |path: PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let misplaced = dir.path().join("huggingface").join(&name);
+        write(misplaced.join("blobs/weights"), "onnx");
+        write(misplaced.join("refs/main"), "rev");
+        let link = misplaced.join("snapshots/rev").join(&info.model_file);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("../../blobs/weights", &link).unwrap();
+        // The auxiliary configs went to the right folder all along.
+        let models = dir.path().join("models");
+        write(models.join(&name).join("refs/main"), "rev");
+        write(models.join(&name).join("snapshots/rev/modules.json"), "[]");
+        let python = dir.path().join("huggingface/hub/models--a--b/config.json");
+        write(python.clone(), "{}");
+        let model = EmbedderModel("AllMiniLML6V2".to_string());
+        assert!(!is_model_available(&models, &model));
+
+        adopt_misplaced_models(dir.path()).unwrap();
+
+        assert!(is_model_available(&models, &model));
+        assert!(models
+            .join(&name)
+            .join("snapshots/rev/modules.json")
+            .exists());
+        assert!(!misplaced.exists());
+        assert!(python.exists());
+        adopt_misplaced_models(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn adopt_misplaced_models_has_nothing_to_do_without_the_folder() {
+        let dir = tempdir().unwrap();
+        adopt_misplaced_models(dir.path()).unwrap();
+        assert!(!dir.path().join("models").exists());
     }
 
     #[test]

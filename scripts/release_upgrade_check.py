@@ -34,6 +34,10 @@ WINDOWS, MACOS = platform.system() == "Windows", platform.system() == "Darwin"
 BINARIES = ["wilkes-server", "wilkes-rust-worker"]
 # Differs with any write to the database.
 IGNORED = {"db_size_bytes"}
+# As the container image sets them (Dockerfile). The desktop app sets none, so a
+# version that minds them would break in the container alone.
+CONTAINER_FOLDERS = {"HF_HOME": "huggingface", "HF_HUB_CACHE": "huggingface/hub"}
+MODEL_FOLDERS = ("models", "huggingface")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 RELEASE_TAG = re.compile(r"(?:docker-)?v(\d+)\.(\d+)\.(\d+)")
 VERDICTS = ("expected", "document", "fix")
@@ -163,10 +167,8 @@ def serve(binaries: Path, data: Path, run: Path, label: str, network: bool = Fal
     for name in ("home", "tmp"):
         (run / name).mkdir(exist_ok=True)
     env = {**os.environ, "RUST_LOG": "info,hf_hub=warn", "HOME": str(run / "home"),
-           "TMPDIR": str(run / "tmp"), "HF_HUB_DISABLE_XET": "1"}
-    # As the desktop app runs: models are kept in the data folder's `models`.
-    for name in ("WILKES_API_TOKEN", "HF_HOME", "HF_HUB_CACHE"):
-        env.pop(name, None)
+           "TMPDIR": str(run / "tmp"), **{name: str(data / folder) for name, folder in CONTAINER_FOLDERS.items()}}
+    env.pop("WILKES_API_TOKEN", None)
     if uv := shutil.which("uv"):
         env.setdefault("WILKES_UV", uv)
     command = [str(binaries / ("wilkes-server.exe" if WINDOWS else "wilkes-server")), "--host", "127.0.0.1",
@@ -399,7 +401,7 @@ def inventory(data: Path) -> dict[str, object]:
     databases, folders = {}, {}
     for path in sorted(p for p in data.rglob("*") if p.is_file() and not p.is_symlink()):
         relative = path.relative_to(data)
-        if relative.parts[0] in ("models", "huggingface", "python"):
+        if relative.parts[0] in (*MODEL_FOLDERS, "python"):
             continue
         if path.suffix in (".db-wal", ".db-shm", ".lock"):
             continue
@@ -603,13 +605,18 @@ def upgrade(old_bin: Path, new_bin: Path, run: Path, cache: Path, state: Path | 
         facts.append("Data: a copy of a real data folder; values are left out of this report.")
     else:
         data.mkdir()
-        models = cache / "seed-models"  # Downloaded by the first run.
-        if models.exists():
-            copy_tree(models, data / "models")
+        # Downloaded once for each previous version, to wherever it keeps models.
+        models = cache / "seed-models" / old_bin.name
+        for folder in MODEL_FOLDERS:
+            if (models / folder).exists():
+                copy_tree(models / folder, data / folder)
         with serve(old_bin, data, run, "previous-seed", network=True) as server:
             left = seed(server)
         if not models.exists():
-            copy_tree(data / "models", models)
+            models.mkdir(parents=True)
+            for folder in MODEL_FOLDERS:
+                if (data / folder).exists():
+                    copy_tree(data / folder, models / folder)
         facts.append(f"Data: made by the previous version. Settings left at their default: {', '.join(left) or 'none'}.")
 
     def read(binaries: Path, label: str, searches_first: bool = True) -> tuple[dict, dict, set[str], float]:

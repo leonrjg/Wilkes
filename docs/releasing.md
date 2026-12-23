@@ -153,7 +153,8 @@ it can a value that is not its default. The check reads that data out
 through the API and from the databases, opens the same folder with the new version,
 and reads it out again. Restarting the last release on its own data first shows what
 any restart changes, and that is left out. Finally the last release opens the
-upgraded folder, to tell whether a user can go back.
+upgraded folder, to tell whether a user can go back. The servers run with the model
+folders the container image sets, so a restart that loses a model shows here.
 
 `just upgrade-check --state DIR` starts from a copy of a real data folder, which it
 only reads: the servers can write only to the run's own folder and reach no network.
