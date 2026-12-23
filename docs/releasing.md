@@ -130,7 +130,7 @@ application, Rust worker, and Python worker resources. The GitHub release includ
 `SHA256SUMS`, the validated source SHA, signing mode, and supported platforms.
 
 Releases are serialized to prevent concurrent runs from racing over stable
-aliases. GitHub releases and GHCR manifests are separate publication operations;
+aliases; manual runs publish nothing and do not hold them up. GitHub releases and GHCR manifests are separate publication operations;
 publication is not transactional across those services. If the final GitHub
 release upload fails after a container manifest is published, inspect the run and
 rerun the failed jobs for the same tag. Do not move an existing version tag to a

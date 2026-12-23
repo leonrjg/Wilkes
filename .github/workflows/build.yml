@@ -18,9 +18,10 @@ on:
 permissions:
   contents: read
 
-# One release owner; never let two versions race to move stable aliases.
+# One release owner; never let two versions race to move stable aliases. A manual
+# run publishes nothing, so it neither waits for a release nor holds one up.
 concurrency:
-  group: wilkes-release${{ github.event_name == 'workflow_dispatch' && inputs.windows_only && '-windows-check' || '' }}
+  group: wilkes-${{ github.event_name == 'push' && 'publish' || inputs.windows_only && 'windows-check' || 'check' }}
   cancel-in-progress: false
 
 jobs:
