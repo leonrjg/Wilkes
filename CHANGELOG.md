@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.0.10 - 2026-12-22
+
+Released as a container image only; the desktop apps stay at 1.0.1.
+
 ### Fixed
 
 - In the container, semantic search with a FastEmbed model works again after a restart. The model was downloaded to a folder where it was not looked for again. One already downloaded is moved into place at the next start, and indexes are kept. The same happened anywhere `HF_HOME` was set.

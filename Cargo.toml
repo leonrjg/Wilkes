@@ -4,7 +4,7 @@ exclude = ["vendor/futures-util"]
 resolver = "2"
 
 [workspace.package]
-version = "1.0.9"
+version = "1.0.10"
 
 # The chat, pinned once. Three crates depend on it, and with a git dependency
 # the tag *is* the version -- three copies of it would be three places to miss
