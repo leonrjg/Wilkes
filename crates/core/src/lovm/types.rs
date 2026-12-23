@@ -115,25 +115,14 @@ pub enum Tier {
 pub enum EventKind {
     PredictableRun,
     SurprisalSpike,
-    AmbiguousReference,
-    PromiseOpened,
-    PromiseDelivered,
-    PromiseDangling,
     ThesisDrift,
     FlowBreak,
-    UnusedParagraph,
-    UnpreparedParagraph,
     MissingBreak,
-    UnexpectedBreak,
-    WrongLink,
-    MissingLink,
-    AgainstThesis,
     Redundancy,
     Filler,
     VoiceShift,
     Unsound,
     UnusedNote,
-    DependedOn,
     ThesisJump,
     EndingOffTopic,
     EndingDisagrees,
@@ -146,29 +135,34 @@ pub enum EventKind {
 pub enum Badge {
     Book,
     Stumble,
-    SetsUp,
-    PaysOff,
-    Dangling,
     OffThesis,
     Tangent,
-    Unprepared,
-    AgainstThesis,
     BreakHere,
-    EarlyBreak,
-    WrongLink,
-    MissingLink,
     SaidAlready,
     Filler,
     VoiceShift,
     Unsound,
     Decision,
-    Great,
     TurningPoint,
 }
 
 /// Badges sentences are no longer given, which what is kept with a document can
 /// still name.
-const RETIRED_BADGES: [&str; 4] = ["hedged", "tone_mismatch", "hanging_claim", "brilliant"];
+const RETIRED_BADGES: [&str; 13] = [
+    "hedged",
+    "tone_mismatch",
+    "hanging_claim",
+    "brilliant",
+    "sets_up",
+    "pays_off",
+    "dangling",
+    "unprepared",
+    "against_thesis",
+    "early_break",
+    "wrong_link",
+    "missing_link",
+    "great",
+];
 
 fn is_retired(badge: &serde_json::Value) -> bool {
     badge
@@ -242,7 +236,7 @@ pub struct ReaderEvent {
     pub provisional: bool,
     pub strength: f64,
     pub support: Vec<Support>,
-    /// The other end of it: the passage repeated, the promise delivered.
+    /// The other end of it: the passage repeated.
     pub related: Option<Span>,
     pub detail: Option<String>,
     /// For [`EventKind::Decided`]: which decision, and how it was answered.
@@ -300,14 +294,9 @@ pub struct Verdict {
 pub struct ReaderState {
     pub paragraph: u64,
     pub position: usize,
-    /// 0 to 1: how well the reader could state the thesis here.
-    pub thesis: Option<f64>,
     /// What the reader thinks the point of the piece is by here, in one line.
     #[serde(default)]
     pub summary: Option<String>,
-    pub open_promises: Vec<Span>,
-    pub unresolved: Vec<Span>,
-    pub audience: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -341,7 +330,7 @@ pub struct Analysis {
     pub states: Vec<ReaderState>,
     pub line: Vec<LinePoint>,
     /// Real continuous signal profiles over the draft, keyed by profile id
-    /// (`"preparation"`, `"stance"`, `"surprise"`). Values lie in -1 to 1.
+    /// (`"surprise"`). Values lie in -1 to 1.
     #[serde(default)]
     pub profiles: BTreeMap<String, Vec<LinePoint>>,
     /// The reader's inferred one-sentence takeaway of the whole draft.
@@ -382,7 +371,7 @@ pub enum Lens {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LensSpan {
     pub span: Span,
-    /// 0 to 1, within the document.
+    /// 0 to 1: the chance the reader gave each word of it, on average.
     pub value: f64,
 }
 

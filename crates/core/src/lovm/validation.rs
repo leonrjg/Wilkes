@@ -201,9 +201,6 @@ impl Subject {
 
 /// How the scores of a labelled text become items to grade by.
 enum Label {
-    /// The highest of them stands for the text. `silent` does for a text that
-    /// was given none, which is otherwise left out.
-    Text { label: bool, silent: Option<f64> },
     /// Each note's own, past the first `used` being the ones that are not.
     Notes { used: usize },
     /// Each paragraph's own, these being the ones that are it.
@@ -301,7 +298,7 @@ pub fn report(
 fn metric_of(signal: &Signal) -> Metric {
     match (signal.trial, signal.unit) {
         (
-            Trial::Planted(_) | Trial::Shuns(_),
+            Trial::Planted(_),
             SignalUnit::Paragraph | SignalUnit::Pair | SignalUnit::Document,
         ) => Metric::RankedFirst,
         _ => Metric::Auc,
@@ -415,7 +412,7 @@ impl Validator<'_> {
                 .into_iter()
                 .map(|(subject, _)| subject)
                 .collect(),
-            Trial::Planted(plants) | Trial::Shuns(plants) => planted(plants)?,
+            Trial::Planted(plants) => planted(plants)?,
             Trial::Contrast(plant) => {
                 let mut both = self.written(signal, false);
                 both.extend(planted(&[plant])?);
@@ -529,7 +526,7 @@ impl Validator<'_> {
             return Ok(());
         };
         for &signal in signals {
-            let (Trial::Planted(plants) | Trial::Shuns(plants)) = signal.trial else {
+            let Trial::Planted(plants) = signal.trial else {
                 continue;
             };
             let settled = {
@@ -584,7 +581,7 @@ impl Validator<'_> {
                     .ok_or_else(|| anyhow::anyhow!("the labelled set gave no scores to compare"))?;
                 (estimate, items.len(), 0.5)
             }
-            Trial::Planted(plants) | Trial::Shuns(plants) => {
+            Trial::Planted(plants) => {
                 self.planted(signal, plants, metric, planted)?
             }
             Trial::Contrast(plant) => {
@@ -620,15 +617,10 @@ impl Validator<'_> {
         signal: &'static Signal,
         document: &Planted,
     ) -> anyhow::Result<Vec<(f64, bool)>> {
-        // What a signal shuns has to come last.
-        let sign = match signal.trial {
-            Trial::Shuns(_) => -1.0,
-            _ => 1.0,
-        };
         let mut units: Vec<(f64, bool)> = self
             .scores(signal, &Subject::of(document))?
             .iter()
-            .map(|(unit, score)| (sign * score, *unit == document.unit))
+            .map(|(unit, score)| (*score, *unit == document.unit))
             .collect();
         // A planted unit the signal has no score for is one it missed.
         if !units.iter().any(|(_, planted)| *planted) {
@@ -692,12 +684,6 @@ impl Validator<'_> {
 
     /// The texts of a labelled set a signal is run on.
     fn labelled_texts(&self, set: LabelledSet) -> Vec<(Subject, Label)> {
-        // With a brief of nothing: these are no essay's.
-        let plain = |host: &str, text: &str| Subject {
-            host: host.to_string(),
-            document: parse(text),
-            brief: Brief::default(),
-        };
         let essay = |essay: &Essay| Subject {
             host: essay.id.clone(),
             document: parse(&essay.text()),
@@ -705,59 +691,6 @@ impl Validator<'_> {
         };
         let essays = self.sets.essays.iter();
         match set {
-            LabelledSet::References => self
-                .sets
-                .references
-                .iter()
-                .map(|item| {
-                    let label = Label::Text {
-                        label: item.ambiguous,
-                        // A pronoun the signal found no rivals for is one it
-                        // calls clear.
-                        silent: Some(f64::MIN),
-                    };
-                    (plain("item", &item.text), label)
-                })
-                .collect(),
-            LabelledSet::Audiences => self
-                .sets
-                .explanations
-                .iter()
-                .map(|item| {
-                    let label = Label::Text {
-                        label: item.audience == "expert",
-                        silent: None,
-                    };
-                    (plain("item", &item.text), label)
-                })
-                .collect(),
-            // A short piece that announces something and delivers all of it, or
-            // only the first.
-            LabelledSet::Promises => essays
-                .flat_map(|essay| essay.enumerations.iter().map(move |e| (essay, e)))
-                .flat_map(|(essay, announced)| {
-                    let count = essay.paragraphs.len();
-                    [true, false].map(|all| {
-                        let given = if all { announced.items.len() } else { 1 };
-                        let text = [
-                            essay.paragraphs[0].clone(),
-                            format!(
-                                "{} {}",
-                                announced.promise,
-                                announced.items[..given].join(" ")
-                            ),
-                            essay.paragraphs[count - 2].clone(),
-                            essay.paragraphs[count - 1].clone(),
-                        ]
-                        .join("\n\n");
-                        let label = Label::Text {
-                            label: all,
-                            silent: Some(0.0),
-                        };
-                        (plain("promise", &text), label)
-                    })
-                })
-                .collect(),
             LabelledSet::Notes => essays
                 .map(|host| {
                     let mut subject = essay(host);
@@ -778,68 +711,6 @@ impl Validator<'_> {
             LabelledSet::ThesisStatements => essays
                 .map(|host| (essay(host), Label::Paragraphs(vec![host.thesis_paragraph])))
                 .collect(),
-            LabelledSet::RelationsWrong => self
-                .sets
-                .relations
-                .iter()
-                .flat_map(|pair| {
-                    let all = super::wording::Relation::ALL;
-                    let idx = all.iter().position(|&r| r == pair.relation).unwrap_or(0);
-                    let wrong = all[(idx + 1) % all.len()];
-                    [
-                        (pair.relation.connective(), false),
-                        (wrong.connective(), true),
-                    ]
-                    .map(|(conn, is_wrong)| {
-                        let text = format!("{} {conn} {}", pair.first, pair.second);
-                        (
-                            plain("relation", &text),
-                            Label::Text {
-                                label: is_wrong,
-                                silent: Some(f64::MIN),
-                            },
-                        )
-                    })
-                })
-                .collect(),
-            LabelledSet::RelationsMissing => self
-                .sets
-                .relations
-                .iter()
-                .map(|pair| {
-                    // Capitalise the second clause as a standalone sentence.
-                    let mut chars = pair.second.chars();
-                    let second = match chars.next() {
-                        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                        None => String::new(),
-                    };
-                    let text = format!("{} {second}", pair.first);
-                    let is_contrast = pair.relation == super::wording::Relation::Contrast;
-                    (
-                        plain("relation", &text),
-                        Label::Text {
-                            label: is_contrast,
-                            silent: Some(f64::MIN),
-                        },
-                    )
-                })
-                .collect(),
-            LabelledSet::Stance => self
-                .sets
-                .stances
-                .iter()
-                .map(|item| {
-                    let mut subject = plain(&item.group, &item.text);
-                    subject.brief.thesis = item.thesis.clone();
-                    (
-                        subject,
-                        Label::Text {
-                            label: !item.supports,
-                            silent: None,
-                        },
-                    )
-                })
-                .collect(),
         }
     }
 
@@ -852,10 +723,6 @@ impl Validator<'_> {
         for (subject, label) in self.labelled_texts(set) {
             let scores = self.scores(signal, &subject)?;
             match label {
-                Label::Text { label, silent } => {
-                    let highest = scores.iter().map(|(_, score)| *score).reduce(f64::max);
-                    items.extend(highest.or(silent).map(|score| (score, label)));
-                }
                 Label::Notes { used } => {
                     items.extend(scores.iter().filter_map(|(unit, score)| match unit {
                         Unit::Note(index) => Some((*score, *index >= used)),

@@ -274,7 +274,6 @@ mod tests {
                 start: 0,
                 end: 2,
                 logprob: -0.1,
-                entropy: None,
                 alternatives: Vec::new(),
             }],
             expected: None,

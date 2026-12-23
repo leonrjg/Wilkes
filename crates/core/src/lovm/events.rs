@@ -131,10 +131,7 @@ pub(super) fn event_id(kind: EventKind, place: &Place, detail: &str) -> String {
 fn is_provisional(kind: EventKind) -> bool {
     matches!(
         kind,
-        EventKind::PromiseOpened
-            | EventKind::UnusedParagraph
-            | EventKind::DependedOn
-            | EventKind::UnusedNote
+        EventKind::UnusedNote
             | EventKind::EndingOffTopic
             | EventKind::EndingDisagrees
     )
@@ -142,11 +139,7 @@ fn is_provisional(kind: EventKind) -> bool {
 
 /// Kinds of which one unit can have several, told apart by what they name.
 fn is_per_detail(kind: EventKind) -> bool {
-    matches!(
-        kind,
-        EventKind::AmbiguousReference
-            | EventKind::UnusedNote
-    )
+    kind == EventKind::UnusedNote
 }
 
 /// The results of every signal that ran, by signal id.

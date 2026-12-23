@@ -8,48 +8,28 @@ export type Tone = "good" | "caution" | "problem" | "neutral";
 export const BADGES: Record<Badge, { symbol: string; label: string; meaning: string; tone: Tone }> = {
   book: { symbol: "≡", label: "Book", meaning: "Anyone would have written this run of words.", tone: "neutral" },
   stumble: { symbol: "?", label: "Stumble", meaning: "The reader tripped here.", tone: "caution" },
-  sets_up: { symbol: "↗", label: "Sets up", meaning: "The reader now expects something from you.", tone: "neutral" },
-  pays_off: { symbol: "✓", label: "Pays off", meaning: "This delivers something promised earlier.", tone: "good" },
-  dangling: { symbol: "…", label: "Dangling", meaning: "This promise is still open when the conclusion starts.", tone: "problem" },
   off_thesis: { symbol: "⊘", label: "Off-thesis", meaning: "The reader cannot tell what this has to do with the thesis.", tone: "problem" },
   tangent: { symbol: "↪", label: "Tangent", meaning: "The piece wanders here.", tone: "caution" },
-  unprepared: { symbol: "⚡", label: "Unprepared", meaning: "The text before this does not prepare the reader for it.", tone: "caution" },
-  against_thesis: { symbol: "≠", label: "Against thesis", meaning: "This paragraph reads as arguing against your thesis.", tone: "problem" },
   break_here: { symbol: "¶", label: "Break here", meaning: "The reader expected a new paragraph here.", tone: "caution" },
-  early_break: { symbol: "↵", label: "Early break", meaning: "This paragraph break arrived before the thought finished.", tone: "caution" },
-  wrong_link: { symbol: "⇄", label: "Wrong link", meaning: "The transition word pulls against how these sentences relate.", tone: "problem" },
-  missing_link: { symbol: "↹", label: "Missing link", meaning: "This shifts direction without a transition word.", tone: "caution" },
   said_already: { symbol: "↺", label: "Said already", meaning: "The reader has read this before, further up.", tone: "caution" },
   filler: { symbol: "≈", label: "Filler", meaning: "This restates the sentence before it.", tone: "caution" },
   voice_shift: { symbol: "♪", label: "Voice shift", meaning: "This does not sound like the rest.", tone: "caution" },
   unsound: { symbol: "✗", label: "Doesn't hold", meaning: "This does not seem to hold, or to follow from what comes before.", tone: "problem" },
   decision: { symbol: "◇", label: "Decision", meaning: "A question you have asked of your drafts came out this way.", tone: "caution" },
-  great: { symbol: "!", label: "Great", meaning: "Unexpected, and later text rests on it.", tone: "good" },
   turning_point: { symbol: "◆", label: "Turning point", meaning: "Here the reader works out what the piece is about.", tone: "good" },
 };
 
 export const EVENTS: Record<EventKind, string> = {
   predictable_run: "Anyone would have written this",
   surprisal_spike: "Unexpected words",
-  ambiguous_reference: "Unclear what this refers to",
-  promise_opened: "The reader now expects something from you",
-  promise_delivered: "This delivers something promised earlier",
-  promise_dangling: "Promised here and never delivered",
   thesis_drift: "This is far from the thesis",
   flow_break: "The transition here is rough",
-  unused_paragraph: "Nothing later rests on this",
-  unprepared_paragraph: "Nothing before prepares the reader for this",
   missing_break: "A paragraph break is expected here",
-  unexpected_break: "This paragraph break comes earlier than expected",
-  wrong_link: "The transition word pulls against how these sentences relate",
-  missing_link: "This contrasts with the previous sentence without a transition",
-  against_thesis: "This paragraph reads as arguing against your thesis",
   redundancy: "The reader has read this already",
   filler: "This restates the sentence before it",
   voice_shift: "This does not sound like the rest",
   unsound: "This does not seem to hold, or to follow from what comes before",
   unused_note: "A note is not used",
-  depended_on: "Later text rests on this, and it was not expected",
   thesis_jump: "Here the reader works out your thesis",
   ending_off_topic: "The ending leaves the opening's subject",
   ending_disagrees: "The ending disagrees with the thesis",
@@ -93,8 +73,6 @@ export const LENS_OBSTACLES: Record<LensAvailability, string | null> = {
  *  paragraph, and what is said of those words. */
 const ABOUT_WORDS: Partial<Record<EventKind, (words: string) => string>> = {
   surprisal_spike: (words) => `The reader did not expect ${words}`,
-  ambiguous_reference: (words) => `${words} could stand for more than one thing`,
-  wrong_link: (words) => `${words} pulls against how these sentences relate`,
 };
 
 export const isAboutWords = (kind: EventKind): boolean => kind in ABOUT_WORDS;
@@ -132,7 +110,5 @@ export const DECISION_ABOUT: Record<DecisionAbout, { label: string; hint: string
 
 /** The continuous signal profiles the line across the piece can show. */
 export const LINE_PROFILES: Record<string, { label: string; high: string; low: string }> = {
-  preparation: { label: "Preparation", high: "well-prepared", low: "unprepared jump" },
-  stance: { label: "Stance toward thesis", high: "supports thesis", low: "pulls against thesis" },
   surprise: { label: "Surprise", high: "surprising", low: "predictable" },
 };

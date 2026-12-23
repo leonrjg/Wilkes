@@ -34,14 +34,6 @@ pub use reading::summaries_at;
 
 /// How expected each sentence is, which also says how surprising.
 pub const PREDICTABLE: &str = "predictability.run";
-/// How well the reader could state the thesis at each paragraph's end.
-pub const THESIS: &str = "thesis.likelihood";
-/// Who the text reads as written for, at each paragraph's end.
-pub const AUDIENCE: &str = "audience";
-/// How unprepared a paragraph is by the text before it (cold minus in-place).
-pub const CONTEXT_GAIN: &str = "context_gain";
-/// How strongly each paragraph argues against the brief's thesis.
-pub const STANCE: &str = "stance.connective";
 
 /// What a signal cannot be computed without.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,6 +321,9 @@ impl Pass<'_> {
 
     /// The log-probability of every token of the draft, placed in it. Read in
     /// windows when it is longer than the reader holds.
+    ///
+    /// Without the token the draft opens with: nothing comes before it, so how
+    /// unexpected it was says nothing of the draft, and it is always very.
     pub fn tokens(&self) -> anyhow::Result<Arc<Vec<TokenLogprob>>> {
         let reader = self.reader()?;
         let model = reader.identity().id();
@@ -375,6 +370,7 @@ impl Pass<'_> {
             all.extend(
                 tokens
                     .iter()
+                    .skip(usize::from(window.context.is_empty()))
                     .map(|token| TokenLogprob {
                         start: token.start + window.span.start,
                         end: token.end + window.span.start,
@@ -503,9 +499,6 @@ pub enum Trial {
     /// Host texts with one planted flaw; the score is how well the signal
     /// ranks the planted unit within its document.
     Planted(&'static [super::planters::Plant]),
-    /// The same texts, but the planted unit has to come last: for a signal of
-    /// what matters, tested on what does not.
-    Shuns(&'static [super::planters::Plant]),
     /// Hosts as written against the same with the flaw planted, for a signal
     /// with one score to give per document.
     Contrast(super::planters::Plant),
@@ -601,8 +594,6 @@ mod tests {
                 signal.id
             );
         }
-        for id in [PREDICTABLE, THESIS, AUDIENCE] {
-            assert!(signal(id).is_some(), "{id}");
-        }
+        assert!(signal(PREDICTABLE).is_some());
     }
 }

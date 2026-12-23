@@ -3,32 +3,11 @@ import type { ReaderState } from "../lib/lovm";
 import { stateChanges } from "./LovmReaderState";
 
 const state = (patch: Partial<ReaderState>): ReaderState => ({
-  paragraph: 0, position: 0, thesis: null, open_promises: [], unresolved: [], audience: null,
+  paragraph: 0, position: 0,
   ...patch,
 });
 
 describe("stateChanges", () => {
-  it("says what a paragraph changed and nothing it left alone", () => {
-    const before = state({ thesis: 0.2, open_promises: [{ start: 0, end: 5 }], audience: "experts" });
-    const after = state({
-      thesis: 0.75,
-      open_promises: [{ start: 40, end: 50 }, { start: 60, end: 70 }],
-      unresolved: [{ start: 42, end: 44 }],
-      audience: "experts",
-    });
-    expect(stateChanges(before, after)).toEqual([
-      "Could state your thesis: 20% to 75%",
-      "Waiting for 2 more promises",
-      "Got 1 promise delivered",
-      "Unsure of 1 more reference",
-    ]);
-    expect(stateChanges(after, after)).toEqual([]);
-  });
-
-  it("starts the first paragraph from nothing", () => {
-    expect(stateChanges(null, state({ thesis: 0.5, audience: "beginners" }))).toEqual(["Reads as written for: beginners"]);
-  });
-
   it("reports when the reader's inferred takeaway shifts", () => {
     const before = state({ summary: "Ferries stop in winter." });
     const after = state({ summary: "Winter schedules disrupt island commuters." });
@@ -36,5 +15,6 @@ describe("stateChanges", () => {
       "Takeaway: Winter schedules disrupt island commuters.",
     ]);
     expect(stateChanges(after, after)).toEqual([]);
+    expect(stateChanges(null, before)).toEqual(["Takeaway: Ferries stop in winter."]);
   });
 });

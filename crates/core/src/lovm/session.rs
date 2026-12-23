@@ -13,18 +13,17 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use super::decisions::{self, About, Decided, Decision};
-use super::events::{changes, failure, raise, ranks, Calibrations, Results};
+use super::events::{changes, failure, raise, Calibrations, Results};
 use super::segment::{Document, IdSource};
 use super::signals::{
-    registry, signal, summaries_at, Cache, Dependencies, Pass, Scored, Unit, AUDIENCE,
-    CONTEXT_GAIN, PREDICTABLE, STANCE, THESIS,
+    registry, signal, summaries_at, Cache, Dependencies, Pass, Scored, Unit, PREDICTABLE,
 };
 use super::types::{
     Analysis, Badge, Brief, Cadence, Draft, DraftComparison, Expected, Lens, LensAvailability,
     LensSpan, Lenses, ReaderEvent, ReaderState, SavedDismissal, SignalFailure, Span, Verdict,
     VerdictChange,
 };
-use super::verdicts::{line, state_at, verdicts, Dismissals, Progress};
+use super::verdicts::{line, state_at, verdicts, Dismissals};
 use super::windows::budget_characters;
 use crate::read::{is_cancelled, ReaderOperation};
 
@@ -265,59 +264,21 @@ impl Session {
         self.running.is_empty() && self.document.paragraphs.len() >= 3
     }
 
-    fn progress(&self) -> Progress {
-        let mut progress = Progress::default();
-        for scored in self.results.get(THESIS).into_iter().flatten() {
-            if let Unit::Paragraph(index) = scored.unit {
-                progress.thesis.insert(index, scored.score);
-            }
-        }
-        for scored in self.results.get(AUDIENCE).into_iter().flatten() {
-            if let (Unit::Paragraph(index), Some(audience)) = (scored.unit, &scored.detail) {
-                progress.audience.insert(index, audience.clone());
-            }
-        }
-        for (index, paragraph) in self.document.paragraphs.iter().enumerate() {
-            if let Some(summary) = self.summaries.get(&paragraph.id) {
-                progress.summaries.insert(index, summary.clone());
-            }
-        }
-        progress
+    /// The takeaways by paragraph index.
+    fn summaries(&self) -> HashMap<usize, String> {
+        self.document
+            .paragraphs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, paragraph)| {
+                Some((index, self.summaries.get(&paragraph.id)?.clone()))
+            })
+            .collect()
     }
 
     /// Real continuous signal profiles over the draft, keyed by profile id.
     fn profiles(&self) -> BTreeMap<String, Vec<super::types::LinePoint>> {
         let mut profiles = BTreeMap::new();
-        let by_paragraph = |scores: &[Scored], map: fn(f64) -> f64| -> Vec<super::types::LinePoint> {
-            let mut per_paragraph: HashMap<usize, f64> = HashMap::new();
-            for scored in scores {
-                if let Unit::Paragraph(index) = scored.unit {
-                    per_paragraph.insert(index, map(scored.score));
-                }
-            }
-            self.document
-                .sentences
-                .iter()
-                .map(|sentence| super::types::LinePoint {
-                    sentence: sentence.id,
-                    value: per_paragraph.get(&sentence.paragraph).copied().unwrap_or(0.0),
-                })
-                .collect()
-        };
-        if let Some(scores) = self.results.get(CONTEXT_GAIN).filter(|s| !s.is_empty()) {
-            // `score = alone - here`; negate so positive means well-prepared.
-            profiles.insert(
-                "preparation".to_string(),
-                by_paragraph(scores, |score| (-score * 2.0).tanh()),
-            );
-        }
-        if let Some(scores) = self.results.get(STANCE).filter(|s| !s.is_empty()) {
-            // `score = opposition`; negate so positive means supports the thesis.
-            profiles.insert(
-                "stance".to_string(),
-                by_paragraph(scores, |score| (-score * 2.0).tanh()),
-            );
-        }
         if let Some(scores) = self.results.get(PREDICTABLE).filter(|s| !s.is_empty()) {
             let mean = scores.iter().map(|s| s.score).sum::<f64>() / scores.len() as f64;
             let mut per_sentence: HashMap<usize, f64> = HashMap::new();
@@ -343,22 +304,6 @@ impl Session {
         profiles
     }
 
-    /// Each sentence's rank by how surprising it read.
-    fn surprise(&self) -> HashMap<usize, f64> {
-        let Some(scores) = self.results.get(PREDICTABLE) else {
-            return HashMap::new();
-        };
-        let ranked = ranks(&scores.iter().map(|s| -s.score).collect::<Vec<_>>());
-        scores
-            .iter()
-            .zip(ranked)
-            .filter_map(|(scored, rank)| match scored.unit {
-                Unit::Sentence(index) => Some((index, rank)),
-                _ => None,
-            })
-            .collect()
-    }
-
     fn events(&self, calibrations: &Calibrations) -> Vec<ReaderEvent> {
         let complete = self.complete();
         let mut events = raise(&self.document, &self.results, calibrations, complete);
@@ -377,13 +322,13 @@ impl Session {
         dependencies: &Dependencies,
     ) -> Analysis {
         let events = self.events(calibrations);
-        let progress = self.progress();
+        let summaries = self.summaries();
         let (established, revised, withdrawn) = changes(&self.sent, &events);
         let states = self
             .document
             .paragraphs
             .iter()
-            .filter_map(|p| state_at(&self.document, &events, &progress, p.span.end))
+            .filter_map(|p| state_at(&self.document, &summaries, p.span.end))
             .collect();
         let mut failures: Vec<SignalFailure> = self.failures.values().cloned().collect();
         failures.sort_by(|a, b| a.signal.cmp(&b.signal));
@@ -392,14 +337,9 @@ impl Session {
             revision: self.revision,
             paragraphs: self.document.paragraph_units(),
             sentences: self.document.sentence_units(),
-            verdicts: verdicts(
-                &self.document,
-                &events,
-                &self.surprise(),
-                &self.dismissals,
-            ),
+            verdicts: verdicts(&self.document, &events, &self.dismissals),
             states,
-            line: line(&self.document, &events, &progress),
+            line: line(&self.document, &events),
             profiles: self.profiles(),
             inferred_thesis: self
                 .document
@@ -421,13 +361,8 @@ impl Session {
     }
 
     /// What the reader holds at any position, not only at a paragraph's end.
-    pub fn state_at(&self, calibrations: &Calibrations, position: usize) -> Option<ReaderState> {
-        state_at(
-            &self.document,
-            &self.events(calibrations),
-            &self.progress(),
-            position,
-        )
+    pub fn state_at(&self, position: usize) -> Option<ReaderState> {
+        state_at(&self.document, &self.summaries(), position)
     }
 
     /// A lens that shows what a signal measured. `None` while the reading that
@@ -485,18 +420,24 @@ pub fn check_lens(lens: &Lens, dependencies: &Dependencies) -> anyhow::Result<()
     }
 }
 
+/// The chance the reader gave each word of a sentence, on average, from which on
+/// it is tinted. Fixed rather than relative to the draft, so that one nobody
+/// could have foreseen has no tint. Of 149 sentences of six real texts, read by
+/// a 2B model, 6 are over it: definitions, stock phrases and a repetition.
+const FORESEEN: f64 = 0.2;
+
 fn tint(document: &Document, scores: &[Scored]) -> Vec<LensSpan> {
-    let ranked = ranks(&scores.iter().map(|s| s.score).collect::<Vec<_>>());
     scores
         .iter()
-        .zip(ranked)
-        .filter_map(|(scored, value)| {
+        .filter_map(|scored| {
             let span = match scored.unit {
                 Unit::Sentence(i) => document.sentences.get(i)?.span,
                 Unit::Paragraph(i) => document.paragraphs.get(i)?.span,
                 Unit::Note(_) | Unit::Outline(_) | Unit::Term(_) | Unit::Document => return None,
             };
-            Some(LensSpan { span, value })
+            // The scores are mean log-probabilities.
+            let value = scored.score.exp();
+            (value >= FORESEEN).then_some(LensSpan { span, value })
         })
         .collect()
 }
@@ -998,10 +939,17 @@ mod tests {
 
         let mut session = session();
         assert_eq!(session.lens(&Lens::Predictability).unwrap(), None);
-        let scored = vec![Scored::new(Unit::Sentence(0), 0.4)];
+        // Only what was foreseen is tinted, however the rest of it compares.
+        let scored = [0.1f64, 0.3, 0.19]
+            .iter()
+            .enumerate()
+            .map(|(i, chance)| Scored::new(Unit::Sentence(i), chance.ln()))
+            .collect();
         session.commit(0, Finding::Scored(PREDICTABLE, scored));
         let spans = session.lens(&Lens::Predictability).unwrap().unwrap();
-        assert_eq!(spans[0].span, session.document().sentences[0].span);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].span, session.document().sentences[1].span);
+        assert!((spans[0].value - 0.3).abs() < 1e-9);
         session.commit(
             0,
             Finding::Failed(SignalFailure {
@@ -1018,7 +966,8 @@ mod tests {
         let kept = |badge: &str| format!(r#"{{"id":1,"text":"A.","badge":{badge}}}"#);
         let read = |badge: &str| serde_json::from_str::<SavedSentence>(&kept(badge));
         assert_eq!(read("\"brilliant\"").unwrap().badge, None);
-        assert_eq!(read("\"great\"").unwrap().badge, Some(Badge::Great));
+        assert_eq!(read("\"great\"").unwrap().badge, None);
+        assert_eq!(read("\"stumble\"").unwrap().badge, Some(Badge::Stumble));
         assert_eq!(read("null").unwrap().badge, None);
         assert!(read("\"nonsense\"").is_err());
     }
@@ -1039,10 +988,10 @@ mod tests {
         assert!(session.commit(
             0,
             Finding::Scored(
-                CONTEXT_GAIN,
+                PREDICTABLE,
                 vec![
-                    Scored::new(Unit::Paragraph(1), -0.4), // well prepared
-                    Scored::new(Unit::Paragraph(2), 0.5),  // unprepared jump
+                    Scored::new(Unit::Sentence(2), -3.0), // surprising
+                    Scored::new(Unit::Sentence(3), -1.0), // predictable
                 ],
             )
         ));
@@ -1055,9 +1004,9 @@ mod tests {
             analysis.states[0].summary.as_deref(),
             Some("Ferries pause in winter.")
         );
-        let prep = &analysis.profiles["preparation"];
-        assert_eq!(prep.len(), analysis.sentences.len());
-        assert!(prep[2].value > 0.3 && prep[3].value < -0.3);
+        let surprise = &analysis.profiles["surprise"];
+        assert_eq!(surprise.len(), analysis.sentences.len());
+        assert!(surprise[2].value > 0.3 && surprise[3].value < -0.3);
 
         // Editing paragraph 1 keeps paragraph 0's summary and drops paragraphs 1 and 2.
         assert!(session.edit(&TEXT.replace("Sundays", "Mondays"), 0, 1));

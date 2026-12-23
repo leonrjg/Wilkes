@@ -13,8 +13,6 @@ const STEP = "inline-flex items-center justify-center rounded p-1 text-[var(--te
 const PROFILE_PILL = "rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors text-[var(--text-muted)] hover:text-[var(--text-main)] aria-pressed:bg-[var(--bg-app)] aria-pressed:text-[var(--text-main)] aria-pressed:shadow-xs";
 
 const PROFILE_SHORT_LABELS: Record<string, string> = {
-  preparation: "Prep",
-  stance: "Stance",
   surprise: "Surprise",
 };
 
@@ -163,11 +161,14 @@ function ProfileSwitcher({ assistant }: { assistant: LovmAssistant }) {
 function PredictabilityToggle({
   active,
   waiting,
+  nothing,
   availability,
   onToggle,
 }: {
   active: boolean;
   waiting: boolean;
+  /** The draft has been read, and no sentence of it was predictable. */
+  nothing: boolean;
   availability: LensAvailability;
   onToggle(): void;
 }) {
@@ -177,7 +178,7 @@ function PredictabilityToggle({
       type="button"
       aria-pressed={active}
       disabled={obstacle !== null}
-      title={obstacle ?? "Tint the text by how predictable each span is (stronger tint = more predictable)"}
+      title={obstacle ?? "Tint the sentences the reader could largely have predicted (stronger tint = more predictable)"}
       onClick={onToggle}
       className={BUTTON}
     >
@@ -187,6 +188,7 @@ function PredictabilityToggle({
       />
       <span>Predictability</span>
       {active && waiting && <span className="text-[10px] text-[var(--text-dim)]">· next</span>}
+      {active && !waiting && nothing && <span className="text-[10px] text-[var(--text-dim)]">· none</span>}
     </button>
   );
 }
@@ -263,6 +265,7 @@ export default function LovmBar({ assistant }: { assistant: LovmAssistant }) {
             <PredictabilityToggle
               active={lens?.kind === "predictability"}
               waiting={snapshot.lensWaiting}
+              nothing={snapshot.lensSpans.length === 0}
               availability={analysis.lenses.predictability}
               onToggle={() => session.setLens(lens?.kind === "predictability" ? null : { kind: "predictability" })}
             />

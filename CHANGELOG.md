@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- In LOVM, the Predictability tint only shades sentences the reader could largely have predicted. It used to shade every sentence by how it compared with the rest of the draft.
+- LOVM no longer calls the first words of a draft unexpected, and finds other slips more often for it.
+- Measuring the signals takes far fewer texts, and says it is counting texts. They have to be measured again after this update.
+
+### Removed
+
+- Sixteen of LOVM's signals, which were wrong, silent or no better than chance on real texts, and the marks that rested on them: Sets up, Pays off, Dangling, Unprepared, Against thesis, Early break, Wrong link, Missing link and Great. The reader's state keeps only the takeaway. Drafts kept with those marks still open.
+
 ## 1.0.10 - 2026-12-22
 
 Released as a container image only; the desktop apps stay at 1.0.1.

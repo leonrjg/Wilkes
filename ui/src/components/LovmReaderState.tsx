@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronRight } from "react-feather";
-import type { ReaderState, TextSpan } from "../lib/lovm";
+import type { ReaderState } from "../lib/lovm";
 import type { LovmAssistant } from "../hooks/useLovm";
 import { errorMessage } from "../lib/lovm/session";
-import { LOVM_HEADING, LOVM_LINK, Passage } from "./LovmShared";
+import { LOVM_HEADING, LOVM_LINK } from "./LovmShared";
 import { PaneError } from "./PaneError";
 
 /** What a paragraph changed in what the reader holds, in words. */
@@ -12,22 +12,6 @@ export function stateChanges(before: ReaderState | null, after: ReaderState): st
   if (after.summary?.trim() && after.summary.trim() !== before?.summary?.trim()) {
     changes.push(`Takeaway: ${after.summary.trim()}`);
   }
-  if (after.thesis !== null && before?.thesis != null) {
-    const [from, to] = [before.thesis, after.thesis].map((share) => Math.round(share * 100));
-    if (from !== to) changes.push(`Could state your thesis: ${from}% to ${to}%`);
-  }
-  const overlaps = (a: TextSpan, b: TextSpan) => a.start < b.end && a.end > b.start;
-  const count = (change: string, spans: TextSpan[], others: TextSpan[], one: string, many: string) => {
-    const fresh = spans.filter((span) => !others.some((other) => overlaps(span, other))).length;
-    if (fresh > 0) changes.push(`${change} ${fresh} ${fresh === 1 ? one : many}`);
-  };
-  const earlier: Pick<ReaderState, "open_promises" | "unresolved" | "audience"> =
-    before ?? { open_promises: [], unresolved: [], audience: null };
-  count("Waiting for", after.open_promises, earlier.open_promises, "more promise", "more promises");
-  count("Got", earlier.open_promises, after.open_promises, "promise delivered", "promises delivered");
-  count("Unsure of", after.unresolved, earlier.unresolved, "more reference", "more references");
-  count("Worked out", earlier.unresolved, after.unresolved, "reference", "references");
-  if (after.audience && after.audience !== earlier.audience) changes.push(`Reads as written for: ${after.audience}`);
   return changes;
 }
 
@@ -42,57 +26,22 @@ function Held({ label, children }: { label: string; children: ReactNode }) {
 
 function StateHeld({ assistant, state }: { assistant: LovmAssistant; state: ReaderState }) {
   const { brief } = assistant.snapshot;
-  const meant = brief?.audience.trim();
-  const thesisPercent = state.thesis !== null ? Math.round(state.thesis * 100) : null;
   return (
     <dl className="space-y-3">
-      {state.summary?.trim() && (
-        <Held label="What the reader thinks your point is">
+      <Held label="What the reader thinks your point is">
+        {state.summary?.trim() ? (
           <p className="rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1.5 leading-snug">
             {state.summary.trim()}
           </p>
-        </Held>
-      )}
-      {thesisPercent !== null && (
-        <Held label="Could state your thesis">
-          <div className="space-y-1">
-            <span className="font-semibold tabular-nums">{thesisPercent}%</span>
-            <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-[var(--border-main)]">
-              <div className="h-full rounded-full bg-[var(--accent-blue)] transition-[width] duration-200" style={{ width: `${thesisPercent}%` }} />
-            </div>
-          </div>
-        </Held>
-      )}
+        ) : (
+          <span className="text-[var(--text-muted)]">Nothing yet</span>
+        )}
+      </Held>
       {brief && !brief.thesis.trim() && (
         <Held label="Your thesis">
           <button type="button" onClick={() => assistant.openPanel("brief")} className={`text-left text-[11px] font-medium ${LOVM_LINK}`}>
-            Write it in the brief to see whether it comes across
+            Write it in the brief to see where it becomes clear
           </button>
-        </Held>
-      )}
-      {state.audience && (
-        <Held label="Reads as written for">
-          <div className="flex flex-wrap items-baseline gap-1.5">
-            <span className="rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] px-2 py-0.5 font-medium">
-              {state.audience}
-            </span>
-            {meant && <span className="text-[11px] text-[var(--text-muted)]"> (you meant: {meant})</span>}
-          </div>
-        </Held>
-      )}
-      {state.open_promises.length > 0 && (
-        <Held label={`Still waiting for (${state.open_promises.length})`}>
-          {state.open_promises.map((span) => <Passage key={span.start} assistant={assistant} span={span} />)}
-        </Held>
-      )}
-      {state.unresolved.length > 0 && (
-        <Held label={`Not sure what this refers to (${state.unresolved.length})`}>
-          {state.unresolved.map((span) => <Passage key={span.start} assistant={assistant} span={span} />)}
-        </Held>
-      )}
-      {state.open_promises.length + state.unresolved.length === 0 && (
-        <Held label="Open questions">
-          <span className="text-[var(--text-muted)]">None</span>
         </Held>
       )}
     </dl>

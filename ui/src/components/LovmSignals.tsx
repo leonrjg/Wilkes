@@ -6,7 +6,7 @@ import { PaneError } from "./PaneError";
 
 const PHASES: Record<ValidationProgress["phase"], string> = {
   baseline: "Reading your earlier documents",
-  signals: "Scoring signals",
+  signals: "Reading test texts",
   done: "Finished",
   cancelled: "Cancelled",
   failed: "Failed",

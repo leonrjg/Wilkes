@@ -57,7 +57,7 @@ const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder
 const FLAGS = {
   0: { badge: "filler" as const },
   1: { badge: "stumble" as const, kind: "surprisal_spike" as const },
-  2: { badge: "great" as const, tentative: true },
+  2: { badge: "turning_point" as const, tentative: true },
 };
 
 let receive: (analysis: Analysis) => void;
@@ -129,7 +129,7 @@ describe("the draft reader in the document editor", () => {
       configuration: "c", reference_version: 1, current: true, signals: [signalOf()],
     });
     mocked.lovmStateAt.mockResolvedValue({
-      paragraph: 0, position: 0, thesis: 0.42, open_promises: [], unresolved: [], audience: "experts",
+      paragraph: 0, position: 0, summary: "Ferries stop.",
     });
   });
 
@@ -150,7 +150,7 @@ describe("the draft reader in the document editor", () => {
     const { view, unmount } = await mount({ language });
     expect(mocked.lovmOpen).toHaveBeenCalledWith(PATH, TEXT);
     await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
-    expect(badges()).toEqual(["Filler", "Stumble", "Great (tentative)"]);
+    expect(badges()).toEqual(["Filler", "Stumble", "Turning point (tentative)"]);
     expect(screen.getByRole("slider").querySelectorAll("[data-sentence]")).toHaveLength(3);
 
     await act(async () => view().dispatch({ changes: { from: 0, insert: "Hi. " }, selection: { anchor: 4 } }));
@@ -248,8 +248,7 @@ describe("the draft reader in the document editor", () => {
     openPanel();
     expect(mocked.lovmStateAt).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "What the reader holds at the caret" }));
-    await waitFor(() => expect(panel()).toHaveTextContent("Could state your thesis42%"));
-    expect(panel()).toHaveTextContent("Reads as written forexperts");
+    await waitFor(() => expect(panel()).toHaveTextContent("What the reader thinks your point isFerries stop."));
     expect(mocked.lovmStateAt).toHaveBeenCalledWith(PATH, Array.from("😀 One thing. ").length);
   });
 
@@ -291,7 +290,7 @@ describe("the draft reader in the document editor", () => {
     fireEvent.change(screen.getByLabelText("Another reason"), { target: { value: " They know it " } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Dismiss" })));
     expect(mocked.lovmDismiss).toHaveBeenCalledWith(PATH, 1, "stumble", null, "They know it");
-    expect(badges()).toEqual(["Filler", "Great (tentative)"]);
+    expect(badges()).toEqual(["Filler", "Turning point (tentative)"]);
 
     expect(panel()).toHaveTextContent("You dismissed “Stumble” on the sentence at the caret.");
     fireEvent.click(screen.getByRole("button", { name: "Dismissed (1)" }));
@@ -356,7 +355,7 @@ describe("the draft reader in the document editor", () => {
     await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
     await caretTo(view(), "One");
     openPanel();
-    fireEvent.click(screen.getByRole("button", { name: "Great, 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turning point, 1" }));
     expect(badges()).toHaveLength(3);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Next mark" })));
     expect(view().state.selection.main.head).toBe(TEXT.indexOf("Three"));
@@ -449,6 +448,12 @@ describe("the draft reader in the document editor", () => {
     expect(mocked.lovmLens).toHaveBeenCalledWith(PATH, { kind: "predictability" });
     expect(toggle).toHaveAttribute("aria-pressed", "true");
     expect(document.querySelector(".cm-lovm-lens")).toHaveTextContent("One");
+    expect(toggle).not.toHaveTextContent("none");
+    // A draft nobody could have foreseen has no tint, and the button says so.
+    mocked.lovmLens.mockResolvedValue([]);
+    await analyse(analysisOf(TEXT, SENTENCES));
+    expect(document.querySelector(".cm-lovm-lens")).toBeNull();
+    expect(toggle).toHaveTextContent("none");
     await act(async () => fireEvent.click(toggle));
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     expect(document.querySelector(".cm-lovm-lens")).toBeNull();
@@ -466,19 +471,19 @@ describe("the draft reader in the document editor", () => {
     const { view } = await mount();
     await analyse(analysisOf(TEXT, SENTENCES, FLAGS, {
       profiles: {
-        preparation: SENTENCES.map((_, id) => ({ sentence: id, value: id === 0 ? -0.8 : 0.6 })),
+        surprise: SENTENCES.map((_, id) => ({ sentence: id, value: id === 0 ? -0.8 : 0.6 })),
       },
     }));
     const group = screen.getByRole("group", { name: "Reader arc profile" });
     const thread = within(group).getByRole("button", { name: "Thread" });
-    const prep = within(group).getByRole("button", { name: "Prep" });
+    const surprise = within(group).getByRole("button", { name: "Surprise" });
     expect(thread).toHaveAttribute("aria-pressed", "true");
-    expect(prep).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(prep);
-    expect(prep).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", expect.stringContaining("well-prepared"));
+    expect(surprise).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(surprise);
+    expect(surprise).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", expect.stringContaining("surprising"));
     await caretTo(view(), "One");
-    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", expect.stringContaining("unprepared jump"));
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", expect.stringContaining("predictable"));
   });
 
   it("shows what is expected at the caret until it is switched off", async () => {
@@ -579,11 +584,7 @@ describe("the draft reader in the document editor", () => {
         {
           paragraph: 0,
           position: end,
-          thesis: null,
           summary: "Winter schedules stop the ferry.",
-          open_promises: [],
-          unresolved: [],
-          audience: null,
         },
       ],
       events: [

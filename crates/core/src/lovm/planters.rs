@@ -20,8 +20,6 @@ pub enum Plant {
     Tangent,
     /// Two neighbouring words swapped.
     SwappedWords,
-    /// A promise of several things, of which only the first is delivered.
-    TruncatedEnumeration,
     /// The last paragraph replaced by one of another essay.
     UnrelatedEnding,
     /// An earlier paragraph again, in other words.
@@ -34,23 +32,19 @@ pub enum Plant {
     OppositeEnding,
     /// Two consecutive body paragraphs merged without a break.
     MergedParagraphs,
-    /// A body paragraph split in the middle into two.
-    SplitParagraph,
 }
 
 impl Plant {
-    pub const ALL: [Plant; 11] = [
+    pub const ALL: [Plant; 9] = [
         Plant::Unrelated,
         Plant::Tangent,
         Plant::SwappedWords,
-        Plant::TruncatedEnumeration,
         Plant::UnrelatedEnding,
         Plant::Paraphrase,
         Plant::Restatement,
         Plant::Register,
         Plant::OppositeEnding,
         Plant::MergedParagraphs,
-        Plant::SplitParagraph,
     ];
 
     pub fn needs_generator(&self) -> bool {
@@ -149,18 +143,6 @@ impl Plant {
                 paragraphs[last] = other.paragraphs[other.paragraphs.len() - 1].clone();
                 Unit::Paragraph(last)
             }
-            Plant::TruncatedEnumeration => {
-                let Some(enumeration) = essay.enumerations.get(variant) else {
-                    return Ok(None);
-                };
-                let Some(first) = enumeration.items.first() else {
-                    return Ok(None);
-                };
-                // Early, so that there is room after it for the rest to come.
-                let at = 1 + variant % 2;
-                paragraphs.insert(at, format!("{} {first}", enumeration.promise));
-                return located(essay, paragraphs, at, &enumeration.promise);
-            }
             Plant::SwappedWords => {
                 let Some((paragraph, sentence)) = swap_words(&paragraphs[at], variant) else {
                     return Ok(None);
@@ -238,26 +220,6 @@ impl Plant {
                 };
                 paragraphs[merge_at] = format!("{} {second}", paragraphs[merge_at]);
                 return located(essay, paragraphs, merge_at, &first_sentence);
-            }
-            Plant::SplitParagraph => {
-                let parsed = parse(std::slice::from_ref(&paragraphs[at]));
-                if parsed.sentences.len() < 2 {
-                    return Ok(None);
-                }
-                let mid = parsed.sentences.len() / 2;
-                let left = parsed.sentences[..mid]
-                    .iter()
-                    .map(|s| s.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let right = parsed.sentences[mid..]
-                    .iter()
-                    .map(|s| s.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                paragraphs[at] = left;
-                paragraphs.insert(at + 1, right);
-                Unit::Paragraph(at + 1)
             }
         };
         Ok(Some(Planted {

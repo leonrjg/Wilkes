@@ -129,25 +129,14 @@ fn describe(kind: EventKind) -> &'static str {
     match kind {
         EventKind::PredictableRun => "this reads as what anyone would have written",
         EventKind::SurprisalSpike => "the words here were not the ones expected, and it read as a stumble",
-        EventKind::AmbiguousReference => "it was unclear who or what a pronoun stood for",
-        EventKind::PromiseOpened => "this promises something the reader now waits for",
-        EventKind::PromiseDelivered => "this delivers something promised earlier",
-        EventKind::PromiseDangling => "something promised here never comes",
         EventKind::ThesisDrift => "this paragraph is far from the thesis",
         EventKind::FlowBreak => "the step from the paragraph before is rough",
-        EventKind::UnusedParagraph => "nothing later rests on this paragraph",
-        EventKind::UnpreparedParagraph => "the text before this paragraph does not prepare the reader for it",
         EventKind::MissingBreak => "the reader expected a paragraph break before this sentence",
-        EventKind::UnexpectedBreak => "this paragraph break comes earlier than the reader expected",
-        EventKind::WrongLink => "the transition word here pulls against how these sentences relate",
-        EventKind::MissingLink => "this shifts direction without a transition word",
-        EventKind::AgainstThesis => "this paragraph reads as arguing against the thesis",
         EventKind::Redundancy => "this repeats an earlier paragraph",
         EventKind::Filler => "this restates the sentence before it",
         EventKind::VoiceShift => "this does not sound like the rest",
         EventKind::Unsound => "this does not seem to hold, or to follow from what comes before it",
         EventKind::UnusedNote => "a note is not used anywhere",
-        EventKind::DependedOn => "much of what follows rests on this",
         EventKind::ThesisJump => "here the point of the piece becomes clear",
         EventKind::EndingOffTopic => "the ending does not come back to the opening",
         EventKind::EndingDisagrees => "the ending does not agree with the thesis",
@@ -489,14 +478,7 @@ impl AppContext {
 
     pub async fn lovm_state_at(&self, path: PathBuf, offset: usize) -> Result<ReaderState, String> {
         let draft = self.open_draft(&path)?;
-        let (_, configured) = self
-            .lovm_pass_inputs(&path)
-            .await
-            .map_err(|e| format!("{e:#}"))?;
-        let state = draft
-            .session
-            .lock()
-            .state_at(&configured.calibrations, offset);
+        let state = draft.session.lock().state_at(offset);
         state.ok_or_else(|| "There is nothing to have read before this position".to_string())
     }
 

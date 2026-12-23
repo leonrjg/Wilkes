@@ -88,31 +88,6 @@ pub fn local_windows(document: &Document, brief: &Brief, budget: usize) -> Vec<W
     windows
 }
 
-/// Runs of neighbouring paragraphs that, read with the opening and the
-/// conclusion, each fit in `budget`. One run when the whole draft fits.
-pub fn sections(document: &Document, budget: usize) -> Vec<Vec<usize>> {
-    let count = document.paragraphs.len();
-    if count < 3 {
-        return Vec::new();
-    }
-    let length = |index: usize| document.paragraphs[index].span.len() + 2;
-    let frame = length(0) + length(count - 1);
-    let room = budget.saturating_sub(frame).max(1);
-    let mut sections: Vec<Vec<usize>> = vec![Vec::new()];
-    let mut used = 0;
-    for index in 1..count - 1 {
-        let current = sections.last_mut().expect("starts with one section");
-        if !current.is_empty() && used + length(index) > room {
-            sections.push(vec![index]);
-            used = length(index);
-        } else {
-            current.push(index);
-            used += length(index);
-        }
-    }
-    sections
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::segment::IdSource;
@@ -153,12 +128,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sections_cover_the_body_once() {
-        let document = document(9);
-        let parts = sections(&document, 300);
-        assert!(parts.len() > 1);
-        assert_eq!(parts.concat(), (1..8).collect::<Vec<_>>());
-        assert_eq!(sections(&document, 1 << 20).len(), 1);
-    }
 }

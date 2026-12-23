@@ -80,15 +80,15 @@ describe("the editor's marks", () => {
       expect(gutterMarks()).toEqual([]);
       expect(sentences()).toEqual([]);
       const snapshot = snapshotOf({
-        0: { badge: "turning_point" },
+        0: { badge: "book" },
         1: { badge: "stumble" },
-        2: { badge: "great", tentative: true, provisional: true },
+        2: { badge: "turning_point", tentative: true, provisional: true },
       });
       view.dispatch({ effects: setLovmMarks.of(marksOf(snapshot, { tentative: true, remarks: false })) });
       expect(gutterMarks().map((mark) => mark.getAttribute("aria-label"))).toEqual([
-        "Turning point. Explain this sentence",
+        "Book. Explain this sentence",
         "Stumble. Explain this sentence",
-        "Great (tentative, may still resolve). Explain this sentence",
+        "Turning point (tentative, may still resolve). Explain this sentence",
       ]);
       expect(gutterMarks().map((mark) => mark.classList.contains("cm-lovm-tentative"))).toEqual([false, false, true]);
       expect(gutterMarks().map((mark) => view.posAtDOM(mark))).toEqual(

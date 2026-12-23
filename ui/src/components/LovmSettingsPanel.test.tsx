@@ -442,7 +442,7 @@ describe("LovmSettingsPanel", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Measure again" })));
     expect(api.lovmValidate).toHaveBeenCalledOnce();
     act(() => handlers.validation!({ phase: "signals", item: "flow", done: 3, total: 12, error: null }));
-    expect(screen.getByRole("status")).toHaveTextContent("Scoring signals: flow (3 of 12)");
+    expect(screen.getByRole("status")).toHaveTextContent("Reading test texts: flow (3 of 12)");
     expect(screen.getByRole("progressbar", { name: "Measurement progress" })).toHaveAttribute("aria-valuenow", "3");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
     expect(api.lovmCancelValidation).toHaveBeenCalledOnce();

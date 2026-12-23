@@ -103,14 +103,14 @@ export default function LovmBrief({ session, brief }: { session: LovmSession; br
           <span className="block text-xs font-medium text-[var(--text-main)]">Thesis, in a sentence</span>
           <textarea rows={3} placeholder="What the piece ultimately argues…" {...field("thesis")} />
           <span className="block text-[11px] leading-snug text-[var(--text-dim)]">
-            The reader never sees it. Whether they could have stated it is what is measured.
+            The reader never sees it. What is measured is where in the text it becomes clear.
           </span>
         </label>
         <label className="block space-y-1.5">
           <span className="block text-xs font-medium text-[var(--text-main)]">Who it is for</span>
           <input type="text" placeholder="e.g. Practising clinicians, first-year students…" {...field("audience")} />
           <span className="block text-[11px] leading-snug text-[var(--text-dim)]">
-            Shown beside who the text reads as written for. Say what they know, to have terms checked for them.
+            Say what they know, to have the terms below checked for them.
           </span>
         </label>
         <label className="block space-y-1.5">

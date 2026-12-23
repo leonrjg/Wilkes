@@ -11,7 +11,7 @@ import LovmLine from "./LovmLine";
 const SENTENCES = ["One.", "Two.", "Three.", "Four.", "Five."];
 const doc = Text.of([SENTENCES.join(" ")]);
 const analysis = {
-  ...analysisOf(SENTENCES.join(" "), SENTENCES, { 1: { badge: "stumble" }, 2: { badge: "great", tentative: true } }),
+  ...analysisOf(SENTENCES.join(" "), SENTENCES, { 1: { badge: "stumble" }, 2: { badge: "turning_point", tentative: true } }),
   positions: "editor",
 } as EditorAnalysis;
 
@@ -39,7 +39,7 @@ describe("LovmLine", () => {
     const readout = screen.getByTestId("lovm-line-readout");
     expect(readout).toHaveTextContent("Three.");
     expect(readout).toHaveTextContent("Sentence 3 of 5");
-    expect(readout).toHaveTextContent("Great");
+    expect(readout).toHaveTextContent("Turning point");
     fireEvent.click(line);
     expect(onGoTo).toHaveBeenCalledWith(2);
     fireEvent.doubleClick(line);
@@ -65,7 +65,7 @@ describe("LovmLine", () => {
     const withProfiles = {
       ...analysis,
       profiles: {
-        preparation: SENTENCES.map((_, id) => ({ sentence: id, value: id === 1 ? -0.7 : 0.6 })),
+        surprise: SENTENCES.map((_, id) => ({ sentence: id, value: id === 1 ? -0.7 : 0.6 })),
       },
     } as EditorAnalysis;
     const handlers = { onHover: vi.fn(), onGoTo: vi.fn(), onExplain: vi.fn() };
@@ -75,11 +75,11 @@ describe("LovmLine", () => {
         doc={doc}
         verdicts={withProfiles.verdicts}
         current={1}
-        profile="preparation"
+        profile="surprise"
         {...handlers}
       />,
     );
     const line = screen.getByRole("slider", { name: "Reader's line across the document" });
-    expect(line).toHaveAttribute("aria-valuetext", "Sentence 2 of 5 · Stumble · unprepared jump");
+    expect(line).toHaveAttribute("aria-valuetext", "Sentence 2 of 5 · Stumble · predictable");
   });
 });

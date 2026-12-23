@@ -44,13 +44,6 @@ pub struct Paragraph {
     pub sentences: std::ops::Range<usize>,
 }
 
-/// A word and where it sits in the document.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Word<'a> {
-    pub span: Span,
-    pub text: &'a str,
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Document {
     pub text: String,
@@ -182,38 +175,6 @@ impl Document {
         let end = span.end.min(self.len());
         let start = span.start.min(end);
         &self.text[self.bytes[start]..self.bytes[end]]
-    }
-
-    /// The words inside `span`: runs of letters, digits, and the apostrophes
-    /// and hyphens between them.
-    pub fn words(&self, span: Span) -> Vec<Word<'_>> {
-        let mut words = Vec::new();
-        let mut start = None;
-        let end = span.end.min(self.len());
-        let characters: Vec<char> = self.slice(span).chars().collect();
-        for offset in 0..=characters.len() {
-            let inside = characters.get(offset).is_some_and(|c| {
-                c.is_alphanumeric()
-                    || (matches!(c, '\'' | '\u{2019}' | '-')
-                        && start.is_some()
-                        && characters
-                            .get(offset + 1)
-                            .is_some_and(|next| next.is_alphanumeric()))
-            });
-            match (inside, start) {
-                (true, None) => start = Some(offset),
-                (false, Some(from)) => {
-                    let found = Span::new(span.start + from, (span.start + offset).min(end));
-                    words.push(Word {
-                        span: found,
-                        text: self.slice(found),
-                    });
-                    start = None;
-                }
-                _ => {}
-            }
-        }
-        words
     }
 
     pub fn sentence_index(&self, id: u64) -> Option<usize> {
@@ -496,23 +457,7 @@ mod tests {
         assert_eq!(document.sentences[0].span, Span::new(0, 13));
         assert_eq!(document.sentences[1].span, Span::new(14, 28));
         assert_eq!(document.slice(Span::new(5, 6)), "😀");
-        let words: Vec<_> = document.words(document.sentences[1].span);
-        assert_eq!(words[1].text, "Ñu");
-        assert_eq!(document.slice(words[1].span), "Ñu");
-    }
-
-    #[test]
-    fn words_keep_their_inner_apostrophes_and_hyphens() {
-        let document = parse("The well-known writer's 'trick' didn't work.");
-        let words: Vec<_> = document
-            .words(document.sentences[0].span)
-            .iter()
-            .map(|w| w.text)
-            .collect();
-        assert_eq!(
-            words,
-            ["The", "well-known", "writer's", "trick", "didn't", "work"]
-        );
+        assert_eq!(document.slice(Span::new(20, 22)), "Ñu");
     }
 
     #[test]

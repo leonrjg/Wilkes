@@ -271,13 +271,11 @@ describe("LovmSession", () => {
     session.attach(doc, 0);
     await flush();
     api.lovmStateAt.mockResolvedValue({
-      paragraph: 0, position: 12, thesis: 0.4, audience: null, unresolved: [],
-      open_promises: [{ start: 2, end: 5 }],
+      paragraph: 0, position: 12, summary: "One.",
     });
     const state = await session.stateAt(13);
     expect(api.lovmStateAt).toHaveBeenCalledWith(PATH, 12);
     expect(state!.position).toBe(13);
-    expect(doc.sliceString(state!.open_promises[0].start, state!.open_promises[0].end)).toBe("One");
   });
 
   it("hides a dismissed badge at once, and shows a restored one", async () => {
@@ -299,7 +297,7 @@ describe("LovmSession", () => {
     session.followRewrite({ start: from, end: from + "Better.".length }, "stumble");
     const text = doc.toString();
     const sentences = [SENTENCES[0], "Better.", SENTENCES[2]];
-    const flags = { 0: { badge: "filler" as const }, 1: { badge: "great" as const } };
+    const flags = { 0: { badge: "filler" as const }, 1: { badge: "turning_point" as const } };
     const result = () => regradeResult(session.getSnapshot()!, false);
     expect(result()).toBeNull();
     receive(analysisOf(TEXT, SENTENCES, {}, { revision: 0 }));
@@ -307,7 +305,7 @@ describe("LovmSession", () => {
     receive(analysisOf(text, sentences, {}, { revision: 1, running: ["pause", "idle"] }));
     expect(result()).toBeNull();
     receive(analysisOf(text, sentences, flags, { revision: 1, running: ["idle"] }));
-    expect(result()).toEqual(["great"]);
+    expect(result()).toEqual(["turning_point"]);
   });
 });
 

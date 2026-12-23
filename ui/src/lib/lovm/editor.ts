@@ -188,7 +188,7 @@ function lensTint(value: number): Decoration {
     const share = step / LENS_STEPS;
     tint = Decoration.mark({
       class: "cm-lovm-lens",
-      attributes: { style: `--lovm-lens: ${share}`, title: `${Math.round(share * 100)}%` },
+      attributes: { style: `--lovm-lens: ${share}`, title: `The reader saw each word here coming with a ${Math.round(share * 100)}% chance, on average` },
     });
     lensTints.set(step, tint);
   }
@@ -540,7 +540,7 @@ const theme = EditorView.baseTheme({
     textDecorationColor: "transparent",
     backgroundColor: "transparent",
   },
-  ".cm-lovm-lens": { backgroundColor: "rgba(var(--lovm-lens-hue), calc(var(--lovm-lens) * 0.42))" },
+  ".cm-lovm-lens": { backgroundColor: "rgba(var(--lovm-lens-hue), calc(0.12 + var(--lovm-lens) * 0.4))" },
   ".cm-lovm-current": {
     backgroundColor: "var(--hl-match-bg)",
     borderRadius: "3px",

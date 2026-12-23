@@ -362,8 +362,6 @@ pub struct TokenLogprob {
     pub start: usize,
     pub end: usize,
     pub logprob: f64,
-    #[serde(default)]
-    pub entropy: Option<f64>,
     pub alternatives: Vec<Alternative>,
 }
 

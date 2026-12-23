@@ -4,7 +4,7 @@ LOVM reads a draft the way a first-time reader would and reports what happened t
 
 It is built from model-agnostic components. A model is described by what it can provide; a signal states what it needs; whatever a given model supports is measured on that model and shown accordingly.
 
-Later measurements and the changes they bring are in [addendum 1](lovm-addendum-1.md) and [addendum 2](lovm-addendum-2.md). [Addendum 3](lovm-addendum-3.md) adds the reasoning checker and [addendum 4](lovm-addendum-4.md) the decisions, which replace the claim check and the search for missed outline points. [Addendum 5](lovm-addendum-5.md) says why nothing here reads a model's hidden states any more.
+Later measurements and the changes they bring are in [addendum 1](lovm-addendum-1.md) and [addendum 2](lovm-addendum-2.md). [Addendum 3](lovm-addendum-3.md) adds the reasoning checker and [addendum 4](lovm-addendum-4.md) the decisions, which replace the claim check and the search for missed outline points. [Addendum 5](lovm-addendum-5.md) says why nothing here reads a model's hidden states any more, and [addendum 6](lovm-addendum-6.md) which of the reader's signals held up on real texts and what became of the others.
 
 ## 1. How it fits together
 
@@ -13,9 +13,9 @@ signals  ->  events  ->  verdicts and reader state  ->  editor surfaces
 ```
 
 - **Signal**: one measurement from one source, over tokens, sentences, paragraphs or the whole document.
-- **Event**: something that happened at a span ("a promise opened", "this word was unexpected"), with the signals that support it.
+- **Event**: something that happened at a span ("a paragraph break is missing", "this word was unexpected"), with the signals that support it.
 - **Verdict**: the badge a sentence gets, derived from its events.
-- **Reader state**: what the reader holds at a position: inferred thesis, open promises, unresolved references, assumed audience.
+- **Reader state**: what the reader holds at a position: their one-line takeaway so far.
 
 Signal sources are the model roles: the existing `Embedder` and `Generator`, a second embedder slot for style (3.11), and a new `Reader` (3.1).
 
@@ -56,8 +56,8 @@ Removed, see [addendum 5](lovm-addendum-5.md).
 
 Versioned data shipped with Wilkes, used to validate signals.
 
-- **Labelled sets**: items that carry their own answer, such as beginner and expert explanations.
-- **Planters**: procedures that plant one known flaw in a host text and record where: an unrelated paragraph, a same-subject tangent, a paraphrase of an earlier paragraph, a restating sentence, a swapped word pair, a register rewrite, a truncated enumeration, a conclusion that argues the opposite. Planters that rewrite text use the `Generator`. Host texts are bundled essays and the writer baseline.
+- **Labelled sets**: essays that carry their own answers: where the thesis is stated, where sections start, which notes are used.
+- **Planters**: procedures that plant one known flaw in a host text and record where: an unrelated paragraph, a same-subject tangent, a paraphrase of an earlier paragraph, a restating sentence, a swapped word pair, two merged paragraphs, a register rewrite, a conclusion that argues the opposite. Planters that rewrite text use the `Generator`. Host texts are bundled essays and the writer baseline.
 
 ### 3.5 Signal registry
 
@@ -105,12 +105,12 @@ One per open document. It owns:
 - **Scheduling** in three cadences:
   - *keystroke*: extend the reader's prefix; token log-probabilities and the expected continuation;
   - *pause*: embedding and continuation signals for changed units and the units that depend on them;
-  - *idle or on request*: per-paragraph removal tests, explanations.
+  - *idle or on request*: the takeaway paragraph by paragraph, decisions, explanations.
 - **Cancellation**: an edit cancels work it has made stale.
 - **Normalisation**: each score is expressed as a rank within the document and relative to the writer baseline.
 - **Windows** for documents longer than the reader can hold. The window size comes from memory per token, measured for the installed reader at install.
-  - *Local signals* (predictability, promises, reference) read overlapping windows aligned to paragraph boundaries, each prefixed with the brief's thesis and the opening paragraph.
-  - *Document-level signals* (dependency, thesis likelihood) read the opening, the conclusion and the candidate paragraphs. Dependency is measured per section first, then per paragraph inside the sections that carry weight.
+  - *Local signals* (predictability) read overlapping windows aligned to paragraph boundaries, each prefixed with the brief's thesis and the opening paragraph.
+  - *Document-level signals* (turning point, missing break) read the opening and what comes last before the place in question.
 
 It emits events as they are established, revised or withdrawn.
 
@@ -133,9 +133,9 @@ It emits events as they are established, revised or withdrawn.
 In the text:
 
 - a badge after each sentence, filled for established events and outlined for tentative ones;
-- an underline on the very words a badge is about, where its event is about words (a surprisal spike, an ambiguous reference);
+- an underline on the very words a badge is about, where its event is about words (a surprisal spike);
 - margin remarks beside the sentences that caused them;
-- a lens that tints the text by predictability;
+- a lens that tints the sentences the reader could largely have predicted, see [addendum 6](lovm-addendum-6.md);
 - the expected continuation at the caret.
 
 Above the text, one row: the number of marks and the way to the next and the previous, the line across the piece with a point at each mark, linked to the text both ways, what is drawn in the text (View), and the panel (Review). When the signals have not been measured on the models in use, or none of them is reliable on these, the row says so in place of the line: a draft without marks must not pass for a good one when the reader could not have made any. A pause or idle pass is announced as it starts, so that what a quick pass found is not taken for all there is.
@@ -143,7 +143,7 @@ Above the text, one row: the number of marks and the way to the next and the pre
 In the panel:
 
 - **Marks**: every mark in the order of the text, by kind if wanted, each led by what happened to the reader and at which words. The one at the caret is open where it stands in the list: its sentence, why (in words, with the evidence and how many sources agree), a rewrite to accept or not, which is then graded again, and dismissing it with a reason, kept with the document. Below them are the dismissed ones, the checks that failed, and what the reader holds at the caret.
-- **Brief**: the brief editor, which keeps what is typed and says what each field is used for. Thesis and source notes are read by signals; the audience is shown beside the one the text reads as written for; the outline and the terms to explain are put to the decision model, see [addendum 4](lovm-addendum-4.md).
+- **Brief**: the brief editor, which keeps what is typed and says what each field is used for. Thesis and source notes are read by signals; the audience, the outline and the terms to explain are put to the decision model, see [addendum 4](lovm-addendum-4.md).
 - **Versions**: badges that appeared, cleared or changed between a saved version and the text as it is.
 
 In the settings: the two steps that make it work, choosing a reader and measuring the signals on it, then the models that add to it, then the signals by tier.
@@ -159,16 +159,12 @@ First-pass results are from `Qwen3.5-2B-Base` and three embedding models on smal
 | Signal | Claim | Needs | First pass |
 |---|---|---|---|
 | Predictability | This run is what anyone would write; this token is a stumble | Token log-probabilities | Clichés lower in 17 of 17 pairs; word-order errors raised surprisal in 98% |
-| Open promise | An enumerated promise is open or delivered | Continuation scoring | 0.85 while open, 0.01 once delivered |
-| Reference | A pronoun has more than one plausible antecedent | Continuation scoring | AUC 0.89 |
-| Audience | Who the text reads as written for | Continuation scoring | 12 of 12 on very distinct texts |
-| Unused paragraph | Nothing later rests on this | Continuation scoring per removal | 3 of 6 first, the rest second |
-| Dependency ordering | What the conclusion rests on most | Continuation scoring per removal | Disagreed with attention and attribution, since removed |
-| Thesis likelihood | How well the reader could state the thesis here | Continuation scoring, brief | Jumps when the thesis is stated; weak on tangents |
+| Turning point | The thesis becomes clear in this paragraph | Continuation scoring, brief | Jumps when the thesis is stated; weak on tangents |
+| Missing break | A paragraph break is expected here | Continuation scoring | See [addendum 2](lovm-addendum-2.md) |
 | Flow | A rough transition between paragraphs | Embedder | 9 of 9 on unrelated and on tangent paragraphs |
 | Thesis drift | A paragraph far from the thesis | Embedder, brief | 9 of 9 and 9 of 9 |
-| Redundancy | A paragraph repeats a distant one | Embedder; token log-probabilities to corroborate | Top pair in 9 of 9 |
-| Filler | A sentence restates the one before | Embedder; token log-probabilities to corroborate | AUC 0.89–0.98 |
+| Redundancy | A paragraph repeats a distant one | Embedder | Top pair in 9 of 9 |
+| Filler | A sentence restates the one before | Embedder | AUC 0.89–0.98 |
 | Coverage | A note is unused | Embedder, notes | AUC 0.91–0.96 |
 | Voice | A passage does not sound like the rest | Style embedder | StyleDistance 3 of 3; general embedders 3 of 9 |
 | Ending on topic | The conclusion addresses the opening | Embedder | Detects unrelated endings only |
@@ -180,20 +176,20 @@ First-pass results are from `Qwen3.5-2B-Base` and three embedding models on smal
 | Badge | Events behind it |
 |---|---|
 | Book | Predictable run |
-| Stumble | Surprisal spike or ambiguous reference |
-| Sets up, pays off, dangling | Promise opened, delivered, or open when the conclusion starts |
-| Off-thesis, tangent | Drift, flow break and unused paragraph together; two of the three for a tangent |
+| Stumble | Surprisal spike |
+| Off-thesis | An ending off the topic or against the thesis |
+| Tangent | Drift and flow break together |
+| Break here | Missing break |
 | Said already | Redundancy |
 | Filler | Filler |
 | Voice shift | Voice |
 | Doesn't hold | Unsound step, see [addendum 3](lovm-addendum-3.md) |
 | Decision | A question the writer has asked of every draft, see [addendum 4](lovm-addendum-4.md) |
-| Great | Surprising and depended on; provisional until the draft is complete |
 | Turning point | The paragraph where thesis likelihood jumps |
 
 ## 6. Implementation tasks
 
-Grouped by milestone, in build order. Each milestone leaves something usable; tasks within one are listed in dependency order. This is the list as it was planned: what M5, M6 and M7 say of hidden states, dictionaries, attention and attribution was built and has been removed, see [addendum 5](lovm-addendum-5.md).
+Grouped by milestone, in build order. Each milestone leaves something usable; tasks within one are listed in dependency order. This is the list as it was planned: what M5, M6 and M7 say of hidden states, dictionaries, attention and attribution was built and has been removed, see [addendum 5](lovm-addendum-5.md), as have the promise, reference, audience, removal and thesis likelihood signals, see [addendum 6](lovm-addendum-6.md).
 
 ### M1. Reader role
 

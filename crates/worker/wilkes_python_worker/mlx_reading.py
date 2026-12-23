@@ -389,16 +389,12 @@ class MlxReader(Reader):
         import mlx.core as mx
 
         logprobs = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
-        probs = mx.exp(logprobs)
-        entropy = -mx.sum(mx.where(probs > 0, probs * logprobs, 0.0), axis=-1)
         chosen = mx.take_along_axis(logprobs, mx.array(targets)[:, None], axis=-1)[:, 0]
         best, values = self._likeliest_of(logprobs, MAX_ALTERNATIVES)
-        mx.eval(chosen, best, values, entropy)
+        mx.eval(chosen, best, values)
         return [
-            TokenRecord(value, sorted(zip(ids, row), key=lambda pair: -pair[1]), float(ent))
-            for value, ids, row, ent in zip(
-                chosen.tolist(), best.tolist(), values.tolist(), entropy.tolist()
-            )
+            TokenRecord(value, sorted(zip(ids, row), key=lambda pair: -pair[1]))
+            for value, ids, row in zip(chosen.tolist(), best.tolist(), values.tolist())
         ]
 
     @staticmethod

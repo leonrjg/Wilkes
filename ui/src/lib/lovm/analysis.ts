@@ -19,10 +19,6 @@ export type EditorAnalysis = Analysis & { readonly positions: "editor" };
 
 type SpanMap = (span: TextSpan) => TextSpan | null;
 
-function present<T>(value: T | null): value is T {
-  return value !== null;
-}
-
 /** The analysis with every position passed through `mapSpan` and
  *  `mapPosition`. What stands on text that is gone goes with it. */
 function relocate(analysis: Analysis, mapSpan: SpanMap, mapPosition: (position: number) => number): EditorAnalysis {
@@ -57,23 +53,10 @@ function relocate(analysis: Analysis, mapSpan: SpanMap, mapPosition: (position: 
     verdicts: analysis.verdicts.filter((verdict) => sentenceIds.has(verdict.sentence)),
     states: analysis.states
       .filter((state) => paragraphIds.has(state.paragraph))
-      .map((state) => relocateState(state, mapSpan, mapPosition)),
+      .map((state) => ({ ...state, position: mapPosition(state.position) })),
     line: analysis.line.filter((point) => sentenceIds.has(point.sentence)),
     profiles,
     expected: analysis.expected && { ...analysis.expected, position: mapPosition(analysis.expected.position) },
-  };
-}
-
-function relocateState(
-  state: ReaderState,
-  mapSpan: SpanMap,
-  mapPosition: (position: number) => number,
-): ReaderState {
-  return {
-    ...state,
-    position: mapPosition(state.position),
-    open_promises: state.open_promises.map(mapSpan).filter(present),
-    unresolved: state.unresolved.map(mapSpan).filter(present),
   };
 }
 
@@ -105,7 +88,7 @@ export const fromWire = {
   },
   state(state: ReaderState, doc: Text): ReaderState {
     const index = new CodePointIndex(doc.toString());
-    return relocateState(state, spanFromWire(index), (position) => index.toUtf16(position));
+    return { ...state, position: index.toUtf16(state.position) };
   },
   lens(spans: LensSpan[], doc: Text): LensSpan[] {
     const toEditor = spanFromWire(new CodePointIndex(doc.toString()));

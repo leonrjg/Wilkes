@@ -179,25 +179,14 @@ export type Tier = "established" | "tentative" | "corroborating" | "uninformativ
 export type EventKind =
   | "predictable_run"
   | "surprisal_spike"
-  | "ambiguous_reference"
-  | "promise_opened"
-  | "promise_delivered"
-  | "promise_dangling"
   | "thesis_drift"
   | "flow_break"
-  | "unused_paragraph"
-  | "unprepared_paragraph"
   | "missing_break"
-  | "unexpected_break"
-  | "wrong_link"
-  | "missing_link"
-  | "against_thesis"
   | "redundancy"
   | "filler"
   | "voice_shift"
   | "unsound"
   | "unused_note"
-  | "depended_on"
   | "thesis_jump"
   | "ending_off_topic"
   | "ending_disagrees"
@@ -206,23 +195,14 @@ export type EventKind =
 export type Badge =
   | "book"
   | "stumble"
-  | "sets_up"
-  | "pays_off"
-  | "dangling"
   | "off_thesis"
   | "tangent"
-  | "unprepared"
-  | "against_thesis"
   | "break_here"
-  | "early_break"
-  | "wrong_link"
-  | "missing_link"
   | "said_already"
   | "filler"
   | "voice_shift"
   | "unsound"
   | "decision"
-  | "great"
   | "turning_point";
 
 /** How a measurement came about. */
@@ -264,7 +244,7 @@ export interface ReaderEvent {
   /** 0 to 1. Agreement between independent sources raises it. */
   strength: number;
   support: Support[];
-  /** The other end of it: the passage repeated, the promise delivered. */
+  /** The other end of it: the passage repeated. */
   related: TextSpan | null;
   /** The term, the note, the top alternatives: what the kind alone cannot say. */
   detail: string | null;
@@ -305,14 +285,8 @@ export interface Verdict {
 export interface ReaderState {
   paragraph: number;
   position: number;
-  /** 0 to 1: how well the reader could state the thesis here. */
-  thesis: number | null;
   /** What the reader thinks the point of the piece is by here, in one line. */
   summary?: string | null;
-  open_promises: TextSpan[];
-  unresolved: TextSpan[];
-  /** The audience the text reads as written for. */
-  audience: string | null;
 }
 
 export interface LinePoint {
@@ -363,7 +337,7 @@ export type Lens = { kind: "predictability" };
 
 export interface LensSpan {
   span: TextSpan;
-  /** 0 to 1, within the document. */
+  /** 0 to 1: the chance the reader gave each word of it, on average. */
   value: number;
 }
 

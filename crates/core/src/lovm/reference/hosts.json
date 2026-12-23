@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "essays": [
     {
       "id": "ward-handover",
@@ -30,39 +30,6 @@
         "Night staff eat strangely, and every ward has its own version of it. Ours had a toaster until the fire officer found it, and after that a rice cooker that was never officially there. I have had birthday cake at four in the morning and cold curry at six. My sister works in a bakery and is the only person I know whose meals make less sense than mine.",
         "Uniforms have changed four times since I qualified. The first was a dress with a belt and a fob watch, and it had one pocket that tore under the weight of a pair of scissors. Then we had tunics in a blue that turned grey after a month of hospital laundry. The present ones are comfortable and shapeless, and patients can no longer tell the sister from the physiotherapist.",
         "The staff room looks out on the old chapel, which is used now for storing beds. In summer swifts nest under its gutters, and the consultants on the third floor keep a list of the date they arrive. I have seen a professor of medicine lean half out of a window to count them. The hospital nearly blocked the holes one year, and there were more letters about it than about the car park."
-      ],
-      "enumerations": [
-        {
-          "promise": "Three things go missing when the phone rings halfway through a patient.",
-          "items": [
-            "The first is the detail that was about to be said, because nobody remembers where the sentence stopped.",
-            "The second is the question the listener was forming.",
-            "The third is the order of the list, so that the next name spoken is the wrong one."
-          ]
-        },
-        {
-          "promise": "A good handover answers two questions about every bed.",
-          "items": [
-            "It says what has changed since the morning.",
-            "It says what the day nurse would be watching for if she were staying the night."
-          ]
-        },
-        {
-          "promise": "The hospital would need to change four things to make this work.",
-          "items": [
-            "The rota would have to overlap the shifts by twenty minutes.",
-            "The payroll system would have to count those minutes for both teams.",
-            "Somebody outside the nursing numbers would have to sit at the desk.",
-            "The medical staff would have to be told, in writing, to stay away."
-          ]
-        },
-        {
-          "promise": "There were two complaints during the ten weeks of the red sign.",
-          "items": [
-            "One came from a registrar who had walked up from the second floor to ask about a discharge letter.",
-            "The other came from a visitor who wanted a vase."
-          ]
-        }
       ],
       "notes": [
         {
@@ -133,39 +100,6 @@
         "Containers have also had a long second career on land. Architects have stacked them into student housing in Amsterdam, and there are restaurants, laboratories and swimming pools made from them. The results photograph well. Residents report that they are hot in July, cold in January and noisy in the rain, which any docker might have told the architect for nothing.",
         "The vocabulary of the docks disappeared along with the work. Longshoremen spoke of dunnage, of slings and tallymen, and of broaching, which meant helping oneself to the whisky. Songs were sung to time a lift, and several survive in archives on wax cylinders. A modern crane operator sits alone in a glass cabin forty metres up and listens to the radio.",
         "About the boxes that fall overboard there is a small literature of its own. In 1992 a container of plastic bath toys broke open in the Pacific, and oceanographers spent years collecting reports of yellow ducks on beaches from Alaska to Maine. The ducks improved several models of ocean currents. They faded to white in the sun, and collectors now pay good prices for them."
-      ],
-      "enumerations": [
-        {
-          "promise": "The delegates had three questions in front of them.",
-          "items": [
-            "They had to decide how long the box should be.",
-            "They had to decide how strong its corners should be, given that six or more would be stacked on top.",
-            "They had to decide how a crane in any country would take hold of it."
-          ]
-        },
-        {
-          "promise": "Two kinds of business existed after the agreement that had made no sense before it.",
-          "items": [
-            "The first was the leasing firm, which owned tens of thousands of boxes and not a single ship.",
-            "The second was the public terminal, which handled the cargo of whoever paid."
-          ]
-        },
-        {
-          "promise": "A railway considering containers in 1960 had four reasons to wait.",
-          "items": [
-            "It did not know which length would win.",
-            "It did not know whether the ports on its lines would buy cranes.",
-            "Its existing wagons had twenty years of life left in them.",
-            "Its competitors were waiting too."
-          ]
-        },
-        {
-          "promise": "London's docks failed for two connected reasons.",
-          "items": [
-            "Their basins were too narrow and too far upriver for ships built around the standard box.",
-            "Their owners spent the decisive years repairing warehouses that the standard box had made unnecessary."
-          ]
-        }
       ],
       "notes": [
         {
@@ -238,40 +172,6 @@
         "My kitchen's about the size of a wardrobe, since you ask. The oven door and the back door can't both be open, so if the bins need doing while there's a chicken in, the bins wait. There's a window over the sink that looks straight into next door's window over their sink. We wave. We've never once spoken about it in the street.",
         "Dale and I met at a pub quiz, where we came last out of fourteen teams. The round that finished us was flags. He was convinced about Paraguay and he was wrong about it in front of everyone, loudly, twice. We've been back most years since, and our best result is ninth, on a night when there was football on."
       ],
-      "enumerations": [
-        {
-          "promise": "There are three signs that a dinner has made it onto the list.",
-          "items": [
-            "You buy the stuff for it without writing anything down.",
-            "You can hold a conversation while you make it.",
-            "Somebody in the house has given it a nickname."
-          ]
-        },
-        {
-          "promise": "I only ever give Dale two rules.",
-          "items": [
-            "Don't add a fifth dinner until the fourth one comes out right twice running.",
-            "Don't apologise for it at the table."
-          ]
-        },
-        {
-          "promise": "Making the same soup over and over taught me four things about onions.",
-          "items": [
-            "They take twenty minutes, whatever anyone says.",
-            "They need more salt than you think and they need it early.",
-            "A lid makes them sweet and no lid makes them brown.",
-            "Red ones go a horrible colour in soup."
-          ]
-        },
-        {
-          "promise": "You'll go through three stages with every one of these dinners.",
-          "items": [
-            "First you follow it like the law.",
-            "Then you get cocky and ruin it.",
-            "Then one night it just comes out right, and you couldn't say what you did."
-          ]
-        }
-      ],
       "notes": [
         {
           "text": "Study of novice cooks: attention goes to reading the instructions, and little is remembered about the food itself afterwards.",
@@ -341,39 +241,6 @@
         "I was given a sundial for my sixtieth birthday and have been unable to find a place for it. The lawn gets sun until two and the terrace gets it after three, so a truthful dial would have to be carried across the garden at lunchtime. It sits at present in the shed, where it is always noon. My wife says it is the only clock in the house that has never made us late.",
         "Garden gates deserve more attention than they get. The one at the vicarage is wrought iron and closes with a sound like a good car door. Ours has been painted eleven times, to judge by the chips, and the fourth coat was a pink that I think about often. A gate is the only part of a garden that everyone touches, including the people who are delivering pizza to the wrong address.",
         "The village show has a class for the longest runner bean, and feeling runs high. One exhibitor was accused some years ago of joining two together with a cocktail stick. The committee appointed a retired dentist to examine the entries, and he does so with a small mirror. Last August the winner was a shade under seventeen inches, and it was entirely inedible."
-      ],
-      "enumerations": [
-        {
-          "promise": "Leaves do three jobs for a bed between November and March.",
-          "items": [
-            "They keep the worst of the frost off the roots.",
-            "They stop heavy rain from beating the surface into a crust.",
-            "They feed the worms, who do the digging."
-          ]
-        },
-        {
-          "promise": "There are only two places from which I still clear them.",
-          "items": [
-            "One is the lawn, which needs its light.",
-            "The other is the front path, which needs its postman."
-          ]
-        },
-        {
-          "promise": "Four creatures have moved into my borders since I stopped tidying them.",
-          "items": [
-            "The first was a hedgehog, who arrived in October and was audible.",
-            "A pair of wrens followed.",
-            "Then came a toad the size of a bread roll.",
-            "The slow-worm turned up last, under a piece of slate."
-          ]
-        },
-        {
-          "promise": "The man with the blower gives two reasons for owning it.",
-          "items": [
-            "He says that it is quicker than a rake, although he has been out there since nine.",
-            "He says that his back is bad, and then he lifts the thing on to his shoulder."
-          ]
-        }
       ],
       "notes": [
         {
@@ -446,40 +313,6 @@
         "You will have noticed the cat. She comes in for Bach and leaves for anything with octaves, and several pupils have taken this personally. She is fourteen now and deaf on one side, so her opinions are less reliable than they were. Please do not let her sit on the pedals.",
         "Metronomes used to be handsome objects. Mine is a mahogany pyramid made in Paris, and it ticks unevenly unless I put a folded postcard under the left foot. The postcard is from Whitby. A pupil offered to replace it with something on his telephone, and I thanked him and turned the postcard round so that he could see the abbey."
       ],
-      "enumerations": [
-        {
-          "promise": "Before you raise the tempo, I want you to be able to say yes to three questions.",
-          "items": [
-            "Did every note sound when it was meant to?",
-            "Did you know where your hand was going before it left?",
-            "Was your shoulder as loose at the end as it was at the beginning?"
-          ]
-        },
-        {
-          "promise": "There are two ways to ruin a week of careful work.",
-          "items": [
-            "One is to play the piece through at full speed for a visiting aunt.",
-            "The other is to keep going when you are tired, because a tired hand begins to guess again."
-          ]
-        },
-        {
-          "promise": "I divide half an hour of practice into four parts.",
-          "items": [
-            "Five minutes go to the bar that went worst yesterday.",
-            "Ten go to the passage we marked in the lesson, at the slow speed.",
-            "Ten go to the same passage, four notches faster.",
-            "The last five are for playing anything you like."
-          ]
-        },
-        {
-          "promise": "Three pupils have argued with me about this and then changed their minds.",
-          "items": [
-            "The first was a bus driver who recorded himself and heard the same slip nine times in a row.",
-            "The second was a girl of eleven who wanted to beat her sister.",
-            "The third was a surgeon, and he said at once that his own trade was taught in the same way."
-          ]
-        }
-      ],
       "notes": [
         {
           "text": "Motor learning research: errors that are rehearsed become as stable as correct movements, according to the number of trials.",
@@ -549,40 +382,6 @@
         "You want to see some of the pitches we played on. There was one behind the gasworks with a slope so bad that corners from the top end used to go straight out for goal kicks. One had a manhole cover in the centre circle. My favourite was next to a farm, and we once lost fifteen minutes to a goat.",
         "Half-time oranges have gone, I noticed. It used to be a carrier bag of quarters that somebody's mum had cut up the night before, and now it's those blue drinks and a banana. One team had a bloke who made bacon rolls on a camping stove behind the goal. They were bottom of the table every single year and they never had trouble getting a side out.",
         "I miss the names. In sixteen years I booked three Beckhams, two lads called Pele, and a goalkeeper whose surname was Butterfingers, or that's what he told me and his captain backed him up. There was a full-back who gave a different name every week. I had him down as nine separate people before I recognised the tattoo."
-      ],
-      "enumerations": [
-        {
-          "promise": "I've heard three excuses for what goes on, and I'm sick of all of them.",
-          "items": [
-            "It's a passionate game.",
-            "The ref was poor.",
-            "He's a lovely lad once he's calmed down."
-          ]
-        },
-        {
-          "promise": "A club that gets docked has two choices.",
-          "items": [
-            "It can get rid of the player.",
-            "It can keep him and explain to the rest of the squad why they're going down."
-          ]
-        },
-        {
-          "promise": "The rule needs four things written into it so that nobody can wriggle.",
-          "items": [
-            "Say what counts as a threat, in plain English.",
-            "Say who can be the second witness.",
-            "Put a seven-day limit on the decision.",
-            "Make the deduction count in the current season, never the next one."
-          ]
-        },
-        {
-          "promise": "Since I packed it in, three things have come back to me.",
-          "items": [
-            "I've got my Sundays.",
-            "I've got my blood pressure down to something the doctor doesn't whistle at.",
-            "I've got the nerve to say all this in front of the people who used to pay me."
-          ]
-        }
       ],
       "notes": [
         {
@@ -654,40 +453,6 @@
         "We used to number our errors, in the tradition of the mainframe. E1047 meant a full disk and E1048 meant that a tape had been loaded upside down, which had not been physically possible for some time. The numbers were printed in a binder. Two of the engineers could recite the first hundred from memory, and did so at a leaving do.",
         "The office moved in April, from a floor above a gym to a former carpet showroom. It's bigger and the light is better. The meeting rooms are still named after weaves, so you can be double-booked in Axminster. There's one socket in the whole of Berber, and the team that sits near it has become territorial."
       ],
-      "enumerations": [
-        {
-          "promise": "A useful error message contains three parts.",
-          "items": [
-            "It names the thing that failed, with its path or its identifier.",
-            "It states the value that was found beside the kind of value that was wanted.",
-            "It gives the next action, as a command the user can copy."
-          ]
-        },
-        {
-          "promise": "Two habits produce most of the bad messages in our codebase.",
-          "items": [
-            "One is catching an exception and raising a new one that drops the original.",
-            "The other is writing the check on a Friday and promising to fill in the text on Monday."
-          ]
-        },
-        {
-          "promise": "When we rewrote the top error, four numbers moved.",
-          "items": [
-            "Tickets about the configuration file dropped by four fifths.",
-            "The time to close the remaining ones halved.",
-            "Searches for the phrase on our help site almost vanished.",
-            "Page views of the configuration guide went up for the first time in a year."
-          ]
-        },
-        {
-          "promise": "Three kinds of reader meet the same message.",
-          "items": [
-            "The first is a newcomer who has never seen the file it mentions.",
-            "The second is an expert at two in the morning.",
-            "The third is a script, which needs an exit code that means something."
-          ]
-        }
-      ],
       "notes": [
         {
           "text": "Web analytics export: half of all manual pages received fewer than ten visits, while one generic failure notice appeared over a million times.",
@@ -758,39 +523,6 @@
         "Bookshops smell different from one country to another. In Lisbon it is dust and floor polish, in Paris it is the neighbouring bakery, and in London for some years now it has been coffee. I was once asked to leave a shop in Trieste for sniffing. The owner relented when I bought an atlas, and he told me that it had come from a ship.",
         "The wedding speech deserves its own confession. I had been asked to speak for three minutes and had prepared nine, with a passage on storks. The bride's uncle fell asleep during the storks and was woken by the applause, which he joined with great warmth. They have been married for fourteen years now and they send me a card with a stork on it."
       ],
-      "enumerations": [
-        {
-          "promise": "A translator at work on a single line of dialogue has four decisions to make.",
-          "items": [
-            "How old is this speaker in English?",
-            "How educated?",
-            "Is the insult a fond one?",
-            "Would the pause fall before the name or after it?"
-          ]
-        },
-        {
-          "promise": "I have heard two arguments for silence from translators themselves.",
-          "items": [
-            "Some say that a good translation is a pane of glass, and that one does not sign a window.",
-            "Others say that they need the next contract."
-          ]
-        },
-        {
-          "promise": "Three changes would follow from a second name on the cover.",
-          "items": [
-            "Reviewers would have to say something about the English.",
-            "Libraries would be able to shelve the same translator's books where a curious reader could find them.",
-            "Bad translations would have an author, and would become rarer."
-          ]
-        },
-        {
-          "promise": "The house that published my Portuguese novel has issued it in two further editions.",
-          "items": [
-            "The first has a new photograph of the same tram.",
-            "The second has an introduction by an actor, whose name is on the front."
-          ]
-        }
-      ],
       "notes": [
         {
           "text": "Bibliographic survey: in most editions the credit appears only on the copyright page.",
@@ -860,40 +592,6 @@
         "Members may recall the discussion of benches in 2019. The committee considered oak, recycled plastic and steel, and received forty letters, a number since exceeded only by the question of the swans. Oak was chosen. The bench outside the chemist has since been occupied almost without interruption by the same two gentlemen, who have declined to be interviewed by the local paper.",
         "Priory Road takes its name from a house of Augustinian canons, of which one wall and a fishpond survive. The canons were reprimanded in 1437 for keeping hounds. Their cellar is said to run beneath the present post office, and a postmaster in the 1920s charged visitors sixpence to look at a blocked doorway. The doorway was afterwards found to belong to a coal hole.",
         "The surveyor's profession has altered a great deal since I entered it. We carried a brass level in a fitted case and a staff marked in feet, and a junior was sent across the field with a flag. Distances were entered in pencil in a waterproof book. I still have mine, and the entry for a certain Thursday in 1974 records only that a bull was present."
-      ],
-      "enumerations": [
-        {
-          "promise": "The specification would require three additions.",
-          "items": [
-            "It should state the hours between which output is reduced.",
-            "It should state the level to which output falls.",
-            "It should list the columns to which the reduction does not apply."
-          ]
-        },
-        {
-          "promise": "Two other towns in the county have adopted a schedule of this kind.",
-          "items": [
-            "The first did so in 2017 and has since extended it by an hour.",
-            "The second began last year with four streets and will add the remainder in the spring."
-          ]
-        },
-        {
-          "promise": "Officers have raised four practical questions, all of which have been answered by the manufacturer.",
-          "items": [
-            "The lamps do not flicker at reduced output.",
-            "Their working life is lengthened by it.",
-            "The control signal does not interfere with household equipment.",
-            "An emergency service can override the schedule from its own control room."
-          ]
-        },
-        {
-          "promise": "There are three places at which I would not support any reduction.",
-          "items": [
-            "The station approach is used by passengers from the last train.",
-            "The crossings on the main road are used by night staff walking to the hospital.",
-            "The main road itself carries freight at all hours."
-          ]
-        }
       ],
       "notes": [
         {
@@ -966,40 +664,6 @@
         "The scrapyard turned out to be a cheerful place. Its owner keeps a row of rescued garden gnomes along the weighbridge, and he names the crane after whichever of his daughters is in favour that week. He has found a wedding ring in a tumble dryer and returned it. He once found a set of false teeth as well, and those are on a shelf.",
         "Colour is making a return to the kitchen. After thirty years of white and ten of brushed steel, the showrooms have filled up with mint green and a yellow that the catalogues call butter. Designers say that the trend began with refrigerators shaped like the ones in old films. Our photographer, who has a pink kettle, regards herself as vindicated."
       ],
-      "enumerations": [
-        {
-          "promise": "A repairer needs three things before starting on a machine.",
-          "items": [
-            "He needs a diagram that shows how the casing comes apart.",
-            "He needs a way to read the fault code.",
-            "He needs the replacement part in his hand, at a price his customer will accept."
-          ]
-        },
-        {
-          "promise": "The company gave our caller two explanations, a week apart.",
-          "items": [
-            "The first was that the pump was a safety-critical component.",
-            "The second was that no such pump existed."
-          ]
-        },
-        {
-          "promise": "We tested the manufacturers' helplines by asking for four common parts.",
-          "items": [
-            "The door seal was available in nine days.",
-            "The heating element was available only with its housing.",
-            "The drain pump was described as obsolete, in a model still on sale.",
-            "Nobody could tell us what a drum bearing was."
-          ]
-        },
-        {
-          "promise": "A useful law would contain three clauses.",
-          "items": [
-            "The first would list the parts, so that nobody could hide a pump inside an assembly.",
-            "The second would set the number of years.",
-            "The third would fine a company for each refusal, at a rate above the price of a new machine."
-          ]
-        }
-      ],
       "notes": [
         {
           "text": "Online listing: identical drain motor offered by a Polish trader for a single-digit sum.",
@@ -1071,40 +735,6 @@
         "My son collects keys. He has about two hundred, on a hoop like a jailer's, and not one of them opens anything we own. He finds them in charity shops and in the gutter, and an aunt sends them from Canada. He has asked me what happens to a lock when its key is lost, and he did not find my answer satisfactory.",
         "I fold laundry badly, I should admit. Fitted sheets defeat me. A colleague once showed me a method with the corners tucked into one another, and for an afternoon I had a shelf like a hotel's. By the following week I had gone back to rolling the thing into a ball and closing the cupboard quickly."
       ],
-      "enumerations": [
-        {
-          "promise": "There were three kinds of silence in our house after a quarrel.",
-          "items": [
-            "My father's was loud, and you could hear it through a door.",
-            "My mother's had the radio on.",
-            "My grandmother's was the same as her ordinary silence, and it was the only one I could sleep through."
-          ]
-        },
-        {
-          "promise": "I have kept two of the cards from my sock drawer.",
-          "items": [
-            "One says that I will not answer the telephone during supper.",
-            "The other says only \"ask him first\"."
-          ]
-        },
-        {
-          "promise": "When somebody apologises to me now, I ask myself three questions, and I do not ask them aloud.",
-          "items": [
-            "Do they know what it was?",
-            "Would they know it again if it came in different clothes?",
-            "What will it cost them to stop?"
-          ]
-        },
-        {
-          "promise": "My friend made that drive four times.",
-          "items": [
-            "He came when my mother went into hospital.",
-            "He came when I lost the job.",
-            "He came for the court date, and sat at the back.",
-            "He came on an ordinary Sunday in November, because I had sounded odd on the telephone."
-          ]
-        }
-      ],
       "notes": [
         {
           "text": "Developmental memoirs: children remember adults who altered a routine after hurting them, even with nothing said.",
@@ -1175,40 +805,6 @@
         "Bazalgette himself was a slight man who suffered from asthma and worked to the point of collapse. His grandfather had come from France and had prospered as a tailor to the future George IV. He had eleven children and kept a small farm at Morden. A bust of him stands on the Embankment near Charing Cross, with a Latin inscription that few of the passing commuters can have read.",
         "The old river had an economy of its own, recorded by Henry Mayhew in the previous decade. Boys known as mudlarks waded out at low tide for coal, rope and copper nails. Others, called toshers, entered the sewers by night with lanterns and long poles to search for coins. They told Mayhew of a race of wild pigs under Hampstead, and he printed the story with evident pleasure.",
         "Historians of architecture have devoted more space to the chamber than to the river outside it. Charles Barry and Augustus Pugin had rebuilt the Palace of Westminster after the fire of 1834, and they quarrelled over the credit, as did their sons. The stone was chosen by a committee that toured the quarries of England. It began to crumble almost as soon as it was laid."
-      ],
-      "enumerations": [
-        {
-          "promise": "The Board's decision rested on three facts that no party contested.",
-          "items": [
-            "The river received the city's waste.",
-            "The city drew much of its water from the river.",
-            "Deaths were most numerous where the water was worst."
-          ]
-        },
-        {
-          "promise": "Two conditions separate a defensible gamble from a reckless one.",
-          "items": [
-            "The harm must be visible to people who disagree about its cause.",
-            "The remedy must remove the suspected agent instead of moving it elsewhere."
-          ]
-        },
-        {
-          "promise": "The act of 1858 altered the position of the Board in four respects.",
-          "items": [
-            "It allowed the Board to borrow three million pounds.",
-            "It guaranteed the loan from the Treasury.",
-            "It removed the power of ministers to veto the plans.",
-            "It set a term of five and a half years for the work."
-          ]
-        },
-        {
-          "promise": "The spare capacity paid for itself on three later occasions.",
-          "items": [
-            "It absorbed the general adoption of the water closet.",
-            "It absorbed the suburbs that followed the railways.",
-            "It absorbed the rebuilding of the city after 1945."
-          ]
-        }
       ],
       "notes": [
         {
