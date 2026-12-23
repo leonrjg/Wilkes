@@ -117,7 +117,10 @@ same version must also be a valid Docker tag.
 Native container images are built, loaded, and tested before pushing. The smoke
 test starts the packaged Rust worker with EOF, starts the server with a fresh
 data directory, checks settings and frontend responses, then uploads and searches
-a text document without model downloads. The manifest merges the exact pushed image digests from this run.
+a text document without model downloads. On amd64 it also opens the web UI in
+headless Chrome, on the empty server and again with the document, and fails on any
+request answered with an error, console error or uncaught exception
+(`scripts/visit_page.mjs`, which takes the URL of any running server). The manifest merges the exact pushed image digests from this run.
 Run-scoped `build-...-amd64` and `build-...-arm64` tags are staging references,
 not stable release aliases.
 
@@ -166,6 +169,9 @@ should pass through both:
 ssh <windows machine> 'cd <clone> && git pull --tags && python scripts\release_upgrade_check.py'
 ```
 
+An answer that failed in the last release and still fails is a finding too: having
+been there before does not make an error right.
+
 The report lists findings; it never fails the release. It is written to the run's
 folder, named on the last line. Evaluate each finding that is not an addition in
 `docs/upgrades/<new version>.toml`, and run the check again to see it there:
@@ -193,7 +199,7 @@ With a running Docker daemon, build and smoke-test the native image:
 
 ```sh
 docker build -t wilkes-release-check .
-bash scripts/smoke-container.sh wilkes-release-check
+bash scripts/smoke-container.sh wilkes-release-check --visit-page
 ```
 
 The Test workflow runs the release-tooling checks, the Rust workspace tests

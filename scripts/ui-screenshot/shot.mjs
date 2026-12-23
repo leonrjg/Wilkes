@@ -12,12 +12,10 @@
 // It also prints the reader bar's height after each shot.
 //
 // THEME=light|dark forces the theme. CLIP=full shoots the whole window rather
-// than the top of the document, HEIGHT=<px> tall (800 unless set). Needs Node 22+ (built-in WebSocket)
-// and Google Chrome in /Applications. See README.md for serving and seeding.
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// than the top of the document, HEIGHT=<px> tall (800 unless set). See ../chrome.mjs for what it needs,
+// and README.md for serving and seeding.
+import { writeFileSync } from "node:fs";
+import { openPage, sleep } from "../chrome.mjs";
 
 const [url, out, width, fileName, stepsJson] = process.argv.slice(2);
 if (!url || !out || !width || !fileName) {
@@ -26,41 +24,11 @@ if (!url || !out || !width || !fileName) {
 }
 const steps = stepsJson ? JSON.parse(stepsJson) : [];
 const height = Number(process.env.HEIGHT ?? 800);
-const port = 9300 + Math.floor(Math.random() * 500);
-const profile = mkdtempSync(join(tmpdir(), "wilkes-shot-"));
-const chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [
-  "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-  `--window-size=${width},${height}`, "--hide-scrollbars", "about:blank",
-], { stdio: "ignore" });
-// Chrome keeps writing its profile until it has exited.
+const { send, evalJs, close } = await openPage(width, height);
 const finish = async (code) => {
-  const exited = new Promise((r) => chrome.once("exit", r));
-  chrome.kill();
-  await exited;
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await close();
   process.exit(code);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-let targets;
-for (let i = 0; i < 50 && !targets; i++) {
-  try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); } catch { await sleep(200); }
-}
-if (!targets) { console.error("Chrome did not start"); await finish(1); }
-const page = targets.find((t) => t.type === "page");
-const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise((r) => ws.addEventListener("open", r));
-let id = 0;
-const pending = new Map();
-ws.addEventListener("message", (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
-});
-const send = (method, params = {}) => new Promise((r) => {
-  const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params }));
-});
-const evalJs = async (expression) =>
-  (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
 
 await send("Emulation.setDeviceMetricsOverride", { width: Number(width), height, deviceScaleFactor: 2, mobile: false });
 await send("Page.enable");
@@ -123,5 +91,4 @@ for (const step of steps) {
   await sleep(800);
   await shoot();
 }
-ws.close();
 await finish(0);

@@ -14,3 +14,8 @@ reason = "The metadata cache's own migration, 6 to 9. Its rows are kept."
 id = "rollback: fails: research database schema # is newer than this app supports"
 verdict = "document"
 reason = "1.0.1 refuses the upgraded research.db rather than damage it, and cannot list files, tags or bookmarks, or search, until 1.0.9 or a backup of the data folder is back."
+
+[[finding]]
+id = "fails: No semantic index found"
+verdict = "fix"
+reason = "A workspace nobody has indexed is no server error, and 1.0.9 prints this one in the browser on every visit to a fresh server. Missed before the release; fixed after it in f05d869."

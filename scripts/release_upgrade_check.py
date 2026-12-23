@@ -39,6 +39,7 @@ RELEASE_TAG = re.compile(r"(?:docker-)?v(\d+)\.(\d+)\.(\d+)")
 VERDICTS = ("expected", "document", "fix")
 SEVERITIES = {
     "breaking": "Likely breaking",
+    "failing": "Failing before and after",
     "changed": "Changed",
     "rollback": "Going back to the previous version",
     "added": "Added",
@@ -369,16 +370,18 @@ def snapshot(server: Server, searches_first: bool) -> dict[str, object]:
         root = quote(str(uploads))
         for name in ("tags", "smart-collections", "bookmarks", "catalogue/status", "embed/status"):
             get(prefix + name, f"/api/{name}")
-        indexed = result[prefix + "embed/status"]["status"] < 300
+        # Only an index can be asked by meaning: without one, being refused is the right answer.
+        status = result[prefix + "embed/status"]
+        indexed = status["status"] < 300 and status["body"] is not None
         for name in ("files", "embed/activity"):
             get(prefix + name, f"/api/{name}?root={root}")
 
         def search() -> None:
-            for mode, pattern in (("Grep", "needle"), ("Semantic", "ice and stone")):
+            for mode, pattern in (("Grep", "needle"), ("Semantic", "ice and stone"))[:2 if indexed else 1]:
                 answer = server.search(str(uploads), pattern, mode)
                 # An index is loaded after its workspace opens.
                 deadline = time.monotonic() + 20
-                while mode == "Semantic" and indexed and answer[0] >= 300 and time.monotonic() < deadline:
+                while mode == "Semantic" and answer[0] >= 300 and time.monotonic() < deadline:
                     time.sleep(0.5)
                     answer = server.search(str(uploads), pattern, mode)
                 record(f"{prefix}{mode.lower()} search", answer)
@@ -505,16 +508,25 @@ def compare(old: dict, new: dict, control: set[tuple[str, str]], private: bool =
         place = re.sub(r"^workspace \d+: ", "", source)
         statuses = [side.get(source, {}).get("status", 200) for side in (old, new)]
         if statuses[1] >= 300:
-            if statuses[0] >= 300:
-                continue  # It did not work before either; `upgrade` says so.
+            if rollback and statuses[0] >= 300:
+                continue  # Reported once, by the upgrade itself.
             # One cause often fails many answers, and is one thing to evaluate.
             error = "text left out" if private else re.sub(rf"{UUID.pattern}|\d+", "#", str(new[source]["body"]))
             name = f"{prefix}fails: {error}"
-            finding = found.setdefault(name, Finding(name, "rollback" if rollback else "breaking",
-                                                     f"No longer answered, with the error `{error}`"))
+            # An old failure is still one: that it was there before is no reason not to look.
+            severity, what = ("failing", "Not answered by either version") if statuses[0] >= 300 else (
+                "rollback" if rollback else "breaking", "No longer answered")
+            finding = found.setdefault(name, Finding(name, severity, f"{what}, with the error `{error}`"))
+            if severity != "failing":
+                finding.severity, finding.summary = severity, f"{what}, with the error `{error}`"
             finding.count += 1
             if place not in finding.examples:
                 finding.examples.append(place)
+            continue
+        if statuses[0] >= 300:
+            if not rollback:
+                name = f"{place}: now answered"
+                found.setdefault(name, Finding(name, "added", f"{place} is answered, and was not before")).count += 1
             continue
         for kind, general, exact, before, after in differences(old.get(source), new.get(source)):
             if (source, general) in control:
@@ -608,8 +620,6 @@ def upgrade(old_bin: Path, new_bin: Path, run: Path, cache: Path, state: Path | 
     # Twice: what differs between the two is the previous version's own doing.
     first = read(old_bin, "previous")
     before = read(old_bin, "previous-restarted")
-    if failing := sorted({name for name, answer in before[0].items() if answer["status"] >= 300}):
-        facts.append(f"Not compared, because the previous version answers with an error too: {', '.join(failing)}.")
     noise = changed_paths(first[0], before[0]), changed_paths(first[1], before[1])
     facts.append(f"Left out, because a plain restart changes them too: {sum(map(len, noise))} fields.")
     try:

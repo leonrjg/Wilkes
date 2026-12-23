@@ -38,8 +38,19 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(found["fails: schema # is too new"].severity, "breaking")
         self.assertEqual(sorted(found["fails: schema # is too new"].examples), ["files", "tags"])
 
-    def test_an_answer_that_failed_before_too_is_left_out(self):
-        self.assertEqual(findings({"tags": answer("a", 500)}, {"tags": answer("b", 500)}), {})
+    def test_an_answer_that_failed_before_too_is_still_reported(self):
+        found = findings({"tags": answer("a", 500)}, {"tags": answer("b", 500)})
+        self.assertEqual([f.severity for f in found.values()], ["failing"])
+        self.assertIn("**1 to evaluate**", check.render("t", [], list(found.values()), {}))
+
+    def test_a_new_failure_is_not_hidden_by_an_old_one_with_the_same_error(self):
+        for first, second in (("a", "b"), ("b", "a")):
+            found = findings({first: answer("x", 500), second: answer([])}, {"a": answer("x", 500), "b": answer("x", 500)})
+            self.assertEqual([f.severity for f in found.values()], ["breaking"])
+
+    def test_an_answer_that_works_again_is_no_loss(self):
+        found = findings({"tags": answer("a", 500)}, {"tags": answer(None)})
+        self.assertEqual([f.severity for f in found.values()], ["added"])
 
     def test_a_value_that_becomes_null_is_lost(self):
         found = findings({"s": answer({"a": 1, "b": None})}, {"s": answer({"a": None, "b": 1})})

@@ -63,7 +63,8 @@ jobs:
       - name: Smoke-test packaged server and worker
         env:
           IMAGE: wilkes-smoke:${{ matrix.arch }}
-        run: bash scripts/smoke-container.sh "$IMAGE"
+          OPTION: ${{ matrix.arch == 'amd64' && '--visit-page' || '' }}
+        run: bash scripts/smoke-container.sh "$IMAGE" "$OPTION"
 
       - name: Log in to GHCR
         if: inputs.publish
