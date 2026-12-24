@@ -6,15 +6,17 @@ import { documentEvents, eventsOfSentence, leadingEvent, sentenceNotes } from ".
 import { BADGES, badgeLabel, detailOf, findingOf } from "../lib/lovm/labels";
 import { errorMessage, regradeResult } from "../lib/lovm/session";
 import LovmMark, { Finding, PageQuote } from "./LovmMark";
-import { BadgePill, LOVM_BUTTON, LOVM_HEADING, LOVM_LINK } from "./LovmShared";
+import { BadgeLabel, LOVM_BUTTON, LOVM_HEADING, LOVM_LINK } from "./LovmShared";
 import { PaneError } from "./PaneError";
 
-const CHIP = "inline-flex items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-app)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-main)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)] aria-pressed:border-[var(--accent-blue)]/60 aria-pressed:bg-[var(--accent-blue-muted)]/40 aria-pressed:text-[var(--text-main)]";
+const CHIP = "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-main)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)] aria-pressed:bg-[var(--bg-active)] aria-pressed:font-medium aria-pressed:text-[var(--text-main)]";
+/** A row of a list under the marks: plain, and parted from the next by a line. */
+const ROWS = "divide-y divide-[var(--border-main)] border-y border-[var(--border-main)]";
 
 function Notice({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="space-y-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] p-3.5 text-xs text-[var(--text-muted)]">
-      <p className="text-[13px] font-semibold text-[var(--text-main)]">{title}</p>
+    <div className="space-y-2 text-xs text-[var(--text-muted)]">
+      <p className="font-medium text-[var(--text-main)]">{title}</p>
       {children}
     </div>
   );
@@ -86,7 +88,7 @@ function Regraded({ assistant }: { assistant: LovmAssistant }) {
   return (
     <p
       role="status"
-      className="rounded-lg border border-[var(--accent-blue)]/30 bg-[var(--accent-blue-muted)]/35 px-3 py-2 text-xs leading-snug text-[var(--text-main)]"
+      className="rounded-md bg-[var(--bg-active)]/70 px-2.5 py-1.5 text-xs leading-snug text-[var(--text-main)]"
     >
       {badges === null
         ? "Reading the rewrite…"
@@ -109,7 +111,7 @@ function Unmarked({ assistant, signals, onRestore }: {
   const dismissed = dismissedVerdict?.dismissed ?? null;
   const events = dismissed ? [] : eventsOfSentence(analysis, current.id, settings.show_tentative);
   return (
-    <div className="space-y-2 rounded-lg border border-dashed border-[var(--border-main)] bg-[var(--bg-app)]/50 px-3 py-2 text-[11px] text-[var(--text-muted)]">
+    <div className="space-y-2 text-[11px] text-[var(--text-muted)]">
       <div className="flex items-start justify-between gap-2">
         <p className="leading-snug">
           {dismissed
@@ -197,7 +199,7 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
       <Regraded assistant={assistant} />
       {verdicts.length === 0 && docEvents.length === 0 && <NoMarks assistant={assistant} hidden={hidden} />}
       {docEvents.length > 0 && (
-        <section aria-label="Brief and notes" className="space-y-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] p-3">
+        <section aria-label="Brief and notes" className="space-y-2">
           <h3 className={LOVM_HEADING}>Brief &amp; notes</h3>
           <ul className="space-y-2.5">
             {docEvents.map((event) => (
@@ -208,7 +210,7 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
       )}
 
       {counts.size > 1 && (
-        <div role="group" aria-label="Kinds of mark" className="flex flex-wrap gap-1.5">
+        <div role="group" aria-label="Kinds of mark" className="-mx-1.5 flex flex-wrap gap-x-1 gap-y-0.5">
           <button type="button" aria-pressed={only === null} onClick={() => assistant.setOnly(null)} className={CHIP}>
             <span>All</span>
             <span className="tabular-nums opacity-70">{verdicts.length}</span>
@@ -221,9 +223,8 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
               aria-label={`${BADGES[badge].label}, ${count}`}
               title={`${BADGES[badge].label}: ${BADGES[badge].meaning}`}
               onClick={() => assistant.setOnly(only === badge ? null : badge)}
-              className={`lovm-${BADGES[badge].tone} ${CHIP}`}
+              className={CHIP}
             >
-              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--lovm-tone)]" />
               <span>{BADGES[badge].label}</span>
               <span className="tabular-nums opacity-70">{count}</span>
             </button>
@@ -234,12 +235,12 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
       {verdicts.length > 0 && <Unmarked assistant={assistant} signals={signals} onRestore={restore} />}
 
       {shown.length > 0 && (
-        <ol aria-label="Marks" className="space-y-1.5">
+        <ol aria-label="Marks" className={ROWS}>
           {shown.map((verdict) => {
             const sentence = sentences.get(verdict.sentence)!;
             return verdict.sentence === open
               ? (
-                <li key={verdict.sentence} ref={opened} aria-current="step" className="py-0.5">
+                <li key={verdict.sentence} ref={opened} aria-current="step" className="py-3">
                   <LovmMark
                     assistant={assistant}
                     sentence={sentence}
@@ -257,15 +258,10 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
                     onClick={() => assistant.goToSentence(verdict.sentence)}
                     onPointerEnter={() => assistant.setHovered(verdict.sentence)}
                     onPointerLeave={() => assistant.setHovered(null)}
-                    className={`lovm-${BADGES[verdict.badge].tone} group flex w-full flex-col gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)]/70 px-3 py-2.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-app)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]`}
+                    className="flex w-full flex-col gap-1 py-2.5 text-left transition-colors hover:bg-[var(--bg-active)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <BadgePill badge={verdict.badge} tentative={verdict.tentative} compact />
-                      {verdict.tentative && (
-                        <span className="text-[10px] text-[var(--text-dim)]">tentative</span>
-                      )}
-                    </div>
-                    <span className="line-clamp-2 text-xs font-medium leading-snug text-[var(--text-main)]">
+                    <BadgeLabel badge={verdict.badge} tentative={verdict.tentative} />
+                    <span className="line-clamp-2 text-xs leading-snug text-[var(--text-main)]">
                       {finding(verdict)}
                     </span>
                     <span className="line-clamp-1 text-[11px] text-[var(--text-dim)]">
@@ -288,11 +284,11 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
         <section aria-label="Notes" className="border-t border-[var(--border-main)] pt-2">
           <Fold label={`Notes (${notes.length})`} open={showNotes} onToggle={() => setShowNotes((all) => !all)} />
           {showNotes && (
-            <ul className="mt-1.5 space-y-1.5">
+            <ul className={`mt-1.5 ${ROWS}`}>
               {notes.map((note) => {
                 const detail = detailOf(note);
                 return (
-                  <li key={note.id} className="space-y-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)]/60 p-2.5">
+                  <li key={note.id} className="space-y-1.5 py-2.5">
                     <button type="button" onClick={() => assistant.goToSentence(note.sentence!)} className="block w-full text-left">
                       <span className="block text-[11px] font-medium text-[var(--text-main)]">{findingOf(note, "")}</span>
                       <span className="mt-0.5 line-clamp-2 text-[11px] text-[var(--text-dim)]">{textOf(note.span)}</span>
@@ -315,14 +311,14 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
             onToggle={() => setShowDismissed((all) => !all)}
           />
           {showDismissed && (
-            <ul className="mt-1.5 space-y-1.5">
+            <ul className={`mt-1.5 ${ROWS}`}>
               {dismissed.map((verdict) => (
                 <li
                   key={verdict.sentence}
-                  className="space-y-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)]/60 p-2.5"
+                  className="space-y-1.5 py-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <BadgePill badge={verdict.dismissed!.badge} tentative compact />
+                    <BadgeLabel badge={verdict.dismissed!.badge} tentative compact />
                     <button
                       type="button"
                       aria-label={`Restore ${BADGES[verdict.dismissed!.badge].label}`}

@@ -1,6 +1,6 @@
 # LOVM: look-over-my-shoulder editor assistance
 
-LOVM reads a draft the way a first-time reader would and reports what happened to that reader: where they were surprised, what they are still waiting for, what they did not know, where they lost the thread. It shows this in the editor as a verdict on each sentence, remarks in the margin, and one line across the piece.
+LOVM reads a draft the way a first-time reader would and reports what happened to that reader: where they were surprised, what they are still waiting for, what they did not know, where they lost the thread. It shows this in the editor as a verdict on each sentence, the reader's remarks on them, and one line across the piece.
 
 It is built from model-agnostic components. A model is described by what it can provide; a signal states what it needs; whatever a given model supports is measured on that model and shown accordingly.
 
@@ -136,7 +136,7 @@ In the text:
 
 - a badge after each sentence, filled for established events and outlined for tentative ones, which are shown unless switched off: `Qwen3.5-2B-Base` at 4 bits has no signal graded higher;
 - an underline on the very words a badge is about, where its event is about words (a surprisal spike);
-- margin remarks beside the sentences that caused them;
+- a box over a marked sentence the pointer rests on, with what happened there and, where remarks are written, the reader's remark. Remarks were first put in the margin and under the sentence, and both got in the way of the text;
 - a lens that tints the sentences the reader could largely have predicted, see [addendum 6](lovm-addendum-6.md);
 - the expected continuation at the caret.
 

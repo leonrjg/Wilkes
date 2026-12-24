@@ -8,10 +8,10 @@ export const LOVM_LINK = "text-[var(--accent-blue)] hover:underline focus-visibl
 export const LOVM_HEADING = "text-[10px] font-semibold uppercase tracking-wider text-[var(--text-dim)]";
 export const LOVM_FIELD = "w-full rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1.5 text-xs text-[var(--text-main)] placeholder-[var(--text-dim)] transition-colors focus:border-[var(--accent-blue)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-blue)]/30";
 
-/** A readable semantic badge pill: a tone dot (filled when sure, hollow ring
- *  when tentative) paired with the badge's name. Replaces cryptic single-glyph
- *  symbols across the review workspace. */
-export function BadgePill({
+/** What a mark is called, said plainly: its name, with the dot it has beside
+ *  the text, filled when the reader is sure and hollow when tentative. The
+ *  dot is the only colour a mark is given in the review. */
+export function BadgeLabel({
   badge,
   tentative = false,
   provisional = false,
@@ -20,19 +20,14 @@ export function BadgePill({
   badge: Badge;
   tentative?: boolean;
   provisional?: boolean;
+  /** The name alone, where there is no room to say how sure it is. */
   compact?: boolean;
 }) {
   const { label, tone, meaning } = BADGES[badge];
   return (
     <span
       title={meaning}
-      className={`lovm-${tone} inline-flex shrink-0 items-center gap-1.5 rounded-full border font-medium leading-none text-[var(--lovm-tone)] ${
-        compact ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-0.5 text-[11px]"
-      } ${
-        tentative
-          ? "border-dashed border-[color-mix(in_srgb,var(--lovm-tone)_45%,transparent)] bg-transparent"
-          : "border-[color-mix(in_srgb,var(--lovm-tone)_30%,transparent)] bg-[color-mix(in_srgb,var(--lovm-tone)_12%,transparent)]"
-      }`}
+      className={`lovm-${tone} inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium leading-none text-[var(--text-muted)]`}
     >
       <span
         aria-hidden="true"
@@ -43,8 +38,8 @@ export function BadgePill({
         }`}
       />
       <span>{label}</span>
-      {tentative && !compact && <span className="font-normal opacity-75">· tentative</span>}
-      {provisional && !compact && <span className="font-normal opacity-75">· provisional</span>}
+      {tentative && !compact && <span className="font-normal text-[var(--text-dim)]">· tentative</span>}
+      {provisional && !compact && <span className="font-normal text-[var(--text-dim)]">· provisional</span>}
     </span>
   );
 }
@@ -56,7 +51,7 @@ export function Passage({ assistant, span }: { assistant: LovmAssistant; span: T
       type="button"
       title="Go to this passage"
       onClick={() => assistant.goTo(span)}
-      className="line-clamp-2 w-full rounded-r border-l-2 border-[var(--border-strong)] bg-[var(--bg-card)]/60 py-1 pl-2.5 pr-2 text-left text-[11px] leading-snug text-[var(--text-muted)] transition-colors hover:border-[var(--accent-blue)] hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]"
+      className="line-clamp-2 w-full border-l border-[var(--border-strong)] pl-2.5 text-left text-[11px] leading-snug text-[var(--text-muted)] transition-colors hover:text-[var(--text-main)]"
     >
       {assistant.snapshot.doc.sliceString(span.start, span.end)}
     </button>

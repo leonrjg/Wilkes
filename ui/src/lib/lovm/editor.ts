@@ -1,5 +1,6 @@
 import {
   Compartment,
+  type EditorState,
   Prec,
   StateEffect,
   StateField,
@@ -15,6 +16,7 @@ import {
   hoverTooltip,
   keymap,
   type Tooltip,
+  tooltips,
   ViewPlugin,
   type ViewUpdate,
   WidgetType,
@@ -29,7 +31,6 @@ import type { LovmSnapshot } from "./session";
 export interface BadgeMark {
   sentence: number;
   span: TextSpan;
-  position: number;
   badge: Badge;
   tentative: boolean;
   provisional: boolean;
@@ -39,6 +40,7 @@ export interface BadgeMark {
   detail: string | null;
   /** The sentence was edited after it was read. */
   edited: boolean;
+  /** What the reader would pencil beside it, where remarks are shown. */
   remark: string | null;
 }
 
@@ -55,8 +57,6 @@ export interface LovmMarks {
   badges: BadgeMark[];
   words: WordMark[];
   lens: LensSpan[];
-  /** Whether the reader's remarks are shown, and so given room beside the text. */
-  remarks: boolean;
 }
 
 /** The sentences picked out of the text: the one being explained, and the one
@@ -71,7 +71,7 @@ export function marksOf(
   show: { tentative: boolean; remarks: boolean },
 ): LovmMarks {
   const { analysis, doc, edited, remarks, lensSpans } = snapshot;
-  if (!analysis) return { badges: [], words: [], lens: lensSpans, remarks: show.remarks };
+  if (!analysis) return { badges: [], words: [], lens: lensSpans };
   const textOf = (span: TextSpan) => doc.sliceString(span.start, span.end);
   const spans = new Map(analysis.sentences.map((sentence) => [sentence.id, sentence.span]));
   return {
@@ -81,13 +81,9 @@ export function marksOf(
       const text = textOf(raw);
       const leadSpace = text.length - text.trimStart().length;
       const span = { start: Math.min(raw.start + leadSpace, raw.end), end: raw.end };
-      // A remark goes after the space that follows its sentence, so that under
-      // the sentence it does not leave that space to open the next row.
-      const gap = /^[^\S\n]*/.exec(doc.sliceString(span.end, Math.min(doc.length, span.end + 8)))![0].length;
       return {
         sentence: verdict.sentence,
         span,
-        position: span.end + gap,
         badge: verdict.badge,
         tentative: verdict.tentative,
         provisional: verdict.provisional,
@@ -109,7 +105,6 @@ export function marksOf(
       };
     }),
     lens: lensSpans,
-    remarks: show.remarks,
   };
 }
 
@@ -152,38 +147,6 @@ class GutterMarkWidget extends WidgetType {
     button.setAttribute("aria-label", `${label}. Explain this sentence`);
     button.title = `${label}: ${finding}${edited ? " (edited since last read)" : ""}`;
     return button;
-  }
-
-  ignoreEvent() {
-    return false;
-  }
-}
-
-class RemarkWidget extends WidgetType {
-  constructor(readonly sentence: number, readonly badge: Badge, readonly text: string) {
-    super();
-  }
-
-  eq(other: RemarkWidget) {
-    return other.sentence === this.sentence && other.badge === this.badge && other.text === this.text;
-  }
-
-  toDOM() {
-    const note = document.createElement("span");
-    note.className = `cm-lovm-remark lovm-${BADGES[this.badge].tone}`;
-    note.setAttribute("role", "note");
-    note.setAttribute("aria-label", "Reader's remark");
-    note.setAttribute(SENTENCE_ATTRIBUTE, String(this.sentence));
-    // The kind of mark it answers to, drawn above it and kept out of its text.
-    note.dataset.label = BADGES[this.badge].label;
-    note.title = "Open in Review";
-    note.textContent = this.text;
-    // What holds its place in the line: a row of its own where the note goes
-    // under its sentence, and nothing where it goes in the margin.
-    const place = document.createElement("span");
-    place.className = "cm-lovm-remark-place";
-    place.append(note);
-    return place;
   }
 
   ignoreEvent() {
@@ -246,12 +209,6 @@ function drawMarks({ badges, words, lens }: LovmMarks): DecorationSet {
     // Out-of-flow gutter marker anchored to the start of the flagged sentence
     // so prose flows uninterrupted and typing after the sentence leaves it put.
     ranges.push(Decoration.widget({ widget: new GutterMarkWidget(mark), side: -1 }).range(mark.span.start));
-    if (mark.remark) {
-      ranges.push(Decoration.widget({
-        widget: new RemarkWidget(mark.sentence, mark.badge, mark.remark),
-        side: -1,
-      }).range(mark.position));
-    }
   }
   for (const word of words) {
     if (word.span.start < word.span.end) ranges.push(underline(word).range(word.span.start, word.span.end));
@@ -270,7 +227,7 @@ const marksDataField = StateField.define<BadgeMark[]>({
       const start = transaction.changes.mapPos(mark.span.start, 1);
       const end = transaction.changes.mapPos(mark.span.end, -1);
       if (start >= end) return [];
-      return [{ ...mark, span: { start, end }, position: end }];
+      return [{ ...mark, span: { start, end } }];
     });
   },
 });
@@ -286,15 +243,14 @@ const marksField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-/** What the assistant wants room for around the text: its marks beside it,
- *  for as long as it is on, and its remarks while they are shown. Kept apart
- *  from whether there are any, so the text does not move when the first one
- *  arrives or the last one goes. */
-const roomField = StateField.define<{ marks: boolean; remarks: boolean }>({
-  create: () => ({ marks: false, remarks: false }),
+/** Whether the assistant is on, and so keeps room beside the text for its
+ *  marks. Kept apart from whether there are any, so the text does not move
+ *  when the first one arrives or the last one goes. */
+const activeField = StateField.define<boolean>({
+  create: () => false,
   update(value, transaction) {
     for (const effect of transaction.effects) {
-      if (effect.is(setLovmMarks)) return { marks: effect.value !== null, remarks: effect.value?.remarks ?? false };
+      if (effect.is(setLovmMarks)) return effect.value !== null;
     }
     return value;
   },
@@ -319,48 +275,12 @@ const focusField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-// ── Gutter marks and margin remarks layout ──────────────────────────────────
+// ── Gutter marks ─────────────────────────────────────────────────────────────
 
-/** Narrower than this, a margin would leave the text too little, and a remark
- *  goes under its sentence instead. */
-const MARGIN_MIN_WIDTH = 720;
-const REMARK_GAP = 6;
-
-type RemarkPlace = "margin" | "inline" | null;
-
-// What is put beside the text is placed against the text as a whole, never
-// against its line: a line is as wide as the text only, and what is placed
-// against it lands on the text.
+// A dot is placed against the text as a whole, never against its line: a line
+// is as wide as the text only, and what is placed against it lands on the text.
 const MARKS_ROOM = EditorView.theme({
   ".cm-scroller .cm-content": { position: "relative", paddingLeft: "max(24px, 1.5rem)" },
-});
-const MARGIN_ROOM = EditorView.theme({
-  ".cm-scroller .cm-content": { paddingRight: "17rem" },
-  ".cm-content .cm-lovm-remark": {
-    // Inline-level, so that with no top of its own it starts level with the
-    // row its sentence ends on and not under it.
-    display: "inline-block",
-    position: "absolute",
-    right: "0.75rem",
-    width: "15rem",
-    margin: "0",
-  },
-});
-// With no room for a margin, on a row of its own under the sentence. A row as
-// wide as the text, and not a block: the line goes on after a block on a new
-// row even when nothing is left to put on it.
-const INLINE_ROOM = EditorView.theme({
-  ".cm-content .cm-lovm-remark-place": {
-    display: "inline-block",
-    width: "100%",
-    verticalAlign: "top",
-    lineHeight: "0",
-  },
-  ".cm-content .cm-lovm-remark": {
-    display: "inline-block",
-    maxWidth: "min(100%, 34rem)",
-    margin: "3px 0 7px",
-  },
 });
 
 /** The room in force. It is a theme, and not an attribute the styles go by,
@@ -368,24 +288,6 @@ const INLINE_ROOM = EditorView.theme({
  *  theme changes, and with an attribute it went on drawing line numbers where
  *  the lines used to be. */
 const roomTheme = new Compartment();
-
-function roomOf(marks: boolean, place: RemarkPlace): Extension {
-  return [
-    marks ? MARKS_ROOM : [],
-    place === "margin" ? MARGIN_ROOM : place === "inline" ? INLINE_ROOM : [],
-  ];
-}
-
-/** How far each note has to move down to clear the one above it. Notes are in
- *  document order; `top` is where each one's sentence puts it. */
-export function stackRemarks(notes: { top: number; height: number }[]): number[] {
-  let free = -Infinity;
-  return notes.map(({ top, height }) => {
-    const placed = Math.max(top, free);
-    free = placed + height + REMARK_GAP;
-    return placed - top;
-  });
-}
 
 /** Horizontal offsets for gutter dots that fall on the same visual line so
  *  adjacent flagged sentences remain individually visible and clickable.
@@ -406,11 +308,9 @@ export function spreadRowDots(tops: number[]): number[] {
 
 const markLayout = ViewPlugin.fromClass(class {
   private readonly measurement: { read(view: EditorView): void; write(): void; key: unknown };
-  /** The room last asked for, to ask for another only when it differs. */
-  private room = { marks: false, place: null as RemarkPlace };
-  private wanted = this.room;
+  /** Whether room was last asked for, to ask again only when that changes. */
+  private room = false;
   private destroyed = false;
-  private notes: { element: HTMLElement; shift: number }[] = [];
   private dots: { element: HTMLElement; shiftX: number }[] = [];
 
   constructor(private readonly view: EditorView) {
@@ -434,40 +334,22 @@ const markLayout = ViewPlugin.fromClass(class {
   }
 
   private read() {
-    const { marks, remarks } = this.view.state.field(roomField);
-    this.wanted = {
-      marks,
-      place: !remarks ? null : this.view.dom.clientWidth >= MARGIN_MIN_WIDTH ? "margin" : "inline",
-    };
-    const inMargin = this.room.place === "margin";
-    const elements = [...this.view.contentDOM.querySelectorAll<HTMLElement>(".cm-lovm-remark")];
-    // Offsets are before any transform, so a note already moved still says
-    // where its sentence is.
-    const shifts = stackRemarks(elements.map((element) => ({
-      top: element.offsetTop,
-      height: element.offsetHeight,
-    })));
-    this.notes = elements.map((element, index) => ({ element, shift: inMargin ? shifts[index] : 0 }));
-
     const dotElements = [...this.view.contentDOM.querySelectorAll<HTMLElement>(".cm-lovm-gutter-mark")];
     const dotShifts = spreadRowDots(dotElements.map((element) => element.offsetTop));
     this.dots = dotElements.map((element, index) => ({ element, shiftX: dotShifts[index] }));
   }
 
   private write() {
-    for (const { element, shift } of this.notes) {
-      element.style.transform = shift === 0 ? "" : `translateY(${shift}px)`;
-    }
     for (const { element, shiftX } of this.dots) {
       element.style.transform = shiftX === 0 ? "" : `translateX(${shiftX}px)`;
     }
-    const { marks, place } = this.wanted;
-    if (marks === this.room.marks && place === this.room.place) return;
-    this.room = this.wanted;
-    // Not from here: the editor is in the middle of an update. What is beside
-    // the text is measured again once the room has changed.
+    const active = this.view.state.field(activeField);
+    if (active === this.room) return;
+    this.room = active;
+    // Not from here: the editor is in the middle of an update. The dots are
+    // measured again once the room has changed.
     queueMicrotask(() => {
-      if (!this.destroyed) this.view.dispatch({ effects: roomTheme.reconfigure(roomOf(marks, place)) });
+      if (!this.destroyed) this.view.dispatch({ effects: roomTheme.reconfigure(active ? MARKS_ROOM : []) });
     });
   }
 
@@ -476,81 +358,80 @@ const markLayout = ViewPlugin.fromClass(class {
   }
 });
 
-export function buildPreviewTooltip(mark: BadgeMark, host: LovmEditorHost): Tooltip {
+/** The mark on the sentence `position` is in, where it has one. */
+export function markAt(state: EditorState, position: number): BadgeMark | null {
+  const marks = state.field(marksDataField, false) ?? [];
+  return marks.find((mark) => position >= mark.span.start && position <= mark.span.end) ?? null;
+}
+
+/** The box shown over a marked sentence the pointer rests on: what happened
+ *  to the reader there, their remark where remarks are written, and the way
+ *  to the rest. It stays for the whole sentence and is drawn at `at`, where
+ *  the pointer is: a sentence runs over several rows, and its start can be
+ *  far from the row being read. */
+export function buildPreviewTooltip(mark: BadgeMark, host: LovmEditorHost, at = mark.span.start): Tooltip {
   return {
     pos: mark.span.start,
     end: mark.span.end,
     above: true,
-    create() {
-      const { tone } = BADGES[mark.badge];
-      const label = badgeLabel(mark.badge, mark);
-      const card = document.createElement("div");
-      card.className = `cm-lovm-preview lovm-${tone}`;
-      card.setAttribute("role", "dialog");
-      card.setAttribute("aria-label", `${label} preview`);
+    create(view) {
+      const { label, tone } = BADGES[mark.badge];
+      const element = <K extends keyof HTMLElementTagNameMap>(tag: K, name: string, text?: string) => {
+        const made = document.createElement(tag);
+        made.className = name;
+        if (text !== undefined) made.textContent = text;
+        return made;
+      };
+      const box = element("div", `cm-lovm-preview lovm-${tone}`);
+      box.setAttribute("role", "dialog");
+      box.setAttribute("aria-label", `${badgeLabel(mark.badge, mark)} preview`);
 
-      const header = document.createElement("div");
-      header.className = "cm-lovm-preview-header";
-
-      const pill = document.createElement("span");
-      pill.className = `cm-lovm-preview-pill${mark.tentative ? " cm-lovm-tentative" : ""}`;
-      const dot = document.createElement("span");
-      dot.className = "cm-lovm-preview-dot";
-      pill.append(dot, document.createTextNode(label));
-      header.append(pill);
-
-      if (mark.edited) {
-        const edited = document.createElement("span");
-        edited.className = "cm-lovm-preview-edited";
-        edited.textContent = "Edited";
-        header.append(edited);
+      const kind = element("div", "cm-lovm-preview-kind");
+      kind.append(
+        element("span", `cm-lovm-preview-dot${mark.tentative ? " cm-lovm-tentative" : ""}`),
+        element("span", "", label),
+      );
+      const notes = [
+        mark.tentative && "tentative",
+        mark.provisional && "may still resolve",
+        mark.edited && "edited since it was read",
+      ].filter(Boolean);
+      if (notes.length > 0) kind.append(element("span", "cm-lovm-preview-note", notes.join(" · ")));
+      box.append(kind, element("p", "cm-lovm-preview-finding", mark.finding));
+      if (mark.detail) box.append(element("p", "cm-lovm-preview-detail", mark.detail));
+      if (mark.remark) {
+        const remark = element("p", "cm-lovm-preview-remark", mark.remark);
+        remark.setAttribute("role", "note");
+        remark.setAttribute("aria-label", "Reader's remark");
+        box.append(remark);
       }
 
-      const finding = document.createElement("p");
-      finding.className = "cm-lovm-preview-finding";
-      finding.textContent = mark.finding;
-
-      card.append(header, finding);
-
-      if (mark.detail) {
-        const detail = document.createElement("p");
-        detail.className = "cm-lovm-preview-detail";
-        detail.textContent = mark.detail;
-        card.append(detail);
-      }
-
-      const footer = document.createElement("div");
-      footer.className = "cm-lovm-preview-footer";
-
-      const action = document.createElement("button");
+      const action = element("button", "cm-lovm-preview-action", "Open in Review");
       action.type = "button";
-      action.className = "cm-lovm-preview-action";
-      action.textContent = "Open in Review";
       action.addEventListener("mousedown", (event) => event.preventDefault());
       action.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
         host.explain(mark.sentence);
       });
-
-      const hint = document.createElement("span");
-      hint.className = "cm-lovm-preview-hint";
-      hint.textContent = "⌘⇧E";
-
-      footer.append(action, hint);
-      card.append(footer);
-      return { dom: card };
+      const footer = element("div", "cm-lovm-preview-footer");
+      footer.append(action, element("span", "cm-lovm-preview-hint", "⌘⇧E"));
+      box.append(footer);
+      return {
+        dom: box,
+        // Null, as the editor's own answer would be, when the place is not drawn.
+        getCoords: (start) => (view.coordsAtPos(at) ?? view.coordsAtPos(start)) as NonNullable<ReturnType<EditorView["coordsAtPos"]>>,
+      };
     },
   };
 }
 
 function hoverPreview(host: LovmEditorHost): Extension {
   return hoverTooltip((view, pos) => {
-    const marks = view.state.field(marksDataField, false);
-    if (!marks || marks.length === 0) return null;
-    const match = marks.find((mark) => pos >= mark.span.start && pos <= mark.span.end);
-    return match ? buildPreviewTooltip(match, host) : null;
-  }, { hoverTime: 220 });
+    const mark = markAt(view.state, pos);
+    return mark ? buildPreviewTooltip(mark, host, pos) : null;
+    // An edit moves what the box was drawn against.
+  }, { hoverTime: 220, hideOnChange: true });
 }
 
 const theme = EditorView.baseTheme({
@@ -627,131 +508,82 @@ const theme = EditorView.baseTheme({
     backgroundColor: "var(--hl-active-bg)",
     borderRadius: "3px",
   },
-  // The reader's remark: a note in the interface's own face, whatever the
-  // text is set in, named after the mark it answers to.
-  ".cm-content .cm-lovm-remark": {
-    boxSizing: "border-box",
-    padding: "6px 10px 7px",
-    border: "1px solid var(--border-main)",
-    borderLeft: "2px solid var(--lovm-tone)",
-    borderRadius: "6px",
-    backgroundColor: "var(--bg-sidebar)",
-    color: "var(--text-main)",
-    fontFamily: "var(--default-font-family)",
-    fontSize: "12px",
-    fontWeight: "400",
-    fontStyle: "normal",
-    lineHeight: "1.4",
-    letterSpacing: "normal",
-    textAlign: "left",
-    textDecoration: "none",
-    whiteSpace: "normal",
-    overflowWrap: "anywhere",
-    cursor: "pointer",
-    transition: "border-color 120ms ease, background-color 120ms ease",
-  },
-  ".cm-content .cm-lovm-remark::before": {
-    content: "attr(data-label)",
-    display: "block",
-    marginBottom: "2px",
-    color: "var(--lovm-tone)",
-    fontSize: "10px",
-    fontWeight: "600",
-    letterSpacing: "0.04em",
-    textTransform: "uppercase",
-  },
-  ".cm-content .cm-lovm-remark:hover": {
-    borderColor: "var(--border-strong)",
-    borderLeftColor: "var(--lovm-tone)",
-    backgroundColor: "var(--bg-hover)",
-  },
-  // Lightweight floating hover preview card
+  // The box over a marked sentence. Plain: the tone is in its dot alone.
   ".cm-tooltip:has(.cm-lovm-preview)": {
     border: "none",
     backgroundColor: "transparent",
   },
   ".cm-lovm-preview": {
-    width: "min(20rem, calc(100vw - 2rem))",
-    padding: "10px 12px",
-    borderRadius: "8px",
+    width: "min(19rem, calc(100vw - 2rem))",
+    padding: "8px 10px",
+    borderRadius: "6px",
     border: "1px solid var(--border-strong)",
-    borderLeft: "3px solid var(--lovm-tone)",
-    backgroundColor: "var(--bg-sidebar)",
+    backgroundColor: "var(--bg-app)",
     color: "var(--text-main)",
     fontFamily: "var(--default-font-family)",
     fontSize: "12px",
     lineHeight: "1.45",
-    boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.25), 0 4px 10px -4px rgba(0, 0, 0, 0.15)",
+    boxShadow: "0 4px 14px rgba(0, 0, 0, 0.12)",
   },
-  ".cm-lovm-preview-header": {
+  ".cm-lovm-preview-kind": {
     display: "flex",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: "8px",
-    marginBottom: "6px",
-  },
-  ".cm-lovm-preview-pill": {
-    display: "inline-flex",
-    alignItems: "center",
     gap: "6px",
-    padding: "2px 8px",
-    borderRadius: "9999px",
-    border: "1px solid color-mix(in srgb, var(--lovm-tone) 32%, transparent)",
-    backgroundColor: "color-mix(in srgb, var(--lovm-tone) 12%, transparent)",
-    color: "var(--lovm-tone)",
+    marginBottom: "3px",
+    color: "var(--text-muted)",
     fontSize: "11px",
-    fontWeight: "600",
-    lineHeight: "1.2",
-  },
-  ".cm-lovm-preview-pill.cm-lovm-tentative": {
-    borderStyle: "dashed",
-    backgroundColor: "transparent",
+    fontWeight: "500",
   },
   ".cm-lovm-preview-dot": {
+    flex: "none",
+    boxSizing: "border-box",
     width: "6px",
     height: "6px",
     borderRadius: "9999px",
     backgroundColor: "var(--lovm-tone)",
   },
-  ".cm-lovm-preview-pill.cm-lovm-tentative .cm-lovm-preview-dot": {
+  ".cm-lovm-preview-dot.cm-lovm-tentative": {
     backgroundColor: "transparent",
     border: "1.5px solid var(--lovm-tone)",
   },
-  ".cm-lovm-preview-edited": {
-    fontSize: "10px",
+  ".cm-lovm-preview-note": {
     color: "var(--text-dim)",
+    fontWeight: "400",
   },
   ".cm-lovm-preview-finding": {
     margin: "0",
-    fontWeight: "500",
-    color: "var(--text-main)",
   },
   ".cm-lovm-preview-detail": {
-    margin: "4px 0 0",
+    margin: "3px 0 0",
     fontSize: "11px",
+    color: "var(--text-muted)",
+  },
+  ".cm-lovm-preview-remark": {
+    margin: "6px 0 0",
+    paddingLeft: "8px",
+    borderLeft: "2px solid var(--border-strong)",
     color: "var(--text-muted)",
   },
   ".cm-lovm-preview-footer": {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: "8px",
+    marginTop: "7px",
     paddingTop: "6px",
     borderTop: "1px solid var(--border-main)",
   },
   ".cm-lovm-preview-action": {
-    padding: "2px 8px",
-    borderRadius: "5px",
-    border: "1px solid var(--border-main)",
-    backgroundColor: "var(--bg-app)",
-    color: "var(--accent-blue)",
+    padding: "0",
+    border: "none",
+    backgroundColor: "transparent",
+    color: "var(--text-muted)",
     fontSize: "11px",
     fontWeight: "500",
     cursor: "pointer",
   },
   ".cm-lovm-preview-action:hover": {
-    borderColor: "var(--accent-blue)",
-    backgroundColor: "var(--bg-hover)",
+    color: "var(--text-main)",
+    textDecoration: "underline",
   },
   ".cm-lovm-preview-hint": {
     fontSize: "10px",
@@ -763,7 +595,7 @@ const theme = EditorView.baseTheme({
 
 export interface LovmEditorHost {
   edited(changes: ChangeSet, doc: Text, cursor: number): void;
-  /** Explain a sentence whose gutter mark, remark, or preview action was clicked. */
+  /** Explain a sentence whose gutter mark or preview action was clicked. */
   explain(sentence: number): void;
   /** Explain the sentence at the caret. False when there is nothing to say. */
   explainCaret(): boolean;
@@ -778,18 +610,21 @@ export function lovmEditor(host: LovmEditorHost): Extension {
   return [
     marksDataField,
     marksField,
-    roomField,
+    activeField,
     roomTheme.of([]),
     focusField,
     markLayout,
     hoverPreview(host),
+    // A box goes under its sentence where there is no room above it in the
+    // text, and not up over the bars above the editor.
+    tooltips({ tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect() }),
     theme,
     EditorView.updateListener.of((update) => {
       if (update.docChanged) host.edited(update.changes, update.state.doc, update.state.selection.main.head);
     }),
     EditorView.domEventHandlers({
-      // Only gutter marks and margin remarks intercept clicks; prose clicks
-      // keep placing the caret normally.
+      // Only gutter marks intercept clicks; prose clicks keep placing the
+      // caret normally.
       mousedown: (event) => triggerSentenceOf(event) !== null && (event.preventDefault(), true),
       click: (event) => {
         const sentence = triggerSentenceOf(event);
@@ -808,6 +643,6 @@ export function lovmEditor(host: LovmEditorHost): Extension {
 
 function triggerSentenceOf(event: Event): number | null {
   if (!(event.target instanceof Element)) return null;
-  const marked = event.target.closest(`.cm-lovm-gutter-mark[${SENTENCE_ATTRIBUTE}], .cm-lovm-remark[${SENTENCE_ATTRIBUTE}]`);
+  const marked = event.target.closest(`.cm-lovm-gutter-mark[${SENTENCE_ATTRIBUTE}]`);
   return marked ? Number(marked.getAttribute(SENTENCE_ATTRIBUTE)) : null;
 }

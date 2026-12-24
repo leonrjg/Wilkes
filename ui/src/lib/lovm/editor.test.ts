@@ -13,11 +13,11 @@ import { fromWire } from "./analysis";
 import {
   buildPreviewTooltip,
   lovmEditor,
+  markAt,
   marksOf,
   setLovmFocus,
   setLovmMarks,
   spreadRowDots,
-  stackRemarks,
   type LovmEditorHost,
 } from "./editor";
 import type { LovmSnapshot } from "./session";
@@ -126,22 +126,30 @@ describe("the editor's marks", () => {
     expect(host.edited).toHaveBeenCalledWith(expect.anything(), view.state.doc, TEXT.length + 8);
   });
 
-  it("explains a sentence whose gutter marker or remark is clicked, without hijacking prose clicks", () => {
+  it("explains a sentence whose gutter marker is clicked, without hijacking prose clicks", () => {
     const { view, host, gutterMarks, sentences } = mount();
-    const snapshot = { ...snapshotOf({ 1: { badge: "stumble" } }), remarks: new Map([[1, "Wait, what?"]]) };
-    view.dispatch({ effects: setLovmMarks.of(marksOf(snapshot, { tentative: true, remarks: true })) });
+    view.dispatch({
+      effects: setLovmMarks.of(marksOf(snapshotOf({ 1: { badge: "stumble" } }), { tentative: true, remarks: false })),
+    });
     sentences()[0].click();
     expect(host.explain).not.toHaveBeenCalled();
     gutterMarks()[0].click();
-    expect(host.explain).toHaveBeenLastCalledWith(1);
-    const remark = view.dom.querySelector<HTMLElement>(".cm-lovm-remark")!;
-    expect(remark.textContent).toBe("Wait, what?");
-    // Named after the mark it answers to, and put after the space that
-    // follows its sentence.
-    expect(remark.dataset.label).toBe("Stumble");
-    expect(view.posAtDOM(remark.parentElement!)).toBe(TEXT.indexOf("Three."));
-    remark.click();
-    expect(host.explain).toHaveBeenCalledTimes(2);
+    expect(host.explain).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("puts the reader's remark in the box over its sentence, and nothing in the text", () => {
+    const { view, host } = mount();
+    const snapshot = { ...snapshotOf({ 1: { badge: "stumble" } }), remarks: new Map([[1, "Wait, what?"]]) };
+    const within = TEXT.indexOf("bold");
+    for (const remarks of [true, false]) {
+      view.dispatch({ effects: setLovmMarks.of(marksOf(snapshot, { tentative: true, remarks })) });
+      const mark = markAt(view.state, within)!;
+      expect(mark.sentence).toBe(1);
+      const note = buildPreviewTooltip(mark, host, within).create(view).dom.querySelector("[role=note]");
+      expect(note?.textContent).toBe(remarks ? "Wait, what?" : undefined);
+      expect(view.dom).not.toHaveTextContent("Wait, what?");
+    }
+    expect(markAt(view.state, 0)).toBeNull();
   });
 
   it("underlines the words a mark is about, and not the space before them", () => {
@@ -188,7 +196,7 @@ describe("the editor's marks", () => {
     expect(host.explainCaret).toHaveBeenCalledOnce();
   });
 
-  it("builds a lightweight hover preview card whose action opens the sentence in Review", () => {
+  it("builds a box over a marked sentence whose action opens the sentence in Review", () => {
     const { view, host } = mount();
     const snapshot = snapshotOf({ 1: { badge: "stumble", event: { detail: "expected: red" } } });
     const [mark] = marksOf(snapshot, { tentative: true, remarks: false }).badges;
@@ -205,13 +213,6 @@ describe("the editor's marks", () => {
     expect(spreadRowDots([4, 4, 4, 4, 30, 56, 58])).toEqual([0, -8, -16, -16, 0, 0, -8]);
   });
 
-  it("moves a remark down only as far as clears the one above it", () => {
-    expect(stackRemarks([
-      { top: 0, height: 40 },
-      { top: 20, height: 10 },
-      { top: 200, height: 10 },
-    ])).toEqual([0, 26, 0]);
-  });
 });
 
 describe("text shown at the caret", () => {

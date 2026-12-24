@@ -3,7 +3,7 @@ import type { Text } from "@codemirror/state";
 import type { Verdict } from "../lib/lovm";
 import type { EditorAnalysis } from "../lib/lovm/analysis";
 import { BADGES, LINE_PROFILES, badgeLabel } from "../lib/lovm/labels";
-import { BadgePill } from "./LovmShared";
+import { BadgeLabel } from "./LovmShared";
 
 interface Props {
   analysis: EditorAnalysis;
@@ -231,7 +231,7 @@ export default function LovmLine({ analysis, doc, verdicts, current, profile = n
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
             <span>Sentence {said + 1} of {points.length}</span>
             {points[said].verdict && (
-              <BadgePill
+              <BadgeLabel
                 badge={points[said].verdict!.badge}
                 tentative={points[said].verdict!.tentative}
                 provisional={points[said].verdict!.provisional}

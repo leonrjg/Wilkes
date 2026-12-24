@@ -3,7 +3,7 @@ import { Bookmark } from "react-feather";
 import type { Badge, VerdictChange } from "../lib/lovm";
 import type { LovmAssistant } from "../hooks/useLovm";
 import { errorMessage } from "../lib/lovm/session";
-import { BadgePill, LOVM_BUTTON, LOVM_HEADING, LOVM_LINK, LOVM_PRIMARY } from "./LovmShared";
+import { BadgeLabel, LOVM_BUTTON, LOVM_HEADING, LOVM_LINK, LOVM_PRIMARY } from "./LovmShared";
 import { PaneError } from "./PaneError";
 import { TextInputDialog } from "./TextInputDialog";
 
@@ -21,14 +21,14 @@ function Changes({ title, changes, assistant }: {
 }) {
   if (changes.length === 0) return null;
   const name = (badge: Badge | null) => (badge
-    ? <BadgePill badge={badge} compact />
+    ? <BadgeLabel badge={badge} compact />
     : <span className="text-[11px] text-[var(--text-dim)]">Nothing marked</span>);
   return (
     <section className="space-y-1.5">
       <h4 className={LOVM_HEADING}>{title} ({changes.length})</h4>
-      <ul className="space-y-2">
+      <ul className="divide-y divide-[var(--border-main)] border-y border-[var(--border-main)]">
         {changes.map((change, index) => (
-          <li key={`${change.sentence}:${index}`} className="space-y-1 rounded-md border border-[var(--border-main)] bg-[var(--bg-app)] p-2">
+          <li key={`${change.sentence}:${index}`} className="space-y-1 py-2">
             <div className="flex flex-wrap items-center gap-1.5 text-[var(--text-muted)]">
               {name(change.before)} <span aria-label="became" className="text-[var(--text-dim)]">→</span> {name(change.after)}
             </div>
@@ -37,7 +37,7 @@ function Changes({ title, changes, assistant }: {
               disabled={!change.span}
               title={change.span ? "Go to this sentence" : "No longer in the draft"}
               onClick={() => change.span && assistant.goTo(change.span)}
-              className="line-clamp-2 w-full border-l-2 border-[var(--border-strong)] pl-2 text-left text-[11px] leading-snug text-[var(--text-muted)] transition-colors enabled:hover:border-[var(--accent-blue)] enabled:hover:text-[var(--text-main)] disabled:line-through"
+              className="line-clamp-2 w-full border-l border-[var(--border-strong)] pl-2 text-left text-[11px] leading-snug text-[var(--text-muted)] transition-colors enabled:hover:text-[var(--text-main)] disabled:line-through"
             >
               {change.text}
             </button>
@@ -91,22 +91,18 @@ export default function LovmDrafts({ assistant }: { assistant: LovmAssistant }) 
       {error && <PaneError {...error} onDismiss={() => setError(null)} />}
       {drafts.length === 0
         ? (
-          <p className="rounded-lg border border-dashed border-[var(--border-main)] bg-[var(--bg-app)]/50 p-3.5 text-xs leading-relaxed text-[var(--text-muted)]">
+          <p className="text-xs leading-relaxed text-[var(--text-muted)]">
             Save the draft as it is now, and compare later to see which marks your edits cleared and which they added.
           </p>
         )
         : (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-[var(--border-main)] border-y border-[var(--border-main)]">
             {drafts.map((draft) => {
               const comparing = comparison?.draft.id === draft.id;
               return (
                 <li
                   key={draft.id}
-                  className={`rounded-lg border p-3 transition-colors ${
-                    comparing
-                      ? "border-[var(--accent-blue)]/60 bg-[var(--accent-blue-muted)]/20"
-                      : "border-[var(--border-main)] bg-[var(--bg-app)]"
-                  }`}
+                  className={`px-2 py-2.5 transition-colors ${comparing ? "bg-[var(--bg-active)]/70" : ""}`}
                 >
                   <p className="break-words text-xs font-semibold text-[var(--text-main)]">{draft.name}</p>
                   <p className="mt-0.5 text-[11px] text-[var(--text-dim)]">{savedAt(draft.saved_at)}</p>
@@ -166,24 +162,12 @@ export default function LovmDrafts({ assistant }: { assistant: LovmAssistant }) 
             </button>
           </div>
           {same
-            ? <p className="rounded-md bg-[var(--bg-app)] p-2.5 text-xs text-[var(--text-muted)]">The same marks as then.</p>
+            ? <p className="text-xs text-[var(--text-muted)]">The same marks as then.</p>
             : (
-              <div className="flex flex-wrap gap-1.5 text-[10px] font-medium">
-                {comparison.appeared.length > 0 && (
-                  <span className="rounded-full bg-[var(--accent-red-muted)] px-2 py-0.5 text-[var(--accent-red)]">
-                    +{comparison.appeared.length} appeared
-                  </span>
-                )}
-                {comparison.cleared.length > 0 && (
-                  <span className="rounded-full bg-[var(--accent-green-muted)] px-2 py-0.5 text-[var(--accent-green)]">
-                    −{comparison.cleared.length} cleared
-                  </span>
-                )}
-                {comparison.changed.length > 0 && (
-                  <span className="rounded-full bg-[var(--accent-amber-muted)] px-2 py-0.5 text-[var(--accent-amber)]">
-                    ~{comparison.changed.length} changed
-                  </span>
-                )}
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
+                {comparison.appeared.length > 0 && <span>+{comparison.appeared.length} appeared</span>}
+                {comparison.cleared.length > 0 && <span>−{comparison.cleared.length} cleared</span>}
+                {comparison.changed.length > 0 && <span>~{comparison.changed.length} changed</span>}
               </div>
             )}
           <Changes title="Appeared" changes={comparison.appeared} assistant={assistant} />

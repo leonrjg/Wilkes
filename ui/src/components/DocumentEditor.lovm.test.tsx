@@ -7,6 +7,7 @@ vi.unmock("@codemirror/view");
 vi.unmock("@codemirror/state");
 
 import type { Analysis, LovmSettings, OpenedSession, ValidationProgress } from "../lib/lovm";
+import { markAt } from "../lib/lovm/editor";
 import type { GenerationStreamEvent, Settings } from "../lib/types";
 import { api } from "../services";
 import { useEditorStore } from "../stores/useEditorStore";
@@ -420,8 +421,8 @@ describe("the draft reader in the document editor", () => {
     expect(mocked.updateSettings).toHaveBeenCalledWith({ lovm: LOVM });
   });
 
-  it("writes remarks one at a time beside the sentences they are about", async () => {
-    await mount();
+  it("writes remarks one at a time for the sentences they are about", async () => {
+    const { view } = await mount();
     await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
     expect(mocked.lovmRemark).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "View" }));
@@ -429,7 +430,9 @@ describe("the draft reader in the document editor", () => {
     expect(mocked.lovmRemark).toHaveBeenCalledOnce();
     await emit({ phase: "completed", request_id: mocked.lovmRemark.mock.calls[0][0], task: "margin_remark", text: "You said that." });
     expect(mocked.lovmRemark.mock.calls.map((call) => call[2])).toEqual([0, 1]);
-    expect(screen.getByRole("note", { name: "Reader's remark" })).toHaveTextContent("You said that.");
+    // Kept for the box over the sentence; nothing is put in the text.
+    expect(markAt(view().state, TEXT.indexOf("One"))?.remark).toBe("You said that.");
+    expect(document.querySelector(".cm-content")).not.toHaveTextContent("You said that.");
     await emit({ phase: "failed", request_id: mocked.lovmRemark.mock.calls[1][0], task: "margin_remark", error: "out of memory" });
     expect(screen.getByRole("alert")).toHaveTextContent("Could not write a remark: out of memory");
     // One that could not be written is passed over, and tried again when asked.

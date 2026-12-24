@@ -332,7 +332,7 @@ function ViewMenu({ assistant, onReadClosely }: { assistant: LovmAssistant; onRe
             {assistant.canWrite && (
               <Toggle
                 label="The reader's remarks"
-                hint="Show brief reactions beside flagged sentences"
+                hint="Add the reader's reaction to the box over a marked sentence"
                 checked={remarks.enabled}
                 onChange={remarks.setEnabled}
               />

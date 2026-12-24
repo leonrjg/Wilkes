@@ -8,7 +8,7 @@ import type { LovmAssistant } from "../hooks/useLovm";
 import { useViewerStore } from "../stores/useViewerStore";
 import { useGenerationStream, type GenerationStreamPhase } from "../hooks/useGenerationStream";
 import { api } from "../services";
-import { BadgePill, LOVM_BUTTON, LOVM_FIELD, LOVM_HEADING, LOVM_LINK, LOVM_PRIMARY, Passage } from "./LovmShared";
+import { BadgeLabel, LOVM_BUTTON, LOVM_FIELD, LOVM_HEADING, LOVM_LINK, LOVM_PRIMARY, Passage } from "./LovmShared";
 import { fileName } from "./DocumentEntryRow";
 import { PaneError } from "./PaneError";
 
@@ -40,17 +40,10 @@ function Evidence({ event, signals }: { event: ReaderEvent; signals: ReadonlyMap
   const sources = new Set(event.support.filter((support) => support.agrees).map((support) => support.source)).size;
   const strength = Math.round(event.strength * 100);
   return (
-    <div className="space-y-2 rounded-md bg-[var(--bg-card)] p-2.5 text-[11px] text-[var(--text-dim)]">
-      <div className="space-y-1">
-        <div className="flex items-center justify-between gap-2">
-          <p className="font-medium text-[var(--text-muted)]">
-            {sources === 1 ? "1 source" : `${sources} sources agree`} · strength {strength}%
-          </p>
-        </div>
-        <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-[var(--border-main)]">
-          <div className="h-full rounded-full bg-[var(--lovm-tone)]" style={{ width: `${Math.min(100, Math.max(4, strength))}%` }} />
-        </div>
-      </div>
+    <div className="space-y-1.5 text-[11px] text-[var(--text-dim)]">
+      <p className="font-medium text-[var(--text-muted)]">
+        {sources === 1 ? "1 source" : `${sources} sources agree`} · strength {strength}%
+      </p>
       <ul className="space-y-1.5">
         {event.support.map((support) => (
           <li key={support.signal} className="leading-snug">
@@ -89,8 +82,8 @@ export function PageQuote({ page, canOpen }: {
     </span>
   );
   return (
-    <figure className="space-y-1 rounded-md border border-[var(--border-main)] bg-[var(--bg-card)] p-2.5 text-[11px]">
-      <blockquote className="selectable line-clamp-6 border-l-2 border-[var(--border-strong)] pl-2.5 leading-relaxed text-[var(--text-muted)]">
+    <figure className="space-y-1 text-[11px]">
+      <blockquote className="selectable line-clamp-6 border-l border-[var(--border-strong)] pl-2.5 leading-relaxed text-[var(--text-muted)]">
         {page.text}
       </blockquote>
       <figcaption title={page.path} className="text-[10px] font-medium text-[var(--text-dim)]">
@@ -126,14 +119,10 @@ export function Answers({ answered, page, canOpen = false }: {
       <ul className="space-y-2">
         {answered.map(({ ask, chances }) => {
           const sorted = [...chances].sort((a, b) => b[1] - a[1]);
-          const topChance = sorted[0]?.[1] ?? 0;
           return (
-            <li key={ask} className="space-y-1 rounded-md bg-[var(--bg-card)] p-2">
-              <span className="block whitespace-pre-wrap font-medium text-[var(--text-main)] [overflow-wrap:anywhere]">{ask}</span>
-              <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-[var(--border-main)]">
-                <div className="h-full rounded-full bg-[var(--lovm-tone)]" style={{ width: `${Math.round(topChance * 100)}%` }} />
-              </div>
-              <span className="block text-[10px] text-[var(--text-muted)]">
+            <li key={ask} className="space-y-0.5">
+              <span className="block whitespace-pre-wrap text-[var(--text-main)] [overflow-wrap:anywhere]">{ask}</span>
+              <span className="block text-[var(--text-muted)]">
                 {sorted.map(([name, chance]) => `${name} ${Math.round(chance * 100)}%`).join(" · ")}
               </span>
             </li>
@@ -202,7 +191,7 @@ export function Finding({ assistant, event, signals, leading = false }: {
         </button>
       )}
       {open && (
-        <div className="space-y-2 border-l-2 border-[var(--border-strong)] pl-3">
+        <div className="space-y-2 border-l border-[var(--border-strong)] pl-3">
           <Streamed
             phase={phase}
             retry={retry}
@@ -233,7 +222,7 @@ export function MarkedSentence({ text, start, words }: { text: string; start: nu
     parts.push(
       <mark
         key={from}
-        className="bg-transparent font-medium text-[var(--text-main)] underline decoration-[var(--lovm-tone)] decoration-2 underline-offset-2"
+        className="bg-transparent text-[var(--text-main)] underline decoration-[var(--text-dim)] decoration-1 underline-offset-2"
       >
         {picked.trimStart()}
       </mark>,
@@ -336,7 +325,7 @@ export default function LovmMark({ assistant, sentence, verdict, signals, readOn
   const events = eventsOfSentence(snapshot.analysis!, sentence.id, settings.show_tentative);
   const [lead] = events;
   const textOf = ({ start, end }: TextSpan) => snapshot.doc.sliceString(start, end);
-  const { tone, meaning } = BADGES[verdict.badge];
+  const { meaning } = BADGES[verdict.badge];
 
   const dismiss = (reason: string) => {
     setBusy(true);
@@ -353,16 +342,14 @@ export default function LovmMark({ assistant, sentence, verdict, signals, readOn
   };
 
   return (
-    <div
-      className={`lovm-${tone} space-y-3 rounded-lg border border-[var(--border-strong)] border-l-[3px] border-l-[var(--lovm-tone)] bg-[var(--bg-app)] p-3.5 shadow-xs`}
-    >
+    <div className="space-y-3">
       <div className="space-y-1.5">
-        <BadgePill badge={verdict.badge} tentative={verdict.tentative} provisional={verdict.provisional} />
-        <h3 className="text-[13px] font-semibold leading-snug text-[var(--text-main)] [overflow-wrap:anywhere]">
+        <BadgeLabel badge={verdict.badge} tentative={verdict.tentative} provisional={verdict.provisional} />
+        <h3 className="text-xs font-semibold leading-snug text-[var(--text-main)] [overflow-wrap:anywhere]">
           {lead ? findingOf(lead, textOf(lead.span)) : meaning}
         </h3>
       </div>
-      <blockquote className="rounded-md border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-2 text-xs leading-relaxed text-[var(--text-muted)]">
+      <blockquote className="border-l border-[var(--border-strong)] pl-2.5 text-xs leading-relaxed text-[var(--text-muted)]">
         <MarkedSentence
           text={textOf(sentence.span)}
           start={sentence.span.start}
@@ -381,7 +368,7 @@ export default function LovmMark({ assistant, sentence, verdict, signals, readOn
       </ul>
 
       {rewriting.asked && (
-        <div className="space-y-2 rounded-lg border border-[var(--accent-blue)]/30 bg-[var(--accent-blue-muted)]/20 p-3">
+        <div className="space-y-2 border-t border-[var(--border-main)] pt-2.5">
           <h4 className={LOVM_HEADING}>Suggested rewrite</h4>
           <Streamed phase={rewriting.phase} retry={rewriting.retry} waiting="Rewriting…" failed="No rewrite" />
           {rewriting.phase.kind === "done" && rewriting.rewrite === "" && (
@@ -401,7 +388,7 @@ export default function LovmMark({ assistant, sentence, verdict, signals, readOn
       )}
       {dismissing
         ? (
-          <div className="rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] p-2.5">
+          <div className="border-t border-[var(--border-main)] pt-2.5">
             <Dismissing
               badge={BADGES[verdict.badge].label}
               busy={busy}
