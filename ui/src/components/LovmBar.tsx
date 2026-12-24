@@ -53,7 +53,7 @@ function Status({ assistant }: { assistant: LovmAssistant }) {
   const doing = running
     ? `Measuring the reader${running.total > 0 ? `, ${running.done} of ${running.total}` : "…"}`
     : working
-      ?? (remarks.enabled && remarks.waiting > 0 && !remarks.error
+      ?? (remarks.enabled && remarks.waiting > 0
         ? remarks.waiting === 1 ? "1 remark to write" : `${remarks.waiting} remarks to write`
         : null);
   return (
@@ -210,7 +210,8 @@ export default function LovmBar({ assistant }: { assistant: LovmAssistant }) {
   };
 
   const error = snapshot.error ?? assistant.settingsError ?? idleError
-    ?? (remarks.error && `Could not write a remark: ${remarks.error}`);
+    ?? (remarks.error
+      && `Could not write ${remarks.failed === 1 ? "a remark" : `${remarks.failed} remarks`}: ${remarks.error}`);
   const untrusted = verdicts.length === 0
     && (measurement.trust === "unmeasured" || measurement.trust === "unreliable");
   const failures = analysis?.failures.length ?? 0;

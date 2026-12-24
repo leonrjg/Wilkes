@@ -119,7 +119,12 @@ vi.mock("@codemirror/state", () => ({
   })),
   StateField: { define: vi.fn() },
   StateEffect: { define: vi.fn(() => ({ of: vi.fn(), is: vi.fn() })) },
-  Prec: { highest: vi.fn((value) => value), high: vi.fn((value) => value) },
+  Compartment: class {
+    of = vi.fn();
+    reconfigure = vi.fn();
+    get = vi.fn();
+  },
+  Prec: { highest: vi.fn((value) => value), high: vi.fn((value) => value), low: vi.fn((value) => value) },
 }));
 
 // Mocking Tauri APIs (since we're in a Tauri app)

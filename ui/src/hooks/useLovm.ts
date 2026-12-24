@@ -38,7 +38,11 @@ export interface MarginRemarks {
   setEnabled(enabled: boolean): void;
   /** How many flagged sentences still wait for one. */
   waiting: number;
+  /** How many no remark could be written for. */
+  failed: number;
+  /** Why the last of those could not. */
   error: string | null;
+  /** Try those again. */
   retry(): void;
 }
 
@@ -51,9 +55,15 @@ function useMarginRemarks(
   available: boolean,
 ): MarginRemarks {
   const [wanted, setWanted] = useState(false);
+  // The sentences no remark could be written for, and why the last one could
+  // not: they are passed over, so one that fails does not hold up the rest.
+  const [failed, setFailed] = useState<{ sentences: ReadonlySet<number>; error: string | null }>(
+    { sentences: new Set(), error: null },
+  );
   const enabled = wanted && available;
   const waiting = enabled && snapshot
-    ? verdicts.filter(({ sentence }) => !snapshot.remarks.has(sentence) && !snapshot.edited.has(sentence))
+    ? verdicts.filter(({ sentence }) =>
+      !snapshot.remarks.has(sentence) && !snapshot.edited.has(sentence) && !failed.sentences.has(sentence))
     : [];
   // Stay with the sentence being written about while it still needs it: one
   // flagged above it in the meantime waits its turn.
@@ -64,23 +74,33 @@ function useMarginRemarks(
     (requestId: string) => session!.inOrder(() => api.lovmRemark(requestId, session!.path, sentence!)),
     [session, sentence],
   );
-  const { phase, retry } = useGenerationStream({
+  const { phase } = useGenerationStream({
     enabled: enabled && session !== null && sentence !== null,
     requestKey: sentence === null || !session ? null : `${session.path}:${sentence}`,
     task: "margin_remark",
     start,
   });
   const remark = phase.kind === "done" ? phase.text.trim() : null;
+  const failure = phase.kind === "failed" ? phase.error : null;
   useEffect(() => {
-    if (remark !== null && sentence !== null) session?.setRemark(sentence, remark);
-  }, [remark, sentence, session]);
+    if (sentence === null) return;
+    if (remark !== null) session?.setRemark(sentence, remark);
+    if (failure !== null) {
+      // The bar says so once for all of them; an error each would be a toast each.
+      console.warn(`LOVM could not write a remark on sentence ${sentence}:`, failure);
+      setFailed((before) => ({ sentences: new Set(before.sentences).add(sentence), error: failure }));
+    }
+  }, [remark, failure, sentence, session]);
+  // Another document's sentences are other sentences.
+  useEffect(() => setFailed({ sentences: new Set(), error: null }), [session]);
 
   return {
     enabled,
     setEnabled: setWanted,
     waiting: waiting.length,
-    error: phase.kind === "failed" ? phase.error : null,
-    retry,
+    failed: enabled ? failed.sentences.size : 0,
+    error: enabled ? failed.error : null,
+    retry: () => setFailed({ sentences: new Set(), error: null }),
   };
 }
 
@@ -191,12 +211,12 @@ export function useLovm({
     if (!analysis) return false;
     const at = new Map(analysis.sentences.map((sentence) => [sentence.id, sentence.span.start]));
     const from = current?.span.start ?? caret;
-    const ahead = verdicts
-      .filter(({ badge }) => only === null || badge === only)
-      .filter(({ sentence }) => (at.get(sentence)! - from) * direction > 0);
-    const next = direction === 1 ? ahead[0] : ahead[ahead.length - 1];
+    const marked = verdicts.filter(({ badge }) => only === null || badge === only);
+    const ahead = marked.filter(({ sentence }) => (at.get(sentence)! - from) * direction > 0);
+    // Past the last one it comes round to the first, and the other way about.
+    const next = direction === 1 ? ahead[0] ?? marked[0] : ahead[ahead.length - 1] ?? marked[marked.length - 1];
     if (next) goToSentence(next.sentence);
-    // With nowhere further to go the key still belongs to the assistant.
+    // With no mark to go to the key still belongs to the assistant.
     return true;
   };
   const openPanel = (tab: LovmPanelTab, takeFocus = false) => {

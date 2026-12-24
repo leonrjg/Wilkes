@@ -11,7 +11,7 @@ import { fileName } from "./DocumentEntryRow";
 import { getLanguageExtension } from "@leonrjg/wilkes-reader";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useActiveWorkspaceReadOnly } from "../stores/useWorkspaceStore";
-import { editorSetup, type EditorSetup } from "../lib/editorSetup";
+import { editorSetup, isProse, type EditorSetup } from "../lib/editorSetup";
 import { ghostText, setGhost } from "../lib/ghostText";
 import { CodePointIndex } from "../lib/lovm/offsets";
 import { markdownLivePreview } from "../lib/markdownLivePreview";
@@ -32,8 +32,12 @@ interface Props {
   content: string;
   language: string | null;
   documentPath: string;
+  /** Whether completions can find their sources: an index and the embedding
+   *  model it was built with. */
   semanticReady: boolean;
   generationReady: boolean;
+  /** What keeps completions from being offered, said where "Ready" would be. */
+  completionObstacle?: string | null;
   onSaved?: () => void;
   onOpenLovmSettings?: () => void;
 }
@@ -44,6 +48,7 @@ export default function DocumentEditor({
   documentPath,
   semanticReady,
   generationReady,
+  completionObstacle = null,
   onSaved,
   onOpenLovmSettings,
 }: Props) {
@@ -234,7 +239,7 @@ export default function DocumentEditor({
           },
         })
       : getLanguageExtension(language);
-    const setup = editorSetup({ lineNumbers: showLineNumbersRef.current, prose: language === "markdown" });
+    const setup = editorSetup({ lineNumbers: showLineNumbersRef.current, prose: isProse(language) });
     setupRef.current = setup;
     const extensions = [
       setup.extension,
@@ -379,7 +384,7 @@ export default function DocumentEditor({
                 : "text-[var(--text-dim)]"
           }`}
         >
-          {saveError ?? (buffer?.status === "searching" ? "Searching…" : buffer?.status === "nothing-relevant" ? "Nothing relevant" : buffer?.status === "error" ? buffer.error : "Ready")}
+          {saveError ?? (buffer?.status === "searching" ? "Searching…" : buffer?.status === "nothing-relevant" ? "Nothing relevant" : buffer?.status === "error" ? buffer.error : completionObstacle ?? "Ready")}
         </span>
         <button
           type="button"
@@ -426,10 +431,10 @@ export default function DocumentEditor({
       <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row">
         <div
           ref={containerRef}
-          // Markdown takes the page's own background from the live preview, as
-          // the rendered reader does, rather than the source editor's.
+          // Prose takes the page's own background, as the rendered reader
+          // does, rather than the source editor's.
           className={`plain-text-editor min-h-0 min-w-0 flex-1 overflow-auto text-sm ${
-            isDark && language !== "markdown" ? "plain-text-editor--dark" : ""
+            isDark && !isProse(language) ? "plain-text-editor--dark" : ""
           }`}
         />
         {lovm && <LovmPanel assistant={lovm} readOnly={readOnly} />}

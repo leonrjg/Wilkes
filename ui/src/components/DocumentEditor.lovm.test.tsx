@@ -357,6 +357,11 @@ describe("the draft reader in the document editor", () => {
     expect(items()[0]).not.toHaveAttribute("aria-current");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Previous mark" })));
     expect(view().state.selection.main.head).toBe(TEXT.indexOf("Two"));
+    // Before the first mark it comes round to the last, and back.
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Previous mark" })));
+    expect(view().state.selection.main.head).toBe(TEXT.indexOf("Three"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Next mark" })));
+    expect(view().state.selection.main.head).toBe(TEXT.indexOf("Two"));
     fireEvent.keyDown(panel(), { key: "Escape" });
     expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
   });
@@ -417,7 +422,7 @@ describe("the draft reader in the document editor", () => {
 
   it("writes remarks one at a time beside the sentences they are about", async () => {
     await mount();
-    await analyse(analysisOf(TEXT, SENTENCES, { 0: FLAGS[0], 1: FLAGS[1] }));
+    await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
     expect(mocked.lovmRemark).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "View" }));
     await act(async () => fireEvent.click(screen.getByLabelText("The reader's remarks")));
@@ -427,7 +432,13 @@ describe("the draft reader in the document editor", () => {
     expect(screen.getByRole("note", { name: "Reader's remark" })).toHaveTextContent("You said that.");
     await emit({ phase: "failed", request_id: mocked.lovmRemark.mock.calls[1][0], task: "margin_remark", error: "out of memory" });
     expect(screen.getByRole("alert")).toHaveTextContent("Could not write a remark: out of memory");
-    expect(mocked.lovmRemark).toHaveBeenCalledTimes(2);
+    // One that could not be written is passed over, and tried again when asked.
+    expect(mocked.lovmRemark.mock.calls.map((call) => call[2])).toEqual([0, 1, 2]);
+    await emit({ phase: "failed", request_id: mocked.lovmRemark.mock.calls[2][0], task: "margin_remark", error: "out of memory" });
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not write 2 remarks: out of memory");
+    expect(mocked.lovmRemark).toHaveBeenCalledTimes(3);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
+    expect(mocked.lovmRemark.mock.calls.map((call) => call[2])).toEqual([0, 1, 2, 1]);
   });
 
   it("offers nothing that writes when no language model is ready", async () => {

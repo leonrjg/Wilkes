@@ -29,7 +29,8 @@ vi.mock("../lib/markdownLivePreview", () => ({
 }));
 
 const setLineNumbers = vi.fn();
-vi.mock("../lib/editorSetup", () => ({
+vi.mock("../lib/editorSetup", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/editorSetup")>()),
   editorSetup: vi.fn(() => ({ extension: [], setLineNumbers })),
 }));
 
@@ -214,9 +215,9 @@ describe("DocumentEditor grounded completion", () => {
 
   it("follows the line-number setting without remounting the editor", () => {
     useSettingsStore.setState({ settings: { editor_line_numbers: false } as Settings });
-    useEditorStore.getState().ensureBuffer("/library/draft.txt", "notes");
+    useEditorStore.getState().ensureBuffer("/library/data.json", "{}");
     render(
-      <DocumentEditor content="notes" language="plaintext" documentPath="/library/draft.txt" semanticReady generationReady />,
+      <DocumentEditor content="{}" language="json" documentPath="/library/data.json" semanticReady generationReady />,
     );
     expect(editorSetup).toHaveBeenCalledOnce();
     expect(editorSetup).toHaveBeenCalledWith({ lineNumbers: false, prose: false });
@@ -235,5 +236,34 @@ describe("DocumentEditor grounded completion", () => {
       <DocumentEditor content="# Draft" language="markdown" documentPath="/library/draft.md" semanticReady generationReady />,
     );
     expect(editorSetup).toHaveBeenCalledWith({ lineNumbers: true, prose: true });
+  });
+
+  it("lays plain text out as prose too, without reading it as Markdown", () => {
+    useEditorStore.getState().ensureBuffer("/library/draft.txt", "# not a heading");
+    render(
+      <DocumentEditor content="# not a heading" language={null} documentPath="/library/draft.txt" semanticReady generationReady />,
+    );
+    expect(editorSetup).toHaveBeenCalledWith(expect.objectContaining({ prose: true }));
+    expect(markdownLivePreview).not.toHaveBeenCalled();
+  });
+
+  it("says what keeps completions from being offered where it would say it is ready", () => {
+    useEditorStore.getState().ensureBuffer("/library/draft.txt", "notes");
+    const { rerender } = render(
+      <DocumentEditor content="notes" language={null} documentPath="/library/draft.txt" semanticReady generationReady />,
+    );
+    expect(screen.getByText("Ready")).toBeInTheDocument();
+    rerender(
+      <DocumentEditor
+        content="notes"
+        language={null}
+        documentPath="/library/draft.txt"
+        semanticReady={false}
+        generationReady
+        completionObstacle="No completions: semantic search is switched off"
+      />,
+    );
+    expect(screen.queryByText("Ready")).not.toBeInTheDocument();
+    expect(screen.getByText("No completions: semantic search is switched off")).toBeInTheDocument();
   });
 });

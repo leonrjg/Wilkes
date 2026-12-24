@@ -1,4 +1,5 @@
 import {
+  Compartment,
   Prec,
   StateEffect,
   StateField,
@@ -54,6 +55,8 @@ export interface LovmMarks {
   badges: BadgeMark[];
   words: WordMark[];
   lens: LensSpan[];
+  /** Whether the reader's remarks are shown, and so given room beside the text. */
+  remarks: boolean;
 }
 
 /** The sentences picked out of the text: the one being explained, and the one
@@ -68,7 +71,7 @@ export function marksOf(
   show: { tentative: boolean; remarks: boolean },
 ): LovmMarks {
   const { analysis, doc, edited, remarks, lensSpans } = snapshot;
-  if (!analysis) return { badges: [], words: [], lens: lensSpans };
+  if (!analysis) return { badges: [], words: [], lens: lensSpans, remarks: show.remarks };
   const textOf = (span: TextSpan) => doc.sliceString(span.start, span.end);
   const spans = new Map(analysis.sentences.map((sentence) => [sentence.id, sentence.span]));
   return {
@@ -78,10 +81,13 @@ export function marksOf(
       const text = textOf(raw);
       const leadSpace = text.length - text.trimStart().length;
       const span = { start: Math.min(raw.start + leadSpace, raw.end), end: raw.end };
+      // A remark goes after the space that follows its sentence, so that under
+      // the sentence it does not leave that space to open the next row.
+      const gap = /^[^\S\n]*/.exec(doc.sliceString(span.end, Math.min(doc.length, span.end + 8)))![0].length;
       return {
         sentence: verdict.sentence,
         span,
-        position: span.end,
+        position: span.end + gap,
         badge: verdict.badge,
         tentative: verdict.tentative,
         provisional: verdict.provisional,
@@ -103,6 +109,7 @@ export function marksOf(
       };
     }),
     lens: lensSpans,
+    remarks: show.remarks,
   };
 }
 
@@ -167,8 +174,16 @@ class RemarkWidget extends WidgetType {
     note.setAttribute("role", "note");
     note.setAttribute("aria-label", "Reader's remark");
     note.setAttribute(SENTENCE_ATTRIBUTE, String(this.sentence));
+    // The kind of mark it answers to, drawn above it and kept out of its text.
+    note.dataset.label = BADGES[this.badge].label;
+    note.title = "Open in Review";
     note.textContent = this.text;
-    return note;
+    // What holds its place in the line: a row of its own where the note goes
+    // under its sentence, and nothing where it goes in the margin.
+    const place = document.createElement("span");
+    place.className = "cm-lovm-remark-place";
+    place.append(note);
+    return place;
   }
 
   ignoreEvent() {
@@ -271,6 +286,20 @@ const marksField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
+/** What the assistant wants room for around the text: its marks beside it,
+ *  for as long as it is on, and its remarks while they are shown. Kept apart
+ *  from whether there are any, so the text does not move when the first one
+ *  arrives or the last one goes. */
+const roomField = StateField.define<{ marks: boolean; remarks: boolean }>({
+  create: () => ({ marks: false, remarks: false }),
+  update(value, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setLovmMarks)) return { marks: effect.value !== null, remarks: effect.value?.remarks ?? false };
+    }
+    return value;
+  },
+});
+
 const currentSentence = Decoration.mark({ class: "cm-lovm-current" });
 const hoveredSentence = Decoration.mark({ class: "cm-lovm-hovered" });
 
@@ -293,12 +322,59 @@ const focusField = StateField.define<DecorationSet>({
 // ── Gutter marks and margin remarks layout ──────────────────────────────────
 
 /** Narrower than this, a margin would leave the text too little, and a remark
- *  follows its sentence in the text instead. */
+ *  goes under its sentence instead. */
 const MARGIN_MIN_WIDTH = 720;
 const REMARK_GAP = 6;
 
-const REMARK_PLACE = "data-lovm-remarks";
-const MARKS_ACTIVE = "data-lovm-marks";
+type RemarkPlace = "margin" | "inline" | null;
+
+// What is put beside the text is placed against the text as a whole, never
+// against its line: a line is as wide as the text only, and what is placed
+// against it lands on the text.
+const MARKS_ROOM = EditorView.theme({
+  ".cm-scroller .cm-content": { position: "relative", paddingLeft: "max(24px, 1.5rem)" },
+});
+const MARGIN_ROOM = EditorView.theme({
+  ".cm-scroller .cm-content": { paddingRight: "17rem" },
+  ".cm-content .cm-lovm-remark": {
+    // Inline-level, so that with no top of its own it starts level with the
+    // row its sentence ends on and not under it.
+    display: "inline-block",
+    position: "absolute",
+    right: "0.75rem",
+    width: "15rem",
+    margin: "0",
+  },
+});
+// With no room for a margin, on a row of its own under the sentence. A row as
+// wide as the text, and not a block: the line goes on after a block on a new
+// row even when nothing is left to put on it.
+const INLINE_ROOM = EditorView.theme({
+  ".cm-content .cm-lovm-remark-place": {
+    display: "inline-block",
+    width: "100%",
+    verticalAlign: "top",
+    lineHeight: "0",
+  },
+  ".cm-content .cm-lovm-remark": {
+    display: "inline-block",
+    maxWidth: "min(100%, 34rem)",
+    margin: "3px 0 7px",
+  },
+});
+
+/** The room in force. It is a theme, and not an attribute the styles go by,
+ *  because room reflows the text: the editor measures its lines again when a
+ *  theme changes, and with an attribute it went on drawing line numbers where
+ *  the lines used to be. */
+const roomTheme = new Compartment();
+
+function roomOf(marks: boolean, place: RemarkPlace): Extension {
+  return [
+    marks ? MARKS_ROOM : [],
+    place === "margin" ? MARGIN_ROOM : place === "inline" ? INLINE_ROOM : [],
+  ];
+}
 
 /** How far each note has to move down to clear the one above it. Notes are in
  *  document order; `top` is where each one's sentence puts it. */
@@ -312,8 +388,9 @@ export function stackRemarks(notes: { top: number; height: number }[]): number[]
 }
 
 /** Horizontal offsets for gutter dots that fall on the same visual line so
- *  adjacent flagged sentences remain individually visible and clickable. */
-function spreadRowDots(tops: number[]): number[] {
+ *  adjacent flagged sentences remain individually visible and clickable.
+ *  `tops` are in document order, measured from the top of the text. */
+export function spreadRowDots(tops: number[]): number[] {
   let lastTop = -Infinity;
   let slot = 0;
   return tops.map((top) => {
@@ -329,8 +406,10 @@ function spreadRowDots(tops: number[]): number[] {
 
 const markLayout = ViewPlugin.fromClass(class {
   private readonly measurement: { read(view: EditorView): void; write(): void; key: unknown };
-  private place: "margin" | "inline" | null = null;
-  private hasMarks = false;
+  /** The room last asked for, to ask for another only when it differs. */
+  private room = { marks: false, place: null as RemarkPlace };
+  private wanted = this.room;
+  private destroyed = false;
   private notes: { element: HTMLElement; shift: number }[] = [];
   private dots: { element: HTMLElement; shiftX: number }[] = [];
 
@@ -344,51 +423,56 @@ const markLayout = ViewPlugin.fromClass(class {
   }
 
   update(update: ViewUpdate) {
-    if (update.geometryChanged || update.viewportChanged || update.transactions.some((transaction) =>
-      transaction.effects.some((effect) => effect.is(setLovmMarks)))) {
+    if (
+      update.geometryChanged
+      || update.viewportChanged
+      || roomTheme.get(update.state) !== roomTheme.get(update.startState)
+      || update.transactions.some((transaction) => transaction.effects.some((effect) => effect.is(setLovmMarks)))
+    ) {
       this.view.requestMeasure(this.measurement);
     }
   }
 
   private read() {
+    const { marks, remarks } = this.view.state.field(roomField);
+    this.wanted = {
+      marks,
+      place: !remarks ? null : this.view.dom.clientWidth >= MARGIN_MIN_WIDTH ? "margin" : "inline",
+    };
+    const inMargin = this.room.place === "margin";
     const elements = [...this.view.contentDOM.querySelectorAll<HTMLElement>(".cm-lovm-remark")];
-    this.place = elements.length === 0
-      ? null
-      : this.view.dom.clientWidth >= MARGIN_MIN_WIDTH ? "margin" : "inline";
     // Offsets are before any transform, so a note already moved still says
     // where its sentence is.
     const shifts = stackRemarks(elements.map((element) => ({
       top: element.offsetTop,
       height: element.offsetHeight,
     })));
-    this.notes = elements.map((element, index) => ({ element, shift: this.place === "margin" ? shifts[index] : 0 }));
+    this.notes = elements.map((element, index) => ({ element, shift: inMargin ? shifts[index] : 0 }));
 
     const dotElements = [...this.view.contentDOM.querySelectorAll<HTMLElement>(".cm-lovm-gutter-mark")];
-    this.hasMarks = dotElements.length > 0;
     const dotShifts = spreadRowDots(dotElements.map((element) => element.offsetTop));
     this.dots = dotElements.map((element, index) => ({ element, shiftX: dotShifts[index] }));
   }
 
   private write() {
-    const { dom } = this.view;
-    const moved = dom.getAttribute(REMARK_PLACE) !== this.place;
-    if (this.place === null) dom.removeAttribute(REMARK_PLACE);
-    else dom.setAttribute(REMARK_PLACE, this.place);
-    if (this.hasMarks) dom.setAttribute(MARKS_ACTIVE, "true");
-    else dom.removeAttribute(MARKS_ACTIVE);
     for (const { element, shift } of this.notes) {
       element.style.transform = shift === 0 ? "" : `translateY(${shift}px)`;
     }
     for (const { element, shiftX } of this.dots) {
       element.style.transform = shiftX === 0 ? "" : `translateX(${shiftX}px)`;
     }
-    // Changing where remarks go reflows the text they are measured against.
-    if (moved) this.view.requestMeasure(this.measurement);
+    const { marks, place } = this.wanted;
+    if (marks === this.room.marks && place === this.room.place) return;
+    this.room = this.wanted;
+    // Not from here: the editor is in the middle of an update. What is beside
+    // the text is measured again once the room has changed.
+    queueMicrotask(() => {
+      if (!this.destroyed) this.view.dispatch({ effects: roomTheme.reconfigure(roomOf(marks, place)) });
+    });
   }
 
   destroy() {
-    this.view.dom.removeAttribute(REMARK_PLACE);
-    this.view.dom.removeAttribute(MARKS_ACTIVE);
+    this.destroyed = true;
   }
 });
 
@@ -470,17 +554,10 @@ function hoverPreview(host: LovmEditorHost): Extension {
 }
 
 const theme = EditorView.baseTheme({
-  "&[data-lovm-marks=true] .cm-content": {
-    position: "relative",
-    paddingLeft: "max(24px, 1.5rem)",
-  },
-  "&[data-lovm-marks=true] .cm-line": {
-    position: "relative",
-  },
-  // Clean out-of-flow gutter dot anchored to the sentence's opening row.
-  ".cm-line .cm-lovm-gutter-mark": {
+  // A dot before the text, level with the row its sentence opens on.
+  ".cm-content .cm-lovm-gutter-mark": {
     position: "absolute",
-    left: "-15px",
+    left: "11px",
     display: "inline-block",
     boxSizing: "border-box",
     width: "7px",
@@ -494,21 +571,22 @@ const theme = EditorView.baseTheme({
     opacity: "0.82",
     transition: "transform 120ms ease, opacity 120ms ease, box-shadow 120ms ease",
   },
-  ".cm-line .cm-lovm-gutter-mark:hover": {
+  ".cm-content .cm-lovm-gutter-mark:hover": {
     opacity: "1",
     boxShadow: "0 0 0 3px color-mix(in srgb, var(--lovm-tone) 22%, transparent)",
   },
-  ".cm-line .cm-lovm-gutter-mark.cm-lovm-tentative": {
+  ".cm-content .cm-lovm-gutter-mark.cm-lovm-tentative": {
     backgroundColor: "var(--bg-app)",
   },
-  ".cm-line .cm-lovm-gutter-mark.cm-lovm-edited": {
+  ".cm-content .cm-lovm-gutter-mark.cm-lovm-edited": {
     opacity: "0.35",
   },
-  // Subtle prose underline keeping text completely uninterrupted.
+  // A hairline under a marked sentence: enough to say which one, and quiet
+  // enough that a page with many marks still reads as a page.
   ".cm-lovm-sentence": {
     textDecorationLine: "underline",
-    textDecorationThickness: "1.5px",
-    textDecorationColor: "color-mix(in srgb, var(--lovm-tone) 36%, transparent)",
+    textDecorationThickness: "1px",
+    textDecorationColor: "color-mix(in srgb, var(--lovm-tone) 34%, transparent)",
     textUnderlineOffset: "4px",
     textDecorationSkipInk: "auto",
     borderRadius: "2px",
@@ -516,11 +594,11 @@ const theme = EditorView.baseTheme({
   },
   ".cm-lovm-sentence:hover": {
     backgroundColor: "color-mix(in srgb, var(--lovm-tone) 8%, transparent)",
-    textDecorationColor: "color-mix(in srgb, var(--lovm-tone) 65%, transparent)",
+    textDecorationColor: "color-mix(in srgb, var(--lovm-tone) 70%, transparent)",
   },
   ".cm-lovm-sentence.cm-lovm-tentative": {
-    textDecorationStyle: "dashed",
-    textDecorationColor: "color-mix(in srgb, var(--lovm-tone) 30%, transparent)",
+    textDecorationStyle: "dotted",
+    textDecorationThickness: "1.5px",
   },
   ".cm-lovm-sentence.cm-lovm-edited": {
     textDecorationColor: "color-mix(in srgb, var(--lovm-tone) 16%, transparent)",
@@ -549,39 +627,43 @@ const theme = EditorView.baseTheme({
     backgroundColor: "var(--hl-active-bg)",
     borderRadius: "3px",
   },
-  ".cm-line .cm-lovm-remark": {
-    margin: "0 4px",
-    padding: "4px 8px",
+  // The reader's remark: a note in the interface's own face, whatever the
+  // text is set in, named after the mark it answers to.
+  ".cm-content .cm-lovm-remark": {
+    boxSizing: "border-box",
+    padding: "6px 10px 7px",
     border: "1px solid var(--border-main)",
-    borderLeft: "2.5px solid var(--lovm-tone)",
-    borderRadius: "5px",
-    backgroundColor: "var(--bg-card)",
-    color: "var(--text-muted)",
+    borderLeft: "2px solid var(--lovm-tone)",
+    borderRadius: "6px",
+    backgroundColor: "var(--bg-sidebar)",
+    color: "var(--text-main)",
     fontFamily: "var(--default-font-family)",
-    fontSize: "11.5px",
+    fontSize: "12px",
     fontWeight: "400",
-    fontStyle: "italic",
-    lineHeight: "1.45",
+    fontStyle: "normal",
+    lineHeight: "1.4",
+    letterSpacing: "normal",
+    textAlign: "left",
     textDecoration: "none",
     whiteSpace: "normal",
+    overflowWrap: "anywhere",
     cursor: "pointer",
-    transition: "border-color 120ms ease, color 120ms ease",
+    transition: "border-color 120ms ease, background-color 120ms ease",
   },
-  ".cm-line .cm-lovm-remark:hover": {
+  ".cm-content .cm-lovm-remark::before": {
+    content: "attr(data-label)",
+    display: "block",
+    marginBottom: "2px",
+    color: "var(--lovm-tone)",
+    fontSize: "10px",
+    fontWeight: "600",
+    letterSpacing: "0.04em",
+    textTransform: "uppercase",
+  },
+  ".cm-content .cm-lovm-remark:hover": {
     borderColor: "var(--border-strong)",
     borderLeftColor: "var(--lovm-tone)",
-    color: "var(--text-main)",
-  },
-  "&[data-lovm-remarks=margin] .cm-content": { position: "relative", paddingRight: "16.5rem" },
-  "&[data-lovm-remarks=margin] .cm-line .cm-lovm-remark": {
-    // Inline-level, so that with no top of its own it starts level with the
-    // line its sentence ends on and not under it.
-    display: "inline-block",
-    boxSizing: "border-box",
-    position: "absolute",
-    right: "0.75rem",
-    width: "14.5rem",
-    margin: "0",
+    backgroundColor: "var(--bg-hover)",
   },
   // Lightweight floating hover preview card
   ".cm-tooltip:has(.cm-lovm-preview)": {
@@ -696,6 +778,8 @@ export function lovmEditor(host: LovmEditorHost): Extension {
   return [
     marksDataField,
     marksField,
+    roomField,
+    roomTheme.of([]),
     focusField,
     markLayout,
     hoverPreview(host),

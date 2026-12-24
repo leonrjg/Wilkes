@@ -253,3 +253,44 @@ async fn a_cancelled_stream_stops_the_decode_and_goes_quiet() {
     assert!(ctx.generation_streams.lock().is_empty());
     run("one", usize::MAX).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_completion_says_which_of_the_index_and_its_model_is_missing() {
+    let dir = tempdir().unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let ctx = generation_ctx(dir.path(), Arc::clone(&events));
+    enable_generation(&ctx, "mock-generator").await;
+    *ctx.generator.lock() = Some(Arc::new(MockGenerator::scripted(["unused"])));
+    let request = || wilkes_core::completion::CompletionRequest {
+        path: dir.path().join("draft.md"),
+        text: "A draft. ".to_string(),
+        cursor: 9,
+        scope: Default::default(),
+        avoid_suggestions: Vec::new(),
+    };
+
+    let error = Arc::clone(&ctx)
+        .request_completion("no-index".to_string(), request())
+        .await
+        .unwrap_err();
+    assert!(error.contains("No semantic index"), "{error}");
+
+    // Semantic search off, as it is until switched on: the index is open and
+    // only the model is released.
+    let index = SemanticIndex::create(
+        &ctx.data_dir,
+        "completion-sources",
+        384,
+        EmbeddingEngine::Candle,
+        None,
+    )
+    .unwrap();
+    *ctx.index.lock() = Arc::new(Mutex::new(Some(index)));
+    let error = Arc::clone(&ctx)
+        .request_completion("no-model".to_string(), request())
+        .await
+        .unwrap_err();
+    assert!(error.contains("embedding model"), "{error}");
+    assert!(error.contains("semantic search is switched off"), "{error}");
+    assert!(!error.contains("index"), "{error}");
+}

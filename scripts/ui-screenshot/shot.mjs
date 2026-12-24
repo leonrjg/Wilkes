@@ -8,7 +8,7 @@
 //   {"click": "<aria-label>"}   click the element with that aria-label
 //   {"hover": "<aria-label>"}   dispatch mouseover on it
 //   {"js": "<expression>"}      evaluate in the page
-//   {"wait": "<expression>"}    until it is truthy in the page, for up to 90 s
+//   {"wait": "<expression>"}    until it is truthy in the page, for up to 90 s (WAIT=<seconds> for longer)
 // It also prints the reader bar's height after each shot.
 //
 // THEME=light|dark forces the theme. CLIP=full shoots the whole window rather
@@ -82,7 +82,7 @@ for (const step of steps) {
   if (step.hover) await evalJs(`document.querySelector('[aria-label=${JSON.stringify(step.hover)}]')?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))`);
   if (step.js) await evalJs(step.js);
   if (step.wait) {
-    const until = Date.now() + 90_000;
+    const until = Date.now() + Number(process.env.WAIT ?? 90) * 1000;
     while (!(await evalJs(step.wait))) {
       if (Date.now() > until) { console.error(`gave up waiting for ${step.wait}`); await shoot(); await finish(1); }
       await sleep(150);

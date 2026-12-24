@@ -10,7 +10,16 @@ import { analysisOf } from "../../test/lovm";
 import { ghostText, setGhost } from "../ghostText";
 import { markdownLivePreview } from "../markdownLivePreview";
 import { fromWire } from "./analysis";
-import { buildPreviewTooltip, lovmEditor, marksOf, setLovmFocus, setLovmMarks, stackRemarks, type LovmEditorHost } from "./editor";
+import {
+  buildPreviewTooltip,
+  lovmEditor,
+  marksOf,
+  setLovmFocus,
+  setLovmMarks,
+  spreadRowDots,
+  stackRemarks,
+  type LovmEditorHost,
+} from "./editor";
 import type { LovmSnapshot } from "./session";
 
 const SENTENCES = ["# One 😀 thing.", "Two **bold** things.", "Three."];
@@ -127,6 +136,10 @@ describe("the editor's marks", () => {
     expect(host.explain).toHaveBeenLastCalledWith(1);
     const remark = view.dom.querySelector<HTMLElement>(".cm-lovm-remark")!;
     expect(remark.textContent).toBe("Wait, what?");
+    // Named after the mark it answers to, and put after the space that
+    // follows its sentence.
+    expect(remark.dataset.label).toBe("Stumble");
+    expect(view.posAtDOM(remark.parentElement!)).toBe(TEXT.indexOf("Three."));
     remark.click();
     expect(host.explain).toHaveBeenCalledTimes(2);
   });
@@ -186,6 +199,10 @@ describe("the editor's marks", () => {
     expect(dom).toHaveTextContent("Expected: red");
     dom.querySelector<HTMLButtonElement>(".cm-lovm-preview-action")!.click();
     expect(host.explain).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("moves a dot aside only for another on the same row of the text", () => {
+    expect(spreadRowDots([4, 4, 4, 4, 30, 56, 58])).toEqual([0, -8, -16, -16, 0, 0, -8]);
   });
 
   it("moves a remark down only as far as clears the one above it", () => {

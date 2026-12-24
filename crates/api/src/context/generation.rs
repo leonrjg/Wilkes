@@ -55,17 +55,27 @@ impl AppContext {
         if !self.is_generation_ready().await {
             return Err("Generation is not available".to_string());
         }
-        if !self.is_semantic_ready() {
-            return Err("Semantic index is not available".to_string());
+        // The index and the embedding model are named apart. Switching semantic
+        // search off releases the model and leaves the index open, and saying
+        // then that the index is not available sends the writer looking for a
+        // fault in an index that has none.
+        if !self.is_index_loaded() {
+            return Err("No semantic index found. Build the index first.".to_string());
         }
-        let embedder = self.loaded_embedder("Embedding model is not available")?;
+        let settings = self.get_settings().await;
+        let embedder = self.loaded_embedder(if settings.search_prefer_semantic {
+            "The embedding model is not loaded"
+        } else {
+            "Completions need the embedding model, which is not loaded while semantic search is \
+             switched off"
+        })?;
         let index = self.index.lock().clone();
         let generator = self
             .generator
             .lock()
             .clone()
             .ok_or_else(|| "Generation model is not available".to_string())?;
-        let (roots, _) = library_roots(&self.get_settings().await);
+        let (roots, _) = library_roots(&settings);
 
         let cancel = Arc::new(AtomicBool::new(false));
         if let Some(previous) = self.completion_operations.lock().insert(

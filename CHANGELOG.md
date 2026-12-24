@@ -14,6 +14,18 @@
 - Marks the reader is less sure of are shown, outlined, unless you switch them off. They used to be hidden at first, which with some readers left nothing to see. If you have LOVM settings already, yours is kept.
 - The reader has no switch of its own any more: it is in memory while drafts are read, and not otherwise. In the settings file and over HTTP, `reader.enabled` is gone; `lovm.enabled` decides.
 - Measuring the signals takes far fewer texts, and says it is counting texts. They are measured again after this update.
+- Plain text files are edited on the same page as Markdown: its typeface, size and width, with no fold gutter. They are not read as Markdown. Code keeps the monospace editor.
+- In LOVM, a marked sentence is underlined with a hairline, dotted where the reader is less sure. The underlines were heavy enough to make a draft with many marks hard to read.
+- Next mark and Previous mark come round from the last mark to the first, and back.
+- The reader's remarks are named after the mark they answer to. A remark that could not be written is passed over, and the others are still written.
+
+### Fixed
+
+- The reader's remarks are in the margin again. They were drawn on top of the text. In a pane too narrow for a margin they go on a row of their own under the sentence, not into the middle of the paragraph.
+- A reader's remark that only repeats its sentence is not shown. Small language models write those.
+- LOVM's dots beside the text no longer drift left into the line numbers, and the text does not move when the first mark or remark arrives.
+- Line numbers stay level with their lines when the reader's remarks are switched on in a short document.
+- With semantic search switched off, the editor said "Semantic index is not available" after every pause in typing. The index was there: completions need the embedding model, which is not loaded while semantic search is off. The editor now says so where it said "Ready", and asks for no completion.
 
 ### Removed
 

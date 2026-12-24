@@ -305,6 +305,16 @@ function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneVi
   const bookmarks = standalone ? [] : workspaceBookmarks;
   const generationReady = !standalone && workspaceGenerationReady;
   const semanticReady = !standalone && workspaceSemanticReady;
+  // A completion finds its sources with the embedding model, and that is
+  // loaded only while semantic search is on: an index alone is not enough.
+  const preferSemantic = useSettingsStore((state) => state.preferSemantic);
+  const completionObstacle = standalone || !generationReady
+    ? null
+    : !semanticReady
+      ? "No completions: this folder has no semantic index"
+      : !preferSemantic
+        ? "No completions: semantic search is switched off"
+        : null;
   const searchResults = standalone ? [] : workspaceSearchResults;
   const { addToast } = useToasts();
   const pdfAutoZoomTargetPx = useSettingsStore(
@@ -1142,8 +1152,9 @@ function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneVi
                 content={displayData.Text.content}
                 language={displayData.Text.language}
                 documentPath={selectedMatch.path}
-                semanticReady={semanticReady}
+                semanticReady={semanticReady && preferSemantic}
                 generationReady={generationReady}
+                completionObstacle={completionObstacle}
                 onOpenLovmSettings={onOpenLovmSettings}
               />
             ) : displayData && "Text" in displayData ? (

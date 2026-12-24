@@ -3,6 +3,7 @@ import { LanguageSupport, syntaxTree } from "@codemirror/language";
 import { Prec, StateField, type Extension } from "@codemirror/state";
 import { EditorView, gutterLineClass, keymap } from "@codemirror/view";
 import { getLanguageExtension } from "@leonrjg/wilkes-reader";
+import { MONO } from "../editorSetup";
 import { indentListItem, insertLink, moveByLine, toggleInline } from "./commands";
 import { buildPreview, type PreviewState } from "./decorations";
 import { mathSyntax } from "./mathSyntax";
@@ -48,16 +49,6 @@ function codeLanguage(info: string) {
   return extension instanceof LanguageSupport ? extension.language : null;
 }
 
-/** The reader's monospace stack, for inline code and code blocks. */
-const MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
-
-/** The reader's page around `.prose .prose-document`: `px-6 py-5` padding
- *  and a 90rem measure. `.cm-content` is border-box, so the measure is
- *  widened by the padding. */
-const PAGE_PADDING_X = "24px";
-const PAGE_PADDING_Y = "20px";
-const MEASURE = `calc(90rem + 2 * ${PAGE_PADDING_X})`;
-
 /** Margins the reader puts around a block and around a heading. */
 const BLOCK_MARGIN = "0.55rem";
 const HEADING_MARGIN_TOP = "0.7rem";
@@ -65,48 +56,21 @@ const HEADING_MARGIN_BOTTOM = "0.35rem";
 
 const BORDER = "1px solid var(--border-main)";
 
-/** Height of a line of body text, and of a code line, which the line numbers
- *  take so they sit level with the text beside them. */
-const TEXT_LINE = "calc(16px * 1.65)";
+/** Height of a code line, which its line number takes so it sits level with
+ *  the text beside it. */
 const CODE_LINE = "calc(0.92 * 16px * 1.65)";
 
-/** Markdown being edited is laid out the way the reader renders it (the
- *  `.prose` and `.prose-document` rules of wilkes-reader's stylesheet): the
- *  same face, size, measure, headings, block spacing, code and tables, so
+/** What Markdown adds to the page `editorSetup` lays prose out on (the
+ *  `.prose` and `.prose-document` rules of wilkes-reader's stylesheet):
+ *  headings, block spacing, code and tables as the reader renders them, so
  *  switching between reading and editing moves nothing but the source the
  *  caret reveals. */
 const previewTheme = () => EditorView.theme({
-  // Over the source editor's dark background, the page's own, as the reader.
-  "&.cm-editor": { backgroundColor: "var(--bg-app)" },
-  ".cm-content": {
-    fontFamily: "var(--default-font-family)",
-    fontSize: "16px",
-    lineHeight: "1.65",
-    color: "var(--text-main)",
-    maxWidth: MEASURE,
-    margin: "0 auto",
-    padding: `${PAGE_PADDING_Y} ${PAGE_PADDING_X}`,
-  },
-  ".cm-line": { padding: "0" },
-  // Line numbers, when the setting shows them, on the page rather than in a
-  // panel of their own. Each gutter element carries its line's classes (see
-  // `gutterClasses`), so a number takes its line's height and padding and is
-  // left out where a line is only a margin.
-  "&.cm-editor .cm-gutters": {
-    backgroundColor: "var(--bg-app)",
-    color: "var(--text-dim)",
-    borderRight: "none",
-  },
-  // The line's classes bring its type (a heading's weight and size, a
-  // formula's face) with its metrics; the number keeps the gutter's own.
-  ".cm-lineNumbers .cm-gutterElement": {
-    lineHeight: TEXT_LINE,
-    paddingLeft: "12px",
-    fontFamily: MONO,
-    fontSize: "13px",
-    fontWeight: "400",
-    color: "var(--text-dim)",
-  },
+  // Each gutter element carries its line's classes (see `gutterClasses`), so
+  // a number takes its line's height and padding and is left out where a line
+  // is only a margin. The line's classes bring its type (a heading's weight
+  // and size, a formula's face) with its metrics; the number keeps the
+  // gutter's own.
   ".cm-gutterElement.cm-md-gap, .cm-gutterElement.cm-md-fence": { visibility: "hidden" },
   ".cm-gutterElement.cm-md-space-above": { paddingTop: HEADING_MARGIN_TOP },
   ".cm-gutterElement.cm-md-item-next": { paddingTop: "0.2rem" },

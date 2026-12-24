@@ -89,10 +89,17 @@ pub fn margin_remark(
         truncate_chars(event.context.trim(), MAX_CONTEXT_CHARS),
         truncate_chars(event.passage.trim(), MAX_PASSAGE_CHARS),
     );
-    complete(
+    let remark = complete(
         generate_to_sentence_boundary(generator, prose(prompt, MAX_REMARK_TOKENS), sink)?,
         "remark",
-    )
+    )?;
+    // A small model hands the sentence back, which beside that sentence says
+    // nothing and reads as if it did.
+    anyhow::ensure!(
+        remark.text.trim() != event.passage.trim(),
+        "the generator repeated the sentence instead of reacting to it"
+    );
+    Ok(remark)
 }
 
 /// The flagged sentence written again without what it was flagged for.
@@ -234,6 +241,20 @@ mod tests {
         let generated =
             retry_sentence(&generator, &evidence(), &mut |_| ControlFlow::Continue(())).unwrap();
         assert_eq!(generated.text, "The smoke rose.");
+    }
+
+    #[test]
+    fn a_remark_is_not_the_sentence_it_is_about() {
+        let generator =
+            MockGenerator::scripted(["Rose where? I am lost.", "The frobnitz rose. Yes."]);
+        let remark =
+            margin_remark(&generator, &evidence(), &mut |_| ControlFlow::Continue(())).unwrap();
+        assert_eq!(remark.text, "Rose where?");
+        let repeated = margin_remark(&generator, &evidence(), &mut |_| ControlFlow::Continue(()));
+        assert!(repeated
+            .unwrap_err()
+            .to_string()
+            .contains("repeated the sentence"));
     }
 
     #[test]
