@@ -22,7 +22,7 @@ A model of either kind needs a catalogue entry and no code, as long as its answe
 
 ## 3. Trust
 
-The signal is not graded by "Measure the signals". Its cut-off is in the catalogue, its tier is always tentative, and attaching or removing the checker does not invalidate what was measured of the reader.
+The signal is not graded by the measurement of the others. Its cut-off is in the catalogue, its tier is always tentative, and attaching or removing the checker does not invalidate what was measured of the reader.
 
 GPRM is taken at its own verdict. For FoVer the cut-off is a chance of 0.2. It was set on six texts (115 sentences) after seeing the results on them, so expect it to do worse elsewhere:
 

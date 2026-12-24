@@ -2,6 +2,7 @@ import type { SignalReport, SignalStatus, Tier, ValidationProgress } from "../li
 import type { SignalMeasurement } from "../hooks/useSignalMeasurement";
 import { CADENCES, TIERS } from "../lib/lovm/labels";
 import { Disclosure } from "./LovmDisclosure";
+import { LOVM_BUTTON } from "./LovmShared";
 import { PaneError } from "./PaneError";
 
 const PHASES: Record<ValidationProgress["phase"], string> = {
@@ -12,27 +13,22 @@ const PHASES: Record<ValidationProgress["phase"], string> = {
   failed: "Failed",
 };
 
-const SMALL_BUTTON = "shrink-0 rounded border border-[var(--border-main)] px-2.5 py-1 text-xs text-[var(--text-main)] hover:bg-[var(--bg-active)] disabled:opacity-50";
-const PRIMARY_BUTTON = "shrink-0 rounded bg-[var(--accent-blue)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--accent-blue-hover)] disabled:opacity-50";
-
-/** Trying the signals on the models chosen: where that stands, and doing it. */
-export function LovmMeasure({ measurement, ready }: {
-  measurement: SignalMeasurement;
-  /** Whether there is a reader to measure. */
-  ready: boolean;
-}) {
+/** Where the reader stands with the models in use. They are measured without
+ *  being asked, so there is something to do only when that was stopped, failed,
+ *  or waits for a model that did not load. */
+export function LovmMeasure({ measurement, name }: { measurement: SignalMeasurement; name: string }) {
   const { report, trust, running, cancelled, cancelling, error } = measurement;
   // Grades of an unfinished run are in use, but the run is still to finish.
   const stale = report !== null && !report.current && trust !== "unmeasured";
   const todo = !running && (trust === "unmeasured" || stale);
   const stands = (() => {
-    if (running) return "Under way. It goes on if you close the settings.";
+    if (running) return `Trying ${name} on sample essays with known flaws, to see what it can be trusted to find. It takes a few minutes, once, and goes on if you close the settings.`;
     if (trust === null) return "Asking…";
-    if (trust === "unmeasured") return "Not done. The reader marks nothing until it is.";
-    if (stale) return "These results are unfinished, or for an older version of the test texts. Measure again before trusting them.";
+    if (trust === "unmeasured") return `${name} has not been tried on the sample essays, and marks nothing until it is.`;
+    if (stale) return "What it can be trusted to find was only partly tried, or on older sample essays.";
     return trust === "unreliable"
-      ? "Done. No signal is reliable enough on these models to mark anything; another reader may do better."
-      : "Done for the models chosen now.";
+      ? `Nothing ${name} finds is reliable enough to mark. Another reader may do better.`
+      : `Ready. ${name} reads the drafts you open.`;
   })();
 
   return (
@@ -41,29 +37,15 @@ export function LovmMeasure({ measurement, ready }: {
         <p className={`text-[10px] ${todo ? "text-[var(--accent-amber)]" : "text-[var(--text-dim)]"}`}>
           {stands}
         </p>
-        {running
-          ? (
-            <button type="button" disabled={cancelling} onClick={() => void measurement.cancel()} className={SMALL_BUTTON}>
-              {cancelling ? "Cancelling…" : "Cancel"}
-            </button>
-          )
-          : (
-            <button
-              type="button"
-              disabled={!report || !ready}
-              onClick={() => void measurement.start()}
-              className={todo ? PRIMARY_BUTTON : SMALL_BUTTON}
-            >
-              {trust === null || trust === "unmeasured" ? "Measure the signals" : "Measure again"}
-            </button>
-          )}
+        {running && (
+          <button type="button" disabled={cancelling} onClick={() => void measurement.cancel()} className={`shrink-0 ${LOVM_BUTTON}`}>
+            {cancelling ? "Cancelling…" : "Cancel"}
+          </button>
+        )}
+        {todo && (
+          <button type="button" onClick={() => void measurement.start()} className={`shrink-0 ${LOVM_BUTTON}`}>Try it now</button>
+        )}
       </div>
-      {!running && trust === "unmeasured" && (
-        <p className="text-[10px] text-[var(--text-dim)]">
-          Wilkes plants known flaws in sample essays and sees which ones these models find. It takes several minutes, can be
-          stopped and gone on with later, and is needed again after a change of model.
-        </p>
-      )}
       {running && (
         <div className="space-y-1">
           <p role="status" className="text-[10px] text-[var(--text-muted)]">
@@ -86,7 +68,7 @@ export function LovmMeasure({ measurement, ready }: {
         </div>
       )}
       {cancelled && (
-        <p role="status" className="text-[10px] text-[var(--text-muted)]">Cancelled. Measuring again goes on from where this stopped.</p>
+        <p role="status" className="text-[10px] text-[var(--text-muted)]">Cancelled. The next try goes on from where this stopped.</p>
       )}
       {error && <PaneError {...error} onDismiss={measurement.clearError} />}
     </div>
@@ -129,10 +111,9 @@ function groupsOf({ signals }: SignalReport): { title: string; meaning: string; 
 
 /** What the reader can be trusted to notice on the models chosen: every signal
  *  there is, what it claims, and how well it did. */
-export default function LovmSignals({ report }: { report: SignalReport }) {
+export default function LovmSignals({ measurement, report }: { measurement: SignalMeasurement; report: SignalReport }) {
   return (
-    <section className="flex flex-col gap-2">
-      <h3 className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-dim)]">What the reader can notice</h3>
+    <div className="flex flex-col gap-2">
       {groupsOf(report).map(({ title, meaning, signals }) => (
         <Disclosure key={title} title={title} summary={String(signals.length)}>
           <p className="mb-1.5 text-[10px] text-[var(--text-dim)]">{meaning}</p>
@@ -156,9 +137,19 @@ export default function LovmSignals({ report }: { report: SignalReport }) {
           </ul>
         </Disclosure>
       ))}
-      <p className="selectable break-words text-[10px] text-[var(--text-dim)]">
-        {report.configuration} · reference set {report.reference_version}
-      </p>
-    </section>
+      <div className="flex items-center justify-between gap-3">
+        <p className="selectable min-w-0 break-words text-[10px] text-[var(--text-dim)]">
+          {report.configuration} · reference set {report.reference_version}
+        </p>
+        <button
+          type="button"
+          disabled={measurement.running !== null}
+          onClick={() => void measurement.start()}
+          className={`shrink-0 ${LOVM_BUTTON}`}
+        >
+          Measure again
+        </button>
+      </div>
+    </div>
   );
 }

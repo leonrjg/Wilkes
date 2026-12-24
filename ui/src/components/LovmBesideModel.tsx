@@ -55,8 +55,8 @@ export default function LovmBesideModel({ role, settings, engine, remote, ready,
   const installing = install.busy && install.subject === role;
 
   const choose = (model: Verifier | null) => {
-    if (model && settings.enabled) void install.begin(role, () => onChange({ [role]: model }));
-    // Nothing loads for either, so there is no end to wait for.
+    if (model) void install.begin(role, () => onChange({ [role]: model }));
+    // Nothing loads, so there is no end to wait for.
     else onChange({ [role]: model }).catch(install.fail);
   };
 
@@ -88,9 +88,7 @@ export default function LovmBesideModel({ role, settings, engine, remote, ready,
       )}
       {selected && !elsewhere && !installing && (
         <p className="px-1 text-[10px] text-[var(--text-dim)]">
-          {!settings.enabled
-            ? "Loads once drafts are read."
-            : ready ? words.ready : "Not ready."}
+          {ready ? words.ready : "Not ready."}
         </p>
       )}
       {selected && !settings.show_tentative && (

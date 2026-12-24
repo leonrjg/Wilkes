@@ -87,6 +87,16 @@ pub(super) static DECIDER: Role<Decider> = Role {
     of: Decider::of,
 };
 
+/// The reader the settings ask for. None while drafts are not read, as for the
+/// models beside it: reading them is the one switch all of this has.
+pub(super) fn chosen_reader(settings: &Settings) -> Option<ReaderAddress> {
+    let model = settings.reader.model.clone().filter(|_| settings.lovm.enabled)?;
+    Some(ReaderAddress {
+        engine: settings.reader.engine,
+        model,
+    })
+}
+
 impl AppContext {
     pub async fn reader_settings(&self) -> ReaderSettings {
         self.get_settings().await.reader
@@ -95,8 +105,7 @@ impl AppContext {
     /// The readiness predicate everything that reads a draft is gated on, as
     /// [`Self::is_generation_ready`] is for generation.
     pub async fn is_reader_ready(&self) -> bool {
-        let settings = self.reader_settings().await;
-        settings.enabled && settings.model.is_some() && self.reader.lock().is_some()
+        chosen_reader(&self.settings().await).is_some() && self.reader.lock().is_some()
     }
 
     /// Where this installation reads, as its settings say.
@@ -353,9 +362,8 @@ impl AppContext {
             info!("reader load superseded before it started");
             return Ok(false);
         }
-        let all_settings = self.settings().await;
-        let settings = &all_settings.reader;
-        let Some(model) = settings.model.clone().filter(|_| settings.enabled) else {
+        let settings = self.settings().await;
+        let Some(address) = chosen_reader(&settings) else {
             *self.reader.lock() = None;
             return Ok(false);
         };
@@ -364,16 +372,10 @@ impl AppContext {
             Arc::clone(&self.events),
             progress_rx,
         ));
+        let model = address.model.clone();
         let attached = async {
-            read_dispatch::attach_reader(
-                &self.reading_location(&all_settings)?,
-                ReaderAddress {
-                    engine: settings.engine,
-                    model: model.clone(),
-                },
-                progress_tx,
-            )
-            .await
+            let location = self.reading_location(&settings)?;
+            read_dispatch::attach_reader(&location, address, progress_tx).await
         }
         .await;
         if let Err(error) = forward.await {
@@ -511,7 +513,7 @@ impl AppContext {
     /// another environment would restart it on every alternation between them.
     fn ensure_beside_the_reader(settings: &Settings, address: &ReaderAddress) -> anyhow::Result<()> {
         anyhow::ensure!(
-            !settings.reader.enabled || settings.reader.engine == address.engine,
+            settings.reader.model.is_none() || settings.reader.engine == address.engine,
             "{} runs on another engine than the reader ({}), and the two would take turns \
              restarting its worker. Choose one on the reader's engine.",
             address.model,
@@ -569,7 +571,11 @@ impl AppContext {
         before: &Settings,
         after: &Settings,
     ) {
-        if before.reader != after.reader || before.remote_reading != after.remote_reading {
+        let switched = before.lovm.enabled != after.lovm.enabled;
+        if switched
+            || before.reader != after.reader
+            || before.remote_reading != after.remote_reading
+        {
             // Detached with the settings, so that nothing is read with a model
             // the settings no longer name.
             self.reading_location_changed();
@@ -577,7 +583,7 @@ impl AppContext {
             self.follow_choice(&VERIFIER, before, after);
             self.follow_choice(&DECIDER, before, after);
         }
-        if before.lovm.style_embedder != after.lovm.style_embedder {
+        if switched || before.lovm.style_embedder != after.lovm.style_embedder {
             self.reload_style_embedder();
         }
         if before.lovm != after.lovm {
@@ -594,7 +600,12 @@ impl AppContext {
     /// every alternation between the two.
     pub async fn load_style_embedder(self: &Arc<Self>) -> Result<(), String> {
         let settings = self.settings().await;
-        let Some(selected) = settings.lovm.style_embedder.clone() else {
+        let Some(selected) = settings
+            .lovm
+            .style_embedder
+            .clone()
+            .filter(|_| settings.lovm.enabled)
+        else {
             *self.style_embedder.lock() = None;
             return Ok(());
         };
@@ -629,7 +640,8 @@ impl AppContext {
         // A load from a place the settings have since left must not attach over
         // the one that replaced it.
         let now = self.settings().await;
-        if now.lovm.style_embedder.as_ref() != Some(&selected)
+        if !now.lovm.enabled
+            || now.lovm.style_embedder.as_ref() != Some(&selected)
             || now.remote_embedding != settings.remote_embedding
         {
             info!("style embedder finished loading but was superseded; discarding it");

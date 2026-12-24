@@ -27,9 +27,15 @@ const REPORT: SignalReport = {
   ],
 };
 const SETTINGS = {
-  reader: { enabled: false, engine: "transformers", model: null, device: null },
-  lovm: { enabled: false, show_tentative: false, style_embedder: null, verifier: null, decider: null, decisions: [], baseline: ["/w/old.md"] },
+  reader: { engine: "transformers", model: "org/reader", device: null },
+  lovm: { enabled: true, show_tentative: false, style_embedder: null, verifier: null, decider: null, decisions: [], baseline: ["/w/old.md"] },
 } as unknown as Settings;
+/** As Wilkes comes: off, with no reader chosen. */
+const NEW = {
+  ...SETTINGS,
+  reader: { ...SETTINGS.reader, model: null },
+  lovm: { ...SETTINGS.lovm, enabled: false },
+} as Settings;
 
 describe("LovmSettingsPanel", () => {
   const handlers: {
@@ -101,99 +107,127 @@ describe("LovmSettingsPanel", () => {
     }
   });
 
-  it("switches reading on, and says what is missing for the rest", async () => {
-    await mount();
-    const extras = within(screen.getByRole("list", { name: "Models that add to it" }));
-    expect(extras.getByText("Embedding model").closest("li")).toHaveTextContent("Ready");
-    expect(extras.getByText("Style embedder").closest("li")).toHaveTextContent("Optional. Choose one under Voice, below.");
-    expect(extras.getByText("Language model").closest("li")).toHaveTextContent("Optional. Choose one under Generation, LLMs.");
-    await act(async () => fireEvent.click(screen.getByLabelText("Read my drafts while I edit them")));
-    expect(onUpdateSettings).toHaveBeenCalledWith({ lovm: { ...SETTINGS.lovm, enabled: true } });
+  const SWITCH = "Read my drafts while I edit them";
+  const state = () => screen.getByRole("group", { name: "State of the reader" });
+
+  it("is set up by one switch, which gets the reader to use on this machine", async () => {
+    const fourBit = reader({ engine: "mlx", model_id: "org/reader-4bit", display_name: "Four bit", is_cached: false, size_bytes: 2 * GB });
+    api.getReaderCatalogue.mockResolvedValue(catalogueOf([fourBit, reader({})], { engines: ["mlx", "transformers"] }));
+    const { rerender } = await mount(NEW);
+    expect(state()).toHaveTextContent("Turning it on downloads Four bit (2.0 GB) and gets it ready.");
+    expect(screen.queryByRole("button", { name: /^Reasoning/ })).not.toBeInTheDocument();
+
+    await act(async () => fireEvent.click(screen.getByLabelText(SWITCH)));
+    const reads = {
+      reader: { ...NEW.reader, engine: "mlx", model: "org/reader-4bit" },
+      lovm: { ...NEW.lovm, enabled: true },
+    };
+    expect(onUpdateSettings).toHaveBeenCalledExactlyOnceWith(reads);
+    expect(api.loadReaderModel).not.toHaveBeenCalled();
+    rerender(<LovmSettingsPanel api={api} settings={{ ...NEW, ...reads } as Settings} onUpdateSettings={onUpdateSettings} visible />);
+    act(() => handlers.progress!({ Setup: "Installing MLX" }));
+    expect(state()).toHaveTextContent("Installing MLX");
+    act(() => handlers.progress!({ Download: { bytes_received: GB, total_bytes: 2 * GB } } as EmbedProgress));
+    expect(within(state()).getByText("50%")).toBeInTheDocument();
+    refreshReady.mockClear();
+    await act(async () => handlers.done!({ model: "org/reader-4bit" }));
+    expect(refreshReady).toHaveBeenCalled();
+    expect(state()).toHaveTextContent("Ready. Four bit reads the drafts you open.");
+    expect(screen.getByLabelText(SWITCH)).toBeChecked();
   });
 
-  it("gets a reader once by saving it, and follows its download to the end", async () => {
-    await mount();
-    expect(screen.getByText(/Provides word predictability, scoring continuations\. 24 layers, 32,768 tokens/)).toBeInTheDocument();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Large/ })));
-    expect(await screen.findByText("Estimated download: 2.0 GB")).toBeInTheDocument();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Download and read with it" })));
-    expect(onUpdateSettings).toHaveBeenCalledWith({ reader: { ...SETTINGS.reader, enabled: true, model: "org/large" } });
-    expect(api.loadReaderModel).not.toHaveBeenCalled();
+  it("turns off, and on again with the reader chosen before", async () => {
+    const { rerender } = await mount();
+    await act(async () => fireEvent.click(screen.getByLabelText(SWITCH)));
+    const off = { ...SETTINGS, lovm: { ...SETTINGS.lovm, enabled: false } } as Settings;
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ lovm: off.lovm });
+    rerender(<LovmSettingsPanel api={api} settings={off} onUpdateSettings={onUpdateSettings} visible />);
+    await act(async () => {});
+    expect(state()).toHaveTextContent("Reads with Reader.");
+    await act(async () => fireEvent.click(screen.getByLabelText(SWITCH)));
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ lovm: SETTINGS.lovm });
+  });
 
-    act(() => handlers.progress!({ Setup: "Installing Transformers" }));
-    expect(screen.getByText("Installing Transformers")).toBeInTheDocument();
-    act(() => handlers.progress!({ Download: { bytes_received: 1_073_741_824, total_bytes: 2_147_483_648 } } as EmbedProgress));
-    expect(screen.getByText("50%")).toBeInTheDocument();
-    refreshReady.mockClear();
+  it("is off without a reader, whatever the setting says", async () => {
+    await mount({ ...NEW, lovm: { ...NEW.lovm, enabled: true } } as Settings);
+    expect(screen.getByLabelText(SWITCH)).not.toBeChecked();
+    expect(screen.getByLabelText(SWITCH)).toBeEnabled();
+  });
+
+  it("names the models chosen elsewhere that it would draw on, while they are missing", async () => {
+    await mount();
+    expect(screen.getByText(/^A language model \(Generation, LLMs\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/^An embedding model/)).not.toBeInTheDocument();
+  });
+
+  it("gets another reader once by saving it", async () => {
+    await mount();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Large/, hidden: true })));
+    expect(await screen.findByText("Estimated download: 2.0 GB")).toBeInTheDocument();
+    unfold("Reader");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Download and read with it" })));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ reader: { ...SETTINGS.reader, model: "org/large" } });
+    expect(api.loadReaderModel).not.toHaveBeenCalled();
+    expect(state()).toHaveTextContent("Preparing…");
     await act(async () => handlers.done!({ model: "org/large" }));
-    expect(screen.queryByText("50%")).not.toBeInTheDocument();
-    expect(refreshReady).toHaveBeenCalled();
     expect(api.getReaderCatalogue).toHaveBeenCalledTimes(2);
   });
 
+  it("only notes another reader while drafts are not read", async () => {
+    await mount(NEW);
+    unfold("Reader");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Large/ })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Read with this model" })));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ reader: { ...NEW.reader, model: "org/large" } });
+    expect(state()).not.toHaveTextContent("Preparing…");
+  });
+
   it("reloads the reader already chosen without rewriting the settings", async () => {
-    await mount({ ...SETTINGS, reader: { ...SETTINGS.reader, enabled: true, model: "org/reader" } });
+    await mount();
+    unfold("Reader");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reload the reader" })));
     expect(api.loadReaderModel).toHaveBeenCalledOnce();
     expect(onUpdateSettings).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Reload the reader" })).toBeEnabled();
   });
 
-  const onBoth = () => api.getReaderCatalogue.mockResolvedValue(catalogueOf([reader({})], { engines: ["transformers", "mlx"] }));
+  it("offers to load a reader that is not there", async () => {
+    api.lovmStatus.mockResolvedValue({
+      reader: false, embedder: true, style_embedder: false, generator: false, verifier: false, decider: false, open_drafts: [],
+    });
+    await mount();
+    expect(state()).toHaveTextContent("Reader is not loaded.");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Load it" })));
+    expect(api.loadReaderModel).toHaveBeenCalledOnce();
+  });
+
   const withReader = (patch: Partial<Settings["reader"]>) =>
     ({ ...SETTINGS, reader: { ...SETTINGS.reader, ...patch } }) as Settings;
 
   it("offers no engine where there is only one to read with", async () => {
     await mount();
+    unfold("Reader");
     expect(screen.queryByRole("radiogroup", { name: "Reader engine" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Device")).toBeInTheDocument();
   });
 
-  it("changes the engine, dropping the model chosen under the other", async () => {
-    onBoth();
-    const settings = withReader({ enabled: true, model: "org/reader" });
-    const { rerender } = await mount(settings);
+  it("changes the engine along with its model, never one without the other", async () => {
+    api.getReaderCatalogue.mockResolvedValue(catalogueOf(
+      [reader({ engine: "mlx", model_id: "org/reader-4bit", display_name: "Four bit" }), reader({})],
+      { engines: ["mlx", "transformers"] },
+    ));
+    await mount();
+    unfold("Reader");
     const picker = within(screen.getByRole("radiogroup", { name: "Reader engine" }));
     expect(picker.getByRole("radio", { name: "Transformers" })).toBeChecked();
-    expect(screen.getByText(/Reads models at full precision/)).toBeInTheDocument();
-    fireEvent.click(picker.getByRole("radio", { name: "Transformers" }));
-    expect(onUpdateSettings).not.toHaveBeenCalled();
-
-    let list!: (catalogue: ReaderCatalogue) => void;
-    api.getReaderCatalogue.mockReturnValue(new Promise((resolve) => { list = resolve; }));
-    await act(async () => fireEvent.click(picker.getByRole("radio", { name: "MLX" })));
-    const next = withReader({ enabled: true, engine: "mlx", model: null });
-    expect(onUpdateSettings).toHaveBeenCalledWith({ reader: next.reader });
-
-    const readings = api.getReaderCatalogue.mock.calls.length;
-    rerender(<LovmSettingsPanel api={api} settings={next} onUpdateSettings={onUpdateSettings} visible />);
-    await act(async () => {});
-    expect(api.getReaderCatalogue).toHaveBeenCalledTimes(readings + 1);
-    expect(screen.queryByRole("button", { name: /^Reader Default/ })).not.toBeInTheDocument();
-    expect(screen.getByText("No reader models found")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Select a model" })).toBeDisabled();
+    expect(screen.getByLabelText("Device")).toBeInTheDocument();
+    fireEvent.click(picker.getByRole("radio", { name: "MLX" }));
     expect(screen.queryByLabelText("Device")).not.toBeInTheDocument();
-
-    await act(async () => list(catalogueOf(
-      [reader({ engine: "mlx", model_id: "org/reader-4bit", display_name: "Four bit" })],
-      { engines: ["transformers", "mlx"] },
-    )));
-    onUpdateSettings.mockClear();
+    expect(onUpdateSettings).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Read with this model" })));
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      reader: { ...next.reader, enabled: true, model: "org/reader-4bit" },
+    expect(onUpdateSettings).toHaveBeenCalledExactlyOnceWith({
+      reader: { ...SETTINGS.reader, engine: "mlx", model: "org/reader-4bit" },
     });
-  });
-
-  it("says why the engine could not be changed, and lets it be tried again", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    onBoth();
-    onUpdateSettings.mockRejectedValue(new Error("settings are locked"));
-    await mount();
-    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "MLX" })));
-    expect(screen.getByRole("alert")).toHaveTextContent("settings are locked");
-    expect(screen.getByRole("radio", { name: "MLX" })).toBeEnabled();
-    error.mockRestore();
   });
 
   it("puts each reader's memory beside the machine's, and warns past two thirds of it", async () => {
@@ -204,7 +238,7 @@ describe("LovmSettingsPanel", () => {
       reader({ model_id: "org/unknown", display_name: "Unknown", resident_bytes: null }),
     ]));
     await mount();
-    const row = (name: string) => screen.getByText(name).closest("button")!;
+    const row = (name: string) => within(screen.getByText("Reader model").closest("section")!).getByText(name).closest("button")!;
     expect(row("Small")).toHaveTextContent("6 GB of 24 GB memory");
     expect(row("Small")).not.toHaveTextContent("May slow");
     expect(row("Limit")).not.toHaveTextContent("May slow");
@@ -221,15 +255,15 @@ describe("LovmSettingsPanel", () => {
 
   it("offers the one engine the other Wilkes has when the one chosen does not run there", async () => {
     await mount({
-      ...withReader({ enabled: true, engine: "mlx", model: "org/reader-4bit" }),
+      ...withReader({ engine: "mlx", model: "org/reader-4bit" }),
       remote_reading: { enabled: true, address: "http://mini:2020" },
     });
+    unfold("Reader");
     const picker = within(screen.getByRole("radiogroup", { name: "Reader engine" }));
     expect(picker.queryByRole("radio", { name: "MLX" })).not.toBeInTheDocument();
-    await act(async () => fireEvent.click(picker.getByRole("radio", { name: "Transformers" })));
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      reader: { ...SETTINGS.reader, enabled: true, engine: "transformers", model: null },
-    });
+    fireEvent.click(picker.getByRole("radio", { name: "Transformers" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Read with this model" })));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ reader: SETTINGS.reader });
   });
 
   it("says why an install did not finish", async () => {
@@ -281,18 +315,9 @@ describe("LovmSettingsPanel", () => {
       expect(onUpdateSettings).toHaveBeenCalledWith({ lovm: { ...settings.lovm, verifier } });
       act(() => handlers.progress!({ Download: { bytes_received: 1, total_bytes: 4 } } as EmbedProgress));
       expect(checkers().getByText("25%")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Read with this model" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Reload the reader", hidden: true })).toBeDisabled();
       await act(async () => handlers.done!({ model: "org/checker" }));
       expect(checkers().queryByText("25%")).not.toBeInTheDocument();
-    });
-
-    it("waits for nothing while drafts are not read", async () => {
-      await mount();
-      unfold("Reasoning");
-      fireEvent.click(checkers().getByRole("button", { name: /^Checker/ }));
-      await act(async () => fireEvent.click(checkers().getByRole("button", { name: "Download and check with it" })));
-      expect(onUpdateSettings).toHaveBeenCalledWith({ lovm: { ...SETTINGS.lovm, verifier } });
-      expect(checkers().queryByText("Preparing…")).not.toBeInTheDocument();
     });
 
     it("says that its marks are hidden, and shows them", async () => {
@@ -318,7 +343,7 @@ describe("LovmSettingsPanel", () => {
         signalOf({ id: "step", claim: "This does not hold", tier: "tentative", score: null, lower_bound: null, documents: 0 }),
       ] });
       await mount();
-      expect(steps()).toEqual(["Done", "To do"]);
+      expect(state()).toHaveTextContent("marks nothing until it is");
       expect(screen.getByText("This does not hold").closest("li")).toHaveTextContent("Not measured here");
     });
   });
@@ -350,6 +375,7 @@ describe("LovmSettingsPanel", () => {
 
   it("groups the signals by what they are worth, with their scores and what they lack", async () => {
     await mount();
+    unfold("What it can notice 2 of 3");
     const group = (name: RegExp) => screen.getByRole("button", { name }).closest("section")!;
     expect(group(/^Established 1$/)).toHaveTextContent("This token is a stumbleRanked first in 94%, at least 91%, 40 documents");
     expect(group(/^Tentative 1$/)).toHaveTextContent("A rough transitionAUC 0.88, at least 0.81, 40 documents");
@@ -359,31 +385,27 @@ describe("LovmSettingsPanel", () => {
     expect(screen.getByText("This does not sound like the rest")).toBeVisible();
   });
 
-  const steps = () => within(screen.getByRole("list", { name: "Setup" })).getAllByRole("listitem")
-    .map((step) => within(step).getByRole("img").getAttribute("aria-label"));
-
-  it("puts measuring among what is left to do until it has been done", async () => {
+  it("says that nothing is marked while the reader was not tried, and tries it", async () => {
     api.lovmSignals.mockResolvedValue({ ...REPORT, current: false, signals: REPORT.signals.map((signal) => ({ ...signal, tier: null, score: null })) });
     await mount();
-    expect(steps()).toEqual(["Done", "To do"]);
-    expect(screen.getByText(/The reader marks nothing until it is/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Measure the signals" })).toBeEnabled();
+    expect(state()).toHaveTextContent("Reader has not been tried on the sample essays, and marks nothing until it is.");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try it now" })));
+    expect(api.lovmValidate).toHaveBeenCalledOnce();
   });
 
-  it("cannot measure without a reader", async () => {
-    api.lovmStatus.mockResolvedValue({
-      reader: false, embedder: true, style_embedder: false, generator: false, verifier: false, decider: false, open_drafts: [],
-    });
+  it("follows a run nobody here asked for", async () => {
     await mount();
-    expect(steps()[0]).toBe("To do");
-    expect(screen.getByRole("button", { name: "Measure again" })).toBeDisabled();
+    expect(within(state()).queryByRole("button")).not.toBeInTheDocument();
+    act(() => handlers.validation!({ phase: "signals", item: null, done: 0, total: 0, error: null }));
+    expect(state()).toHaveTextContent("Trying Reader on sample essays with known flaws");
+    expect(within(state()).getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
   it("says plainly when the tiers are unfinished or out of date", async () => {
     api.lovmSignals.mockResolvedValue({ ...REPORT, current: false });
     await mount();
-    expect(steps()).toEqual(["Done", "To do"]);
-    expect(screen.getByText(/unfinished, or for an older version of the test texts/)).toBeInTheDocument();
+    expect(state()).toHaveTextContent("only partly tried, or on older sample essays");
+    expect(screen.getByRole("button", { name: "Try it now" })).toBeEnabled();
   });
 
   it("knows a run has ended that ended while it was hidden", async () => {
@@ -403,6 +425,7 @@ describe("LovmSettingsPanel", () => {
 
   it("runs the validation, shows how far it is, and cancels it", async () => {
     await mount();
+    unfold("What it can notice");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Measure again" })));
     expect(api.lovmValidate).toHaveBeenCalledOnce();
     act(() => handlers.validation!({ phase: "signals", item: "flow", done: 3, total: 12, error: null }));

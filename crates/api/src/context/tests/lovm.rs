@@ -79,19 +79,21 @@ impl Reader for FlatReader {
 
 type Recorded = Arc<Mutex<Vec<(String, Value)>>>;
 
+/// With the fake reader in place. The settings are written past the context,
+/// which would otherwise go and load the reader they name.
 async fn reading_ctx(dir: &Path, library: &Path, events: &Recorded) -> (Arc<AppContext>, Arc<AtomicUsize>) {
     let ctx = generation_ctx(dir, Arc::clone(events));
-    ctx.update_settings(serde_json::json!({
-        "last_directory": library,
-        "lovm": { "enabled": true },
-    }))
-    .await
-    .unwrap();
+    ctx.update_settings(serde_json::json!({ "last_directory": library }))
+        .await
+        .unwrap();
     let asked = Arc::new(AtomicUsize::new(0));
     *ctx.reader.lock() = Some(Arc::new(FlatReader::new(Arc::clone(&asked))));
     update_settings(
         &ctx.settings_path,
-        serde_json::json!({ "reader": { "enabled": true, "engine": "transformers", "model": "flat" } }),
+        serde_json::json!({
+            "reader": { "engine": "transformers", "model": "flat" },
+            "lovm": { "enabled": true },
+        }),
     )
     .await
     .unwrap();
@@ -566,4 +568,86 @@ async fn signals_are_listed_with_what_they_lack_and_no_tier_before_validation() 
     assert!(!flow.available);
     assert_eq!(flow.missing, ["an embedding model"]);
     assert_eq!(flow.cadence, Cadence::Pause);
+}
+
+fn phases(events: &Recorded) -> Vec<String> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name == "lovm-validation")
+        .map(|(_, payload)| payload["phase"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn wait_for_phase(events: &Recorded, phase: &str) {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while !phases(events).iter().any(|seen| seen == phase) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the measurement never came to {phase}: {:?}", phases(events)));
+}
+
+/// Nothing is marked until the models are measured, so the writer is not asked
+/// to have it done, and it is done once.
+#[tokio::test]
+async fn new_models_are_measured_unasked_and_once() {
+    let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
+    let events: Recorded = Default::default();
+    let (ctx, _) = reading_ctx(dir.path(), library.path(), &events).await;
+    // Until the workspace has loaded what it starts with, others may follow.
+    assert!(!ctx.lovm_measurement_due().await.unwrap());
+    ctx.lovm_restored();
+    wait_for_phase(&events, "done").await;
+    assert!(ctx.lovm_signals().await.unwrap().current);
+    assert!(!ctx.lovm_measurement_due().await.unwrap());
+}
+
+#[tokio::test]
+async fn a_measurement_that_was_stopped_is_not_taken_up_again_unasked() {
+    let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
+    let events: Recorded = Default::default();
+    let (ctx, _) = reading_ctx(dir.path(), library.path(), &events).await;
+    ctx.lovm.restored.store(true, Ordering::Release);
+    assert!(ctx.lovm_measurement_due().await.unwrap());
+    ctx.lovm_validate().await.unwrap();
+    ctx.lovm_cancel_validation();
+    wait_for_phase(&events, "cancelled").await;
+    assert!(!ctx.lovm_measurement_due().await.unwrap());
+    ctx.lovm_validate().await.unwrap();
+    wait_for_phase(&events, "done").await;
+}
+
+/// Measured without a model that is still loading, it would all have to be
+/// measured again with it.
+#[tokio::test]
+async fn measuring_waits_for_the_models_that_were_asked_for() {
+    let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
+    let events: Recorded = Default::default();
+    let (ctx, _) = reading_ctx(dir.path(), library.path(), &events).await;
+    ctx.lovm.restored.store(true, Ordering::Release);
+    let style = |style: Value| {
+        serde_json::json!({ "lovm": { "enabled": true, "style_embedder": style } })
+    };
+    let chosen = serde_json::json!({ "engine": "SBERT", "model": "org/style", "dimension": 3 });
+    update_settings(&ctx.settings_path, style(chosen)).await.unwrap();
+    assert!(!ctx.lovm_measurement_due().await.unwrap());
+    update_settings(&ctx.settings_path, style(Value::Null)).await.unwrap();
+    assert!(ctx.lovm_measurement_due().await.unwrap());
+}
+
+/// Reading drafts is one switch: it brings the reader and lets go of it.
+#[tokio::test]
+async fn the_reader_goes_with_the_switch() {
+    let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
+    let events: Recorded = Default::default();
+    let (ctx, _) = reading_ctx(dir.path(), library.path(), &events).await;
+    assert!(ctx.is_reader_ready().await);
+    ctx.update_settings(serde_json::json!({ "lovm": { "enabled": false } }))
+        .await
+        .unwrap();
+    assert!(ctx.reader.lock().is_none());
+    assert!(!ctx.is_reader_ready().await);
 }

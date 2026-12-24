@@ -240,8 +240,6 @@ pub struct GenerationSettings {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReaderSettings {
     #[serde(default)]
-    pub enabled: bool,
-    #[serde(default)]
     pub engine: crate::read::ReaderEngine,
     #[serde(default)]
     pub model: Option<String>,

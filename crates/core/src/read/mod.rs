@@ -43,13 +43,14 @@ impl ReaderEngine {
         }
     }
 
-    /// The engines this machine can read with.
+    /// The engines this machine can read with, the one to use unless told
+    /// otherwise first.
     pub fn supported() -> Vec<Self> {
-        let mut engines = vec![ReaderEngine::Transformers];
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            engines.push(ReaderEngine::Mlx);
+            vec![ReaderEngine::Mlx, ReaderEngine::Transformers]
+        } else {
+            vec![ReaderEngine::Transformers]
         }
-        engines
     }
 }
 

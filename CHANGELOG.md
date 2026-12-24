@@ -7,7 +7,11 @@
 - In LOVM, the Predictability tint only shades sentences the reader could largely have predicted. It used to shade every sentence by how it compared with the rest of the draft.
 - LOVM no longer calls the first words of a draft unexpected, and finds other slips more often for it.
 - LOVM's reasoning checker says itself why a sentence does not seem to hold, without a language model or a second download. GPRM 4B, which used to explain FoVer's marks, can be chosen as the checker in its place. It is much slower.
-- Measuring the signals takes far fewer texts, and says it is counting texts. They have to be measured again after this update.
+- LOVM is set up with one switch in Settings › LOVM. Turning it on downloads a reader that suits the computer, loads it, and measures what it can be trusted to find; it used to take choosing a model, switching the reader on and starting the measurement by hand. Another reader, and the models that add to it, are below the switch and optional.
+- LOVM measures new models by itself, after a change of model too, once they have all loaded. A measurement you cancel is not started again until you ask, change a model or restart Wilkes.
+- Marks the reader is less sure of are shown, outlined, unless you switch them off. They used to be hidden at first, which with some readers left nothing to see. If you have LOVM settings already, yours is kept.
+- The reader has no switch of its own any more: it is in memory while drafts are read, and not otherwise. In the settings file and over HTTP, `reader.enabled` is gone; `lovm.enabled` decides.
+- Measuring the signals takes far fewer texts, and says it is counting texts. They are measured again after this update.
 
 ### Removed
 

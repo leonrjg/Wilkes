@@ -94,6 +94,8 @@ For a configuration (embedder, style embedder, reader), each available signal is
 
 A signal fires above the score that all but one in fifty units of the host essays stay under, or above its floor when that is higher.
 
+A run starts by itself when drafts are read and the configuration in use was never measured to the end on this version of the reference sets. It waits until every model the settings ask for is loaded, since a measurement made without one would have to be made again with it. One that was cancelled by hand, or failed, is not started again unasked until Wilkes is, or the configuration changes. Two workspaces do not measure one configuration at once. A change of the writer baseline does not start one: "Measure again" does.
+
 Tiers are stored per configuration identity and recomputed when the configuration or the reference-set version changes. Settings lists every signal with its availability, score and tier, so the effect of changing models is visible.
 
 ### 3.7 Analysis session
@@ -132,7 +134,7 @@ It emits events as they are established, revised or withdrawn.
 
 In the text:
 
-- a badge after each sentence, filled for established events and outlined for tentative ones;
+- a badge after each sentence, filled for established events and outlined for tentative ones, which are shown unless switched off: `Qwen3.5-2B-Base` at 4 bits has no signal graded higher;
 - an underline on the very words a badge is about, where its event is about words (a surprisal spike);
 - margin remarks beside the sentences that caused them;
 - a lens that tints the sentences the reader could largely have predicted, see [addendum 6](lovm-addendum-6.md);
@@ -146,7 +148,10 @@ In the panel:
 - **Brief**: the brief editor, which keeps what is typed and says what each field is used for. Thesis and source notes are read by signals; the audience, the outline and the terms to explain are put to the decision model, see [addendum 4](lovm-addendum-4.md).
 - **Versions**: badges that appeared, cleared or changed between a saved version and the text as it is.
 
-In the settings: the two steps that make it work, choosing a reader and measuring the signals on it, then the models that add to it, then the signals by tier.
+In the settings: one switch. It names the reader it will download, and turning it on is all there is to set up: the reader is loaded, and the signals are measured on it (3.6). The same card then says where that stands. Below it, folded, is what can be changed: the reader, the signals by tier, and the models and documents that add to it.
+
+- `lovm.enabled` is the only switch. The reader is in memory while it is on, and so are the models beside it; there is no separate one for the reader, and a `reader.enabled` left in the settings is ignored.
+- The reader to use is the default model of the first engine in the catalogue: MLX on Apple silicon, Transformers elsewhere. An engine is changed along with its model, never without one.
 
 ### 3.11 Style embedder
 

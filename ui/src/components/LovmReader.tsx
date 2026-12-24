@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import type { ReaderCapability, ReaderCatalogue, ReaderEngine } from "../lib/lovm";
-import { OPERATIONS, READER_ENGINES } from "../lib/lovm/labels";
+import type { ReaderCapability, ReaderCatalogue, ReaderEngine, ReaderSettings } from "../lib/lovm";
+import { READER_ENGINES } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
 import type { Settings } from "../lib/types";
 import type { SearchApi } from "../services/api";
-import { useReaderStore } from "../stores/useReaderStore";
 import EnginePicker from "./EnginePicker";
 import ModelCatalog, { formatModelBytes } from "./ModelCatalog";
-import ModelDownloadBar, { downloadLabel, type DownloadProgress } from "./ModelDownloadBar";
-import { PaneError } from "./PaneError";
+import { LOVM_BUTTON } from "./LovmShared";
+import type { DownloadProgress } from "./ModelDownloadBar";
 
 /** An install on the reader's stream, which every model that reads shares.
  *  The events do not name what they are about, so what was
@@ -115,8 +114,16 @@ export function ModelMemory({ resident, machine, remote }: { resident: number | 
   );
 }
 
-/** The reading model: which one, whether it is here, and getting it. The
- *  counterpart of GenerationPanel for the model that reads. */
+/** The reader the settings name, or the one to use when they name none. Null
+ *  until the catalogue is here, and for a model that is not in it. */
+export function readerInUse({ engine, model }: ReaderSettings, catalogue: ReaderCatalogue | null): ReaderCapability | null {
+  if (!catalogue) return null;
+  return catalogue.models.find((offered) => (model === null
+    ? offered.engine === catalogue.engines[0] && offered.is_default
+    : offered.engine === engine && offered.model_id === model)) ?? null;
+}
+
+/** Another reader than the one Wilkes picks: its engine, model and device. */
 export default function LovmReader({ api, settings, catalogue, install, onUpdateSettings }: {
   api: SearchApi;
   settings: Settings;
@@ -125,36 +132,32 @@ export default function LovmReader({ api, settings, catalogue, install, onUpdate
   install: ReaderInstall;
   onUpdateSettings: (patch: Partial<Settings>) => Promise<void>;
 }) {
-  const { reader } = settings;
+  const { reader, lovm } = settings;
   // The device is the machine's that reads, so there is none to choose here
   // when that is another Wilkes.
   const remote = settings.remote_reading?.enabled ?? false;
-  const ready = useReaderStore((state) => state.ready);
+  const inUse = readerInUse(reader, catalogue);
   const [filter, setFilter] = useState("");
-  const [draftModelId, setDraftModelId] = useState<string | null>(reader.model);
+  // What is picked here and not in use yet. An engine is left only along with
+  // its model, so that there is never one without the other.
+  const [draft, setDraft] = useState<{ engine: ReaderEngine; modelId: string | null } | null>(null);
   const [sizes, setSizes] = useState<Record<string, number>>({});
   const [sizeFetchingFor, setSizeFetchingFor] = useState<string | null>(null);
+  useEffect(() => setDraft(null), [reader.engine, reader.model]);
 
-  const [changingEngine, setChangingEngine] = useState(false);
-  const busy = install.busy || changingEngine;
-
-  // Nothing chosen or measured under one engine carries over to another.
-  useEffect(() => setSizes({}), [reader.engine]);
-  useEffect(() => setDraftModelId(reader.model), [reader.engine, reader.model]);
-
-  // The list is read again for a new engine; until it is here, the models of
-  // the old one are not on offer.
-  const offered = (catalogue?.models ?? []).filter((model) => model.engine === reader.engine);
-  const selectedId = draftModelId ?? offered.find((model) => model.is_default)?.model_id ?? null;
-  const listed = offered.map((model) => ({ ...model, size_bytes: model.size_bytes ?? sizes[model.model_id] ?? null }));
+  const engine = draft?.engine ?? inUse?.engine ?? reader.engine;
+  const listed = (catalogue?.models ?? [])
+    .filter((model) => model.engine === engine)
+    .map((model) => ({ ...model, size_bytes: model.size_bytes ?? sizes[model.model_id] ?? null }));
+  const selectedId = draft ? draft.modelId : inUse?.model_id ?? null;
   const selected = listed.find((model) => model.model_id === selectedId) ?? null;
-  const current = reader.enabled && reader.model === selectedId;
+  const current = reader.engine === engine && reader.model !== null && reader.model === selectedId;
 
   const patchReader = (patch: Partial<Settings["reader"]>) =>
     onUpdateSettings({ reader: { ...reader, ...patch } });
 
   const choose = async (model: ReaderCapability) => {
-    setDraftModelId(model.model_id);
+    setDraft({ engine: model.engine, modelId: model.model_id });
     if (model.is_cached || model.size_bytes !== null) return;
     setSizeFetchingFor(model.model_id);
     try {
@@ -167,62 +170,53 @@ export default function LovmReader({ api, settings, catalogue, install, onUpdate
     }
   };
 
-  const changeEngine = (engine: ReaderEngine) => {
-    if (engine === reader.engine) return;
-    setChangingEngine(true);
-    patchReader({ engine, model: null })
-      .then(() => useReaderStore.getState().refreshReady())
-      .catch(install.fail)
-      .finally(() => setChangingEngine(false));
+  const changeEngine = (next: ReaderEngine) => {
+    if (next === engine) return;
+    const first = catalogue?.models.find((model) => model.engine === next && model.is_default);
+    setDraft({ engine: next, modelId: first?.model_id ?? null });
   };
 
   const act = () => {
-    if (!selectedId) return;
-    // Persisting a new selection is the single trigger for its first load;
-    // asking for the load as well would queue a second install.
-    if (current) void install.begin("reader", () => api.loadReaderModel(), true);
-    else void install.begin("reader", () => patchReader({ enabled: true, model: selectedId }));
+    if (!selected) return;
+    const chosen = () => patchReader({ engine: selected.engine, model: selected.model_id });
+    // Nothing loads while drafts are not read, so there is no end to wait for.
+    if (!lovm.enabled) chosen().catch(install.fail);
+    // Saving another one is what loads it; asking for the load as well would
+    // queue a second install.
+    else if (current) void install.begin("reader", () => api.loadReaderModel(), true);
+    else void install.begin("reader", chosen);
   };
 
-  // One nobody here started is the reader's: a settings change loads it too.
-  const installing = install.busy && (install.subject === null || install.subject === "reader");
-  const status = installing && install.progress
-    ? downloadLabel(install.progress)
-    : installing
-      ? install.setup ?? "Preparing…"
-      : reader.enabled ? (ready ? "Ready" : "Not ready") : "Off";
-
   const action = (() => {
-    if (installing) return "Preparing…";
     if (!selected) return "Select a model";
-    if (!selected.is_cached) return "Download and read with it";
-    return current ? "Reload the reader" : "Read with this model";
+    if (current && lovm.enabled) return "Reload the reader";
+    return lovm.enabled && !selected.is_cached ? "Download and read with it" : "Read with this model";
   })();
 
   return (
-    <section className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       {/* Also where there is one, if it is not the one chosen: an engine picked
           for another machine is left by picking this one's. */}
-      {catalogue && catalogue.engines.some((engine) => engine !== reader.engine) && (
+      {catalogue && catalogue.engines.some((offered) => offered !== engine) && (
         <EnginePicker
           title="Reader engine"
           label="Reader engine"
           engines={catalogue.engines}
-          selected={reader.engine}
+          selected={engine}
           describe={READER_ENGINES}
-          disabled={busy}
+          disabled={install.busy}
           onChange={changeEngine}
         />
       )}
       <ModelCatalog
         title="Reader model"
-        catalogKey={`reader:${reader.engine}`}
+        catalogKey={`reader:${engine}`}
         models={listed}
         filter={filter}
         selectedModelId={selectedId}
-        activeModelId={reader.enabled ? reader.model : null}
+        activeModelId={lovm.enabled && reader.engine === engine ? reader.model : null}
         sizeFetchingFor={sizeFetchingFor}
-        disabled={busy}
+        disabled={install.busy}
         emptyMessage="No reader models found"
         onFilterChange={setFilter}
         onSelect={(model) => void choose(model)}
@@ -230,66 +224,33 @@ export default function LovmReader({ api, settings, catalogue, install, onUpdate
           <ModelMemory resident={model.resident_bytes} machine={catalogue?.memory_bytes ?? null} remote={remote} />
         )}
       />
-      {selected && (
-        <p className="selectable px-1 text-[10px] text-[var(--text-dim)]">
-          Provides {selected.operations.map((operation) => OPERATIONS[operation]).join(", ")}.
-          {" "}{selected.layers} layers, {selected.context_length.toLocaleString()} tokens of context.
-        </p>
-      )}
-      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-main)] bg-[var(--bg-active)]/30 p-3">
-        {reader.engine === "transformers" && !remote && (
-          <label className="flex flex-col gap-1">
-            <span className="text-xs text-[var(--text-muted)]">Device</span>
-            <select
-              value={reader.device ?? "auto"}
-              disabled={busy}
-              onChange={(event) => {
-                const device = event.target.value === "auto" ? null : event.target.value;
-                patchReader({ device }).catch(install.fail);
-              }}
-              className="w-full rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1.5 text-xs text-[var(--text-main)]"
-            >
-              <option value="auto">Auto (GPU preferred)</option>
-              <option value="mps">Require Metal</option>
-              <option value="cuda">Require CUDA</option>
-              <option value="cpu">CPU</option>
-            </select>
-          </label>
-        )}
-        <div className="flex items-center justify-between px-1 text-[10px]">
-          <span className="text-[var(--text-muted)]">Reader status</span>
-          <span className={status === "Ready" ? "font-medium text-emerald-500" : "text-[var(--text-dim)]"}>
-            {status}
-          </span>
-        </div>
-        {installing && install.progress && <ModelDownloadBar progress={install.progress} />}
-        <button
-          type="button"
-          disabled={busy || !selected}
-          onClick={act}
-          // The one in use needs nothing done to it.
-          className={current && ready
-            ? "w-full rounded-lg border border-[var(--border-main)] py-1.5 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--text-main)] disabled:opacity-50"
-            : "w-full rounded-lg bg-[var(--accent-blue)] py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[var(--accent-blue-hover)] active:scale-[0.98] disabled:opacity-50"}
-        >
-          {action}
-        </button>
-        {reader.enabled && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              patchReader({ enabled: false })
-                .then(() => useReaderStore.getState().refreshReady())
-                .catch(install.fail);
+      {engine === "transformers" && !remote && (
+        <label className="flex flex-col gap-1">
+          <span className="text-xs text-[var(--text-muted)]">Device</span>
+          <select
+            value={reader.device ?? "auto"}
+            disabled={install.busy}
+            onChange={(event) => {
+              const device = event.target.value === "auto" ? null : event.target.value;
+              patchReader({ device }).catch(install.fail);
             }}
-            className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-50"
+            className="w-full rounded border border-[var(--border-main)] bg-[var(--bg-app)] px-2.5 py-1.5 text-xs text-[var(--text-main)]"
           >
-            Turn the reader off
-          </button>
-        )}
-        {install.error && <PaneError title="The install did not finish" detail={install.error} />}
-      </div>
-    </section>
+            <option value="auto">Auto (GPU preferred)</option>
+            <option value="mps">Require Metal</option>
+            <option value="cuda">Require CUDA</option>
+            <option value="cpu">CPU</option>
+          </select>
+        </label>
+      )}
+      <button
+        type="button"
+        disabled={install.busy || !selected || (current && !lovm.enabled)}
+        onClick={act}
+        className={`self-start ${LOVM_BUTTON}`}
+      >
+        {action}
+      </button>
+    </div>
   );
 }

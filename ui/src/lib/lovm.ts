@@ -43,7 +43,7 @@ export interface ReaderCapability {
 
 /** What the machine that reads can read with, this one or another. */
 export interface ReaderCatalogue {
-  /** The engines that run there. */
+  /** The engines that run there, the one to use unless told otherwise first. */
   engines: ReaderEngine[];
   /** The memory it has, to show a model's size beside. */
   memory_bytes: number;
@@ -55,8 +55,8 @@ export interface ReaderCatalogue {
   deciders: ReaderCapability[];
 }
 
+/** Read with while `LovmSettings.enabled` is on. */
 export interface ReaderSettings {
-  enabled: boolean;
   engine: ReaderEngine;
   model: string | null;
   device: string | null;

@@ -59,14 +59,57 @@ struct Configured {
     /// whichever verifier is attached.
     verifier: Option<String>,
     calibrations: Calibrations,
+    /// Whether these models were measured to the end, on the test texts of
+    /// this version.
+    measured: bool,
+}
+
+/// A measurement under way.
+struct Measuring {
+    configuration: Configuration,
+    cancel: CancellationToken,
+}
+
+/// The measurements under way in this process, by where they are kept and what
+/// they measure. Workspaces share both, and two of them would write over each
+/// other's scores.
+static UNDER_WAY: PLMutex<Vec<(PathBuf, Configuration)>> = PLMutex::new(Vec::new());
+
+/// A place in [`UNDER_WAY`], given up when dropped.
+struct Claim(PathBuf, Configuration);
+
+impl Claim {
+    fn take(dir: PathBuf, configuration: Configuration) -> Option<Self> {
+        let mut under_way = UNDER_WAY.lock();
+        let claimed = (dir, configuration);
+        if under_way.contains(&claimed) {
+            return None;
+        }
+        under_way.push(claimed.clone());
+        Some(Self(claimed.0, claimed.1))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        UNDER_WAY
+            .lock()
+            .retain(|(dir, configuration)| *dir != self.0 || *configuration != self.1);
+    }
 }
 
 #[derive(Default)]
 pub struct LovmRuntime {
     drafts: PLMutex<HashMap<PathBuf, Arc<OpenDraft>>>,
-    /// Read from disk once per configuration.
+    /// Read from disk once per configuration that has been measured.
     configured: PLMutex<Option<Arc<Configured>>>,
-    validation: PLMutex<Option<CancellationToken>>,
+    validation: PLMutex<Option<Measuring>>,
+    /// Models whose measurement the writer stopped, or that failed: not
+    /// measured again until that is asked for.
+    declined: PLMutex<Option<Configuration>>,
+    /// Whether the workspace has loaded what it starts with. Until then the
+    /// models attached are not yet the ones in use.
+    pub(super) restored: AtomicBool,
     /// A decision being tried: one at a time, the last one asked for.
     pub(super) trying: PLMutex<Option<CancellationToken>>,
 }
@@ -166,7 +209,7 @@ impl AppContext {
             .reader
             .lock()
             .clone()
-            .filter(|_| settings.reader.enabled);
+            .filter(|_| settings.lovm.enabled);
         let generator = self.generator.lock().clone().filter(|_| {
             settings.generation.enabled && settings.generation.model.is_some()
         });
@@ -225,11 +268,16 @@ impl AppContext {
                 configuration: held,
                 verifier,
                 calibrations,
+                measured: validation.is_some_and(|v| v.complete),
             })
         })
         .await??;
         let configured = Arc::new(configured);
-        *self.lovm.configured.lock() = Some(Arc::clone(&configured));
+        // One that is not measured is looked for again: another workspace may
+        // have measured it since.
+        if configured.measured {
+            *self.lovm.configured.lock() = Some(Arc::clone(&configured));
+        }
         Ok(configured)
     }
 
@@ -250,6 +298,57 @@ impl AppContext {
         for path in paths {
             self.start_lovm_passes(path, false);
         }
+        let ctx = Arc::clone(self);
+        tokio::spawn(async move { ctx.lovm_measure_if_due().await });
+    }
+
+    /// The workspace has loaded what it starts with.
+    pub(super) fn lovm_restored(self: &Arc<Self>) {
+        self.lovm.restored.store(true, Ordering::Release);
+        self.lovm_configuration_changed();
+    }
+
+    /// Measure the signals when the models in use never were. Nothing is marked
+    /// until that is done, so nobody should have to ask for it.
+    async fn lovm_measure_if_due(self: &Arc<Self>) {
+        match self.lovm_measurement_due().await {
+            Ok(false) => {}
+            Ok(true) => {
+                if let Err(error) = self.lovm_validate().await {
+                    info!("LOVM did not start measuring: {error}");
+                }
+            }
+            Err(error) => error!("LOVM cannot say whether its models were measured: {error:#}"),
+        }
+    }
+
+    pub(super) async fn lovm_measurement_due(&self) -> anyhow::Result<bool> {
+        if !self.lovm.restored.load(Ordering::Acquire)
+            || self.is_shutting_down()
+            || self.lovm.validation.lock().is_some()
+        {
+            return Ok(false);
+        }
+        let (dependencies, settings) = self.lovm_models(None).await;
+        if !self.lovm_models_settled(&dependencies, &settings) {
+            return Ok(false);
+        }
+        let configured = self.lovm_configured(&dependencies, &settings).await?;
+        Ok(!configured.measured
+            && self.lovm.declined.lock().as_ref() != Some(&configured.configuration))
+    }
+
+    /// Whether every model the settings ask for is here. One that is missing is
+    /// on its way or has failed, and what is measured without it would have to
+    /// be measured again with it.
+    fn lovm_models_settled(&self, dependencies: &Dependencies, settings: &Settings) -> bool {
+        let generator_asked = settings.generation.enabled && settings.generation.model.is_some();
+        let embedder_asked = settings.search_prefer_semantic
+            && (self.is_index_loaded() || self.embedder_unavailable.lock().is_some());
+        dependencies.reader.is_some()
+            && (dependencies.generator.is_some() || !generator_asked)
+            && (dependencies.style.is_some() || settings.lovm.style_embedder.is_none())
+            && (dependencies.embedder.is_some() || !embedder_asked)
     }
 
     /// Stop everything LOVM is doing. What a detached reader, a closed
@@ -259,7 +358,7 @@ impl AppContext {
             draft.cancel.lock().cancel();
         }
         if let Some(validation) = self.lovm.validation.lock().as_ref() {
-            validation.cancel();
+            validation.cancel.cancel();
         }
         self.lovm_cancel_try();
     }
@@ -373,6 +472,8 @@ impl AppContext {
                 if !ctx.settings().await.lovm.enabled {
                     return Ok(());
                 }
+                // Models can have been attached since without a word to LOVM.
+                ctx.lovm_measure_if_due().await;
                 for (cadence, wait) in [
                     (Cadence::Keystroke, None),
                     (Cadence::Pause, Some(PAUSE)),
@@ -809,9 +910,11 @@ impl AppContext {
         .await?
     }
 
+    /// Stop measuring, at the writer's word: it is not taken up again unasked.
     pub fn lovm_cancel_validation(&self) {
-        if let Some(cancel) = self.lovm.validation.lock().as_ref() {
-            cancel.cancel();
+        if let Some(measuring) = self.lovm.validation.lock().as_ref() {
+            *self.lovm.declined.lock() = Some(measuring.configuration.clone());
+            measuring.cancel.cancel();
         }
     }
 
@@ -824,13 +927,21 @@ impl AppContext {
             return Err("There is no model to validate signals on".to_string());
         }
         let cancel = CancellationToken::new();
-        {
+        let configuration = Configuration::of(&dependencies);
+        let claim = {
             let mut running = self.lovm.validation.lock();
             if running.is_some() {
                 return Err("Validation is already running".to_string());
             }
-            *running = Some(cancel.clone());
-        }
+            let claim = Claim::take(self.lovm_dir(), configuration.clone())
+                .ok_or("Another workspace is measuring these models")?;
+            *running = Some(Measuring {
+                configuration: configuration.clone(),
+                cancel: cancel.clone(),
+            });
+            claim
+        };
+        *self.lovm.declined.lock() = None;
         let ctx = Arc::clone(self);
         tokio::spawn(async move {
             let run = ValidationRun {
@@ -841,7 +952,15 @@ impl AppContext {
                 cancel: cancel.clone(),
             };
             let progress = run.reporter();
+            // Nobody may have asked for it, so it is announced before the first
+            // text is read.
+            progress(ValidationPhase::Signals, None, 0, 0, None);
             let outcome = tokio::task::spawn_blocking(move || run.run()).await;
+            // One that was stopped along with its worker can end as a failure.
+            if !matches!(outcome, Ok(Ok(()))) && !cancel.is_cancelled() {
+                *ctx.lovm.declined.lock() = Some(configuration);
+            }
+            drop(claim);
             *ctx.lovm.validation.lock() = None;
             // Before the last event, so that whoever asks for the tiers on it
             // is answered with these.

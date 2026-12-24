@@ -52,12 +52,13 @@ pub struct Brief {
     pub terms: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LovmSettings {
     /// Read drafts while they are edited.
     pub enabled: bool,
-    /// Show events whose only support is tentative.
+    /// Show events whose only support is tentative. On unless switched off: on
+    /// most readers no signal is graded higher, and nothing would be marked.
     pub show_tentative: bool,
     /// The second embedder slot: the model voice is measured with. Separate
     /// from the semantic index, which never sees its vectors.
@@ -72,6 +73,20 @@ pub struct LovmSettings {
     pub decisions: Vec<Decision>,
     /// The writer's earlier documents.
     pub baseline: Vec<PathBuf>,
+}
+
+impl Default for LovmSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            show_tentative: true,
+            style_embedder: None,
+            verifier: None,
+            decider: None,
+            decisions: Vec::new(),
+            baseline: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

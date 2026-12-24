@@ -363,7 +363,7 @@ impl AppContext {
                 }
             });
         }
-        if settings.reader.enabled && settings.reader.model.is_some() {
+        if reading::chosen_reader(&settings).is_some() {
             let ctx = Arc::clone(&self);
             tokio::spawn(async move {
                 if let Err(e) = ctx.load_reader().await {
@@ -394,6 +394,7 @@ impl AppContext {
         // embedder is needed, not whether the reading store is opened. An index
         // on disk is opened for the reading surfaces regardless.
         self.activate_required_search_runtime_from_disk().await;
+        self.lovm_restored();
         // After the index, so renditions it holds are copied, not read again.
         // Also what catches the documents that changed while Wilkes was closed.
         self.request_text_index_reconcile();

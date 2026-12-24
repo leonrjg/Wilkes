@@ -1,4 +1,4 @@
-import type { Badge, Cadence, DecisionAbout, EventKind, LensAvailability, ReaderEngine, ReaderEvent, ReaderOperation, Tier } from "../lovm";
+import type { Badge, Cadence, DecisionAbout, EventKind, LensAvailability, ReaderEngine, ReaderEvent, Tier } from "../lovm";
 
 /** Whether a verdict is something to keep, to look at, to fix, or only to know. */
 export type Tone = "good" | "caution" | "problem" | "neutral";
@@ -55,12 +55,6 @@ export const READER_ENGINES: Record<ReaderEngine, { label: string; blurb: string
     label: "MLX",
     blurb: "Reads quantised models on Apple silicon, in less memory.",
   },
-};
-
-export const OPERATIONS: Record<ReaderOperation, string> = {
-  token_logprobs: "word predictability",
-  continuations: "scoring continuations",
-  prefix_reuse: "fast re-reading",
 };
 
 /** What keeps a lens from being chosen. */

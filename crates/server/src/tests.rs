@@ -2139,7 +2139,8 @@ async fn a_draft_is_read_on_another_wilkes() {
     )
     .unwrap();
     ctx.update_settings(serde_json::json!({
-        "reader": { "enabled": true, "engine": "transformers", "model": READER_MODEL },
+        "reader": { "engine": "transformers", "model": READER_MODEL },
+        "lovm": { "enabled": true },
         "remote_reading": { "enabled": true, "address": host_url }
     }))
     .await
