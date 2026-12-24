@@ -6,6 +6,7 @@
 
 - In LOVM, the Predictability tint only shades sentences the reader could largely have predicted. It used to shade every sentence by how it compared with the rest of the draft.
 - LOVM no longer calls the first words of a draft unexpected, and finds other slips more often for it.
+- LOVM's reasoning checker says itself why a sentence does not seem to hold, without a language model or a second download. GPRM 4B, which used to explain FoVer's marks, can be chosen as the checker in its place. It is much slower.
 - Measuring the signals takes far fewer texts, and says it is counting texts. They have to be measured again after this update.
 
 ### Removed

@@ -117,16 +117,17 @@ export function Finding({ assistant, event, signals, leading = false }: {
   /** The one the mark was given for, which the card already names. */
   leading?: boolean;
 }) {
-  const { session, snapshot, settings, canWrite } = assistant;
+  const { session, snapshot, canWrite } = assistant;
   const [open, setOpen] = useState(false);
   const [asked, setAsked] = useState(false);
-  const reviewed = event.kind === "unsound" && settings.explainer !== null;
+  // Explained by the model that made it, which needs no language model.
+  const checked = event.kind === "unsound";
   const start = useCallback(
     (requestId: string) => session.inOrder(() => api.lovmExplain(requestId, session.path, event.id)),
     [session, event.id],
   );
   const { phase, retry } = useGenerationStream({
-    enabled: asked && (canWrite || reviewed),
+    enabled: asked && (canWrite || checked),
     requestKey: event.id,
     task: "event_explanation",
     start,
@@ -168,10 +169,10 @@ export function Finding({ assistant, event, signals, leading = false }: {
           <Streamed
             phase={phase}
             retry={retry}
-            waiting={reviewed ? "Reading it against the rest of the text…" : "Putting it into words…"}
+            waiting={checked ? "Asking the reasoning checker…" : "Putting it into words…"}
             failed="No explanation"
           />
-          {reviewed && phase.kind !== "absent" && phase.kind !== "failed" && (
+          {checked && phase.kind !== "absent" && phase.kind !== "failed" && (
             <p className="text-[10px] text-[var(--text-dim)]">A step is a sentence, counted from the start of the draft.</p>
           )}
           {!event.decision && <Evidence event={event} signals={signals} />}

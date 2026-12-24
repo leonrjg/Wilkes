@@ -14,7 +14,7 @@ use wilkes_core::lovm::session::{
     self, check_lens, compare_draft, save_draft, Finding, Session,
 };
 use wilkes_core::lovm::signals::{
-    registry, Cache, Dependencies, Library, Near, Pass, Unit,
+    registry, why, Cache, Dependencies, Library, Near, Pass, Unit,
 };
 use wilkes_core::lovm::types::{
     Analysis, Badge, Brief, Cadence, Draft, DraftComparison, EventKind, Lens,
@@ -25,7 +25,6 @@ use wilkes_core::lovm::validation::{
     self, baseline_key, Configuration, Measured, PlantedTexts, Validation, Validator,
 };
 use wilkes_core::read::is_cancelled;
-use wilkes_core::read::explain::StepInText;
 use wilkes_core::types::SourceOrigin;
 
 /// How long the writer has to stop for the pause signals to run.
@@ -44,11 +43,6 @@ const TRIED: usize = 12;
 /// Paragraphs a document of the writer's needs to say anything about how they
 /// write.
 const MIN_BASELINE_PARAGRAPHS: usize = 4;
-
-/// Characters of a draft the explainer is given around the sentence it is asked
-/// about. It reads them again for every question, so this is most of the wait
-/// before it starts to write.
-const EXPLAINED_CHARS: usize = 6_000;
 
 /// One open draft.
 pub(super) struct OpenDraft {
@@ -657,11 +651,7 @@ impl AppContext {
             .find(|e| e.id == event_id)
             .ok_or_else(|| "That event has been withdrawn".to_string())?;
         if event.kind == EventKind::Unsound {
-            let settings = self.settings().await;
-            if Self::chosen_explainer(&settings).is_some() {
-                let text = Self::step_in_text(draft.session.lock().document(), event)?;
-                return self.explain_unsound(request_id, text).await;
-            }
+            return self.explain_unsound(request_id, draft, event.sentence).await;
         }
         let evidence = Self::event_evidence(draft.session.lock().document(), event);
         self.run_generation_stream(
@@ -672,70 +662,36 @@ impl AppContext {
         .await
     }
 
-    /// The sentence an event is about, among those nearest to it.
-    pub(super) fn step_in_text(
-        document: &Document,
-        event: &ReaderEvent,
-    ) -> Result<StepInText, String> {
-        let index = event
-            .sentence
-            .and_then(|id| document.sentence_index(id))
-            .ok_or_else(|| "That sentence is no longer in the draft".to_string())?;
-        let length = |i: usize| document.sentences[i].text.chars().count();
-        let (mut first, mut last) = (index, index);
-        let mut taken = length(index);
-        // Outwards from the sentence, so that what is left out is what is
-        // furthest from it.
-        loop {
-            let before = first.checked_sub(1);
-            let after = Some(last + 1).filter(|&i| i < document.sentences.len());
-            let next = match (before, after) {
-                (Some(before), Some(after)) if index - before <= after - index => before,
-                (_, Some(after)) => after,
-                (Some(before), None) => before,
-                (None, None) => break,
-            };
-            taken += length(next);
-            if taken > EXPLAINED_CHARS {
-                break;
-            }
-            first = first.min(next);
-            last = last.max(next);
-        }
-        Ok(StepInText {
-            steps: document.sentences[first..=last]
-                .iter()
-                .map(|sentence| sentence.on_one_line())
-                .collect(),
-            index: index - first,
-            skipped: first,
-        })
-    }
-
-    /// Have the explainer say why a doubted sentence does not hold, or that it
-    /// does. It is not told of the doubt, so its verdict is a second opinion,
-    /// and is given when it differs.
+    /// Have the verifier say what is wrong with a sentence it doubts.
     async fn explain_unsound(
         self: Arc<Self>,
         request_id: String,
-        text: StepInText,
+        draft: Arc<OpenDraft>,
+        sentence: Option<u64>,
     ) -> Result<(), String> {
-        let ctx = Arc::clone(&self);
-        let explainer = async move { ctx.explainer().await.map_err(|e| format!("{e:#}")) };
+        let snapshot = draft.session.lock().snapshot();
+        let index = sentence
+            .and_then(|id| snapshot.document.sentence_index(id))
+            .ok_or_else(|| "That sentence is no longer in the draft".to_string())?;
+        let verifier = self.verifier.get();
         self.stream_text(
             request_id,
             GenerationTask::EventExplanation,
-            explainer,
-            move |explainer, say, cancel| {
-                let review = explainer.explain(&text, say, cancel)?;
-                let mut said = review.explanation;
-                if review.holds {
-                    said.push_str(
-                        "\n\nThis second model finds that the sentence holds, so the mark may be \
-                         wrong.",
-                    );
-                }
-                Ok(said)
+            async { verifier.ok_or_else(|| "The reasoning checker is not ready".to_string()) },
+            move |verifier, say, cancel| {
+                let dependencies = Dependencies {
+                    verifier: Some(verifier),
+                    ..Dependencies::default()
+                };
+                let pass = Pass {
+                    document: &snapshot.document,
+                    brief: &snapshot.brief,
+                    dependencies: &dependencies,
+                    cache: &draft.cache,
+                    cancel,
+                    reading: None,
+                };
+                why(&pass, index, say)
             },
         )
         .await

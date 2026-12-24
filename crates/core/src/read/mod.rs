@@ -128,10 +128,6 @@ pub struct ReaderCatalogue {
     /// host whose Wilkes is older than they are.
     #[serde(default)]
     pub verifiers: Vec<ReaderCapability>,
-    /// The models that say why a step does not hold, see [`explain`]. As the
-    /// verifiers, there may be none.
-    #[serde(default)]
-    pub explainers: Vec<ReaderCapability>,
     /// The models that pick an answer to a question about a text, see
     /// [`decide`]. As the verifiers, there may be none.
     #[serde(default)]

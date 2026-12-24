@@ -1,20 +1,16 @@
-//! Saying why a step of a text does not hold.
+//! What a model that checks reasoning has to say of a step of a text.
 //!
-//! A [`Reader`] trained to review an argument step by step in words. It is a
-//! language model like the others, and is asked for what they are: to go on
-//! with a text, and how much likelier one word is than another. What differs
-//! between such models is how that is put to them, which is a
-//! [`ReviewFormat`] in the catalogue.
+//! Some judge by writing: they read the step against the ones around it, say
+//! what they make of the step itself, and give their verdict after that, which
+//! means nothing without. How such a model is asked is a [`ReviewFormat`] in
+//! the catalogue. Asked for its view of the step alone it is wrong more often,
+//! so it writes all of it, and the last part is what is shown.
 //!
-//! It reads the step against the ones around it before it says what it makes
-//! of the step itself, and asked for the last alone it is wrong more often. So
-//! it writes all of that, and the last is what is shown.
-
-use std::sync::Arc;
+//! The others judge in one word, and are asked for a reason afterwards. See
+//! [`super::verify`] for both.
 
 use tokio_util::sync::CancellationToken;
 
-use super::engines::dispatch;
 use super::{JudgedText, Reader};
 
 /// Tokens of each part that is not shown. They are cut off there: what they
@@ -24,7 +20,7 @@ const UNSHOWN_TOKENS: usize = 110;
 /// Tokens of the shown part between one showing of it and the next.
 const SHOWN_AT_ONCE: usize = 24;
 
-/// Tokens past which the shown part is not going to end.
+/// Tokens past which the shown part is not going to end, and is cut off.
 const SHOWN_TOKENS: usize = 480;
 
 /// How a model is asked to review a step. The strings are the model's own
@@ -61,12 +57,13 @@ pub struct StepInText {
     pub skipped: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StepReview {
     /// What the model makes of the sentence itself.
     pub explanation: String,
-    /// Whether it finds that the sentence holds after all.
-    pub holds: bool,
+    /// How much likelier it finds the sentence to fail than to hold, in
+    /// log-odds, where writing this is how it judges.
+    pub doubt: Option<f64>,
 }
 
 impl ReviewFormat {
@@ -97,97 +94,84 @@ impl ReviewFormat {
     }
 }
 
-/// A reader with the format it reviews in.
-pub struct Explainer {
-    reader: Arc<dyn Reader>,
-    format: &'static ReviewFormat,
+/// How the model goes on with `written` to the end of the line or `tokens` of
+/// them, and whether it got to the end of the line.
+fn go_on(
+    reader: &dyn Reader,
+    written: &str,
+    tokens: usize,
+    cancel: &CancellationToken,
+) -> anyhow::Result<(String, bool)> {
+    let mut items = reader.expectations(vec![written.to_string()], tokens, cancel)?;
+    Ok(match items.remove(0) {
+        // Cut in the middle of a character, which it then writes again.
+        Some(part) if part.tokens >= tokens => {
+            (part.text.trim_end_matches('\u{FFFD}').to_string(), false)
+        }
+        Some(part) => (part.text, true),
+        None => (String::new(), true),
+    })
 }
 
-impl Explainer {
-    pub fn of(reader: Arc<dyn Reader>) -> anyhow::Result<Self> {
-        let format = dispatch::review_format(reader.model_id()).ok_or_else(|| {
-            anyhow::anyhow!("'{}' is not a model that explains", reader.model_id())
-        })?;
-        Ok(Self { reader, format })
-    }
-
-    /// How the model goes on with `written` to the end of the line or `tokens`
-    /// of them, and whether it got to the end of the line.
-    fn go_on(
-        &self,
-        written: &str,
-        tokens: usize,
-        cancel: &CancellationToken,
-    ) -> anyhow::Result<(String, bool)> {
-        let contexts = vec![written.to_string()];
-        let mut items = self.reader.expectations(contexts, tokens, cancel)?;
-        Ok(match items.remove(0) {
-            // Cut in the middle of a character, which it then writes again.
-            Some(part) if part.tokens >= tokens => {
-                (part.text.trim_end_matches('\u{FFFD}').to_string(), false)
-            }
-            Some(part) => (part.text, true),
-            None => (String::new(), true),
-        })
-    }
-
-    /// Review one sentence of a text. `show` is given the explanation piece by
-    /// piece, as it is written.
-    pub fn explain(
-        &self,
-        text: &StepInText,
-        show: &mut dyn FnMut(&str),
-        cancel: &CancellationToken,
-    ) -> anyhow::Result<StepReview> {
-        let mut written = self.format.lay_out(text)?;
-        let (shown, unshown) = self
-            .format
-            .parts
-            .split_last()
-            .ok_or_else(|| anyhow::anyhow!("The format has no parts"))?;
-        for heading in unshown {
-            written.push_str(heading);
-            let (part, _) = self.go_on(&written, UNSHOWN_TOKENS, cancel)?;
-            written.push_str(part.trim_end());
-            written.push_str("\n\n");
+/// Have the model write one line after `written`, which it is added to. `show`
+/// is given it piece by piece, as it comes.
+pub(super) fn write_line(
+    reader: &dyn Reader,
+    written: &mut String,
+    show: &mut dyn FnMut(&str),
+    cancel: &CancellationToken,
+) -> anyhow::Result<String> {
+    let mut line = String::new();
+    for _ in 0..SHOWN_TOKENS / SHOWN_AT_ONCE {
+        let (piece, end) = go_on(reader, written, SHOWN_AT_ONCE, cancel)?;
+        show(if line.is_empty() { piece.trim_start() } else { &piece });
+        written.push_str(&piece);
+        line.push_str(&piece);
+        if end {
+            return Ok(line.trim().to_string());
         }
-        written.push_str(shown);
-        let mut explanation = String::new();
-        let mut ended = false;
-        for _ in 0..SHOWN_TOKENS / SHOWN_AT_ONCE {
-            let (piece, end) = self.go_on(&written, SHOWN_AT_ONCE, cancel)?;
-            show(if explanation.is_empty() {
-                piece.trim_start()
-            } else {
-                &piece
-            });
-            written.push_str(&piece);
-            explanation.push_str(&piece);
-            if end {
-                ended = true;
-                break;
-            }
-        }
-        anyhow::ensure!(ended, "The explanation did not come to an end");
-        let explanation = explanation.trim().to_string();
-        anyhow::ensure!(!explanation.is_empty(), "The model explained nothing");
-        written.push_str(self.format.before_verdict);
-        let item = JudgedText {
-            places: vec![written.chars().count()],
-            text: written,
-            shared: Vec::new(),
-        };
-        let (holds, fails) = (self.format.holds, self.format.fails);
-        let odds = self.reader.odds(vec![item], holds, fails, cancel)?;
-        let holds = odds
-            .first()
-            .and_then(|places| places.first())
-            .ok_or_else(|| anyhow::anyhow!("The model gave no verdict"))?;
-        Ok(StepReview {
-            explanation,
-            holds: *holds > 0.0,
-        })
     }
+    show("…");
+    Ok(format!("{}…", line.trim()))
+}
+
+/// Have a model that judges by writing review one sentence of a text. `show` is
+/// given what it makes of the sentence itself, as it is written.
+pub(super) fn review(
+    reader: &dyn Reader,
+    format: &ReviewFormat,
+    text: &StepInText,
+    show: &mut dyn FnMut(&str),
+    cancel: &CancellationToken,
+) -> anyhow::Result<StepReview> {
+    let mut written = format.lay_out(text)?;
+    let (shown, unshown) = format
+        .parts
+        .split_last()
+        .ok_or_else(|| anyhow::anyhow!("The format has no parts"))?;
+    for heading in unshown {
+        written.push_str(heading);
+        let (part, _) = go_on(reader, &written, UNSHOWN_TOKENS, cancel)?;
+        written.push_str(part.trim_end());
+        written.push_str("\n\n");
+    }
+    written.push_str(shown);
+    let explanation = write_line(reader, &mut written, show, cancel)?;
+    written.push_str(format.before_verdict);
+    let item = JudgedText {
+        places: vec![written.chars().count()],
+        text: written,
+        shared: Vec::new(),
+    };
+    let odds = reader.odds(vec![item], format.fails, format.holds, cancel)?;
+    let doubt = odds
+        .first()
+        .and_then(|places| places.first())
+        .ok_or_else(|| anyhow::anyhow!("The model gave no verdict"))?;
+    Ok(StepReview {
+        explanation,
+        doubt: Some(*doubt),
+    })
 }
 
 #[cfg(test)]
@@ -249,7 +233,7 @@ mod tests {
                     }
                 }
                 ReadOperation::Judgements { items, answers } => {
-                    assert_eq!(answers, ["YES", "NO"]);
+                    assert_eq!(answers, ["NO", "YES"]);
                     assert_eq!(items[0].places, [items[0].text.chars().count()]);
                     self.asked.lock().unwrap().push(items[0].text.clone());
                     ReadResult::Judgements {
@@ -273,27 +257,24 @@ mod tests {
         }
     }
 
-    fn explain(
+    fn reviewed(
         says: Vec<(&'static str, bool)>,
         odds: f64,
-    ) -> (anyhow::Result<StepReview>, Vec<String>, Vec<String>) {
-        let reader = Arc::new(Scripted {
+    ) -> (StepReview, Vec<String>, Vec<String>) {
+        let reader = Scripted {
             says: Mutex::new(says),
             odds,
             asked: Mutex::default(),
-        });
-        let explainer = Explainer {
-            reader: Arc::clone(&reader) as Arc<dyn Reader>,
-            format: &FORMAT,
         };
         let mut shown = Vec::new();
-        let review = explainer.explain(
+        let review = review(
+            &reader,
+            &FORMAT,
             &text(1),
             &mut |piece| shown.push(piece.to_string()),
             &CancellationToken::new(),
         );
-        let asked = reader.asked.lock().unwrap().clone();
-        (review, shown, asked)
+        (review.unwrap(), shown, reader.asked.into_inner().unwrap())
     }
 
     #[test]
@@ -315,12 +296,12 @@ mod tests {
     #[test]
     fn it_writes_every_part_and_shows_the_last_as_it_comes() {
         let (review, shown, asked) =
-            explain(vec![(" fits ", true), (" It is \u{FFFD}", true), ("≈ wrong.", false)], -2.0);
+            reviewed(vec![(" fits ", true), (" It is \u{FFFD}", true), ("≈ wrong.", false)], 2.0);
         assert_eq!(
-            review.unwrap(),
+            review,
             StepReview {
                 explanation: "It is ≈ wrong.".into(),
-                holds: false
+                doubt: Some(2.0)
             }
         );
         assert_eq!(shown, ["It is ", "≈ wrong."]);
@@ -330,17 +311,11 @@ mod tests {
     }
 
     #[test]
-    fn it_may_find_that_the_sentence_holds() {
-        let (review, ..) = explain(vec![("", false), ("Fine.", false)], 3.0);
-        assert!(review.unwrap().holds);
-    }
-
-    #[test]
-    fn an_explanation_that_is_empty_or_endless_is_an_error() {
-        let (nothing, ..) = explain(vec![("Fits.", false), ("", false)], 1.0);
-        assert!(nothing.unwrap_err().to_string().contains("explained nothing"));
+    fn a_review_that_does_not_end_is_cut_off_and_still_has_a_verdict() {
         let endless = std::iter::repeat_n(("on ", true), 1 + SHOWN_TOKENS / SHOWN_AT_ONCE);
-        let (endless, ..) = explain(endless.collect(), 1.0);
-        assert!(endless.unwrap_err().to_string().contains("come to an end"));
+        let (review, shown, _) = reviewed(endless.collect(), -1.0);
+        assert!(review.explanation.ends_with("on on…"), "{}", review.explanation);
+        assert_eq!(shown.last().unwrap(), "…");
+        assert_eq!(review.doubt, Some(-1.0));
     }
 }

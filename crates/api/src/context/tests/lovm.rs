@@ -163,8 +163,16 @@ impl Reader for Doubting {
         _progress: Option<&wilkes_core::models::progress::ProgressTx>,
         _cancel: &CancellationToken,
     ) -> anyhow::Result<ReadResult> {
-        let ReadOperation::Judgements { items, .. } = operation else {
-            anyhow::bail!("only judges");
+        let items = match operation {
+            ReadOperation::Judgements { items, .. } => items,
+            ReadOperation::Expectations { contexts, .. } => {
+                let text = " It opens on Mondays.".to_string();
+                let said = ExpectedText { text, logprob: -1.0, tokens: 5 };
+                return Ok(ReadResult::Expectations {
+                    items: vec![Some(said); contexts.len()],
+                });
+            }
+            other => anyhow::bail!("only judges and writes: {other:?}"),
         };
         let judge = |item: &wilkes_core::read::JudgedText| {
             let mut from = 0;
@@ -236,52 +244,11 @@ async fn a_doubted_sentence_is_marked_while_a_verifier_is_attached() {
     assert!(cleared.verdicts.is_empty());
 }
 
-#[test]
-fn a_sentence_is_explained_among_those_nearest_to_it() {
-    use wilkes_core::lovm::segment::{Document, IdSource};
-    use wilkes_core::lovm::types::{EventKind, ReaderEvent};
-    // Wrapped, as a draft may be, and longer than what is read again.
-    let text: String = (0..200)
-        .map(|i| format!("Sentence {i} goes on\nfor a while about nothing in particular. "))
-        .collect();
-    let document = Document::parse(&text, None, &mut IdSource::default());
-    let about = |index: usize| ReaderEvent {
-        id: "e".into(),
-        kind: EventKind::Unsound,
-        span: document.sentences[index].span,
-        sentence: Some(document.sentences[index].id),
-        paragraph: None,
-        tentative: true,
-        provisional: false,
-        strength: 1.0,
-        support: vec![],
-        related: None,
-        detail: None,
-        decision: None,
-    };
-    for index in [0, 100, 199] {
-        let found = AppContext::step_in_text(&document, &about(index)).unwrap();
-        let start = format!("Sentence {index} goes on for a while");
-        assert!(found.steps[found.index].starts_with(&start), "{index}");
-        assert_eq!(found.skipped + found.index, index);
-        let taken: usize = found.steps.iter().map(|step| step.chars().count()).sum();
-        assert!((5_000..=6_000).contains(&taken), "{index}: {taken}");
-    }
-    let middle = AppContext::step_in_text(&document, &about(100)).unwrap();
-    let after = middle.steps.len() - 1 - middle.index;
-    assert!(middle.index.abs_diff(after) <= 1, "as much before it as after");
-
-    let mut gone = about(3);
-    gone.sentence = Some(u64::MAX);
-    assert!(AppContext::step_in_text(&document, &gone).is_err());
-}
-
-/// A mark's "why" goes to the explainer when there is one, and to the language
-/// model when there is not.
+/// A mark's "why" is answered by the model that made it, with no language model
+/// about.
 #[tokio::test]
-async fn a_doubted_sentence_is_explained_by_the_explainer_chosen_for_it() {
+async fn a_doubted_sentence_is_explained_by_the_verifier_that_doubts_it() {
     use wilkes_core::read::verify::Verifier;
-    const EXPLAINER: &str = "skylenage-ai/GPRM-4B";
     let (dir, library) = (tempdir().unwrap(), tempdir().unwrap());
     let path = library.path().canonicalize().unwrap().join("draft.md");
     std::fs::write(&path, TEXT).unwrap();
@@ -295,16 +262,16 @@ async fn a_doubted_sentence_is_explained_by_the_explainer_chosen_for_it() {
     let event = marked.events[0].id.clone();
     let explain = |id: &str| Arc::clone(&ctx).lovm_explain(id.into(), path.clone(), event.clone());
 
-    let error = explain("without").await.unwrap_err();
-    assert!(error.contains("Generation is not available"), "{error}");
-
-    let chosen = serde_json::json!({
-        "lovm": { "enabled": true, "explainer": { "engine": "mlx", "model": EXPLAINER } }
-    });
-    update_settings(&ctx.settings_path, chosen).await.unwrap();
-    // Never fetched on the way to an answer: it is gigabytes.
-    let error = explain("with").await.unwrap_err();
-    assert!(error.contains("GPRM-4B is not downloaded"), "{error}");
+    explain("why").await.unwrap();
+    let streamed: Vec<Value> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name == "generation-stream")
+        .map(|(_, payload)| payload.clone())
+        .collect();
+    assert!(streamed.iter().any(|e| e["delta"] == "It opens on Mondays."), "{streamed:?}");
+    assert!(streamed.iter().any(|e| e["text"] == "It opens on Mondays."), "{streamed:?}");
 }
 
 #[tokio::test]

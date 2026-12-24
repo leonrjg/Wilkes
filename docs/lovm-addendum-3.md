@@ -4,24 +4,27 @@ Adds to [lovm.md](lovm.md) and addenda [1](lovm-addendum-1.md) and [2](lovm-adde
 
 ## 1. What it is
 
-A process reward model is a language model trained to say of each step of an argument whether it holds, given the steps before it. LOVM gives it the sentences of a draft as steps. It writes nothing: after each sentence, the odds between its two answer words are the score.
+A process reward model is a language model trained to say of each step of an argument whether it holds. LOVM gives it the sentences of a draft as steps. One model is chosen, and it does both things: it marks the sentences it doubts, and it says why when asked.
 
-The first model is `ryokamoi/Qwen-2.5-7B-FoVer-PRM-2026` (Apache-2.0).
+| Model | How it judges | Time | Runs on |
+|---|---|---|---|
+| `ryokamoi/Qwen-2.5-7B-FoVer-PRM-2026` (Apache-2.0) | In one word after each sentence, given those before it: the odds between its two answer words are the score | A draft in seconds | Transformers, MLX |
+| `skylenage-ai/GPRM-4B` (MIT) | By writing a review of each sentence, given those around it, and a verdict after that | 10 to 15 seconds a sentence | MLX |
 
 ## 2. Components
 
 - **Operation**: `judgements`, in the reading worker. For texts, places in them and a set of answers, it returns the log of each answer's chance at each place. The checker uses it with two, and takes the odds between them. A text is read once, and read on from where it differs from one read before. A cancel is heard between passes of 256 tokens.
-- **Catalogue entry** (`VERIFIERS` in `crates/core/src/read/engines/python.rs`): the prompt format, the two answers, the chance below which a step is doubted, and the bits the weights are taken down to on loading, where they are published at full precision only.
+- **Catalogue entry** (`VERIFIERS` in `crates/core/src/read/engines/python.rs`): the format, which is one of the two kinds above (`CheckFormat` in `crates/core/src/read/verify.rs`), and the bits the weights are taken down to on loading, where they are published at full precision only.
 - **Slot**: `lovm.verifier`, an engine and a model. It loads beside the reader in the same worker, so it has to be on the reader's engine. It loads only while drafts are read, and runs on another Wilkes when reading does.
 - **Signal**: `step.unsound`, at the idle cadence. It raises `unsound`, shown as the "Doesn't hold" mark.
 
-A model with another format needs a catalogue entry and no code, as long as its answer is one of two words or marks. One that scores with a layer of its own instead of words needs loading code that does not exist.
+A model of either kind needs a catalogue entry and no code, as long as its answer is one of two words or marks. One that scores with a layer of its own instead of words needs loading code that does not exist.
 
 ## 3. Trust
 
 The signal is not graded by "Measure the signals". Its cut-off is in the catalogue, its tier is always tentative, and attaching or removing the checker does not invalidate what was measured of the reader.
 
-The cut-off is a chance of 0.2. It was set on six texts (115 sentences) after seeing the results on them, so expect it to do worse elsewhere:
+GPRM is taken at its own verdict. For FoVer the cut-off is a chance of 0.2. It was set on six texts (115 sentences) after seeing the results on them, so expect it to do worse elsewhere:
 
 | | Doubted | Defensible, in the reading of whoever set it |
 |---|---|---|
@@ -33,29 +36,24 @@ It passed three known errors in the same texts: a definition of the p-value, one
 
 At 4 bits it lost a sound doubt and gained two unsound ones; at 8 bits it agreed with full precision.
 
-## 4. Known faults
+## 4. Known faults of FoVer
 
 - It doubts fragments, and sometimes what follows them. "Dear Scott," is a sentence to the splitter, and "He et al." is cut off from the rest of its sentence. These are not patched with rules about wording.
-- It cannot say why. Section 5 describes what does.
+- It defends what it doubts: asked why, it never takes a doubt back.
 
 ## 5. Why a sentence does not hold
 
-"Why" on a "Doesn't hold" mark is answered by a third model, where one is chosen. Without one, the language model answers, as for every other mark.
+"Why" on a "Doesn't hold" mark is answered by the model that made it, with no language model needed. There was a third slot for this, `lovm.explainer`, which is gone; a setting left from it is ignored. An answer is kept until the text around the sentence changes.
 
-- **Model**: `skylenage-ai/GPRM-4B` (MIT), a process reward model that writes. It is on MLX only, where its weights are quantised on loading.
-- **Slot**: `lovm.explainer`, an engine and a model, chosen under Settings › LOVM › Reasoning once a checker is. It shares the reading worker, so it has to be on the reader's engine. It is downloaded when chosen, and takes memory only from the first question until the worker is idle long enough to end.
-- **Operations**: no new ones. It goes on with a text to the end of a line (`expectations`), and its verdict is read off as odds (`judgements`). See `crates/core/src/read/explain.rs`.
-- **Catalogue entry** (`EXPLAINERS` in `crates/core/src/read/engines/python.rs`): the prompt format, the parts it writes, and its two verdicts.
+**FoVer** is asked after its own verdict: "What is the mistake in this step? Answer in one short sentence, in the language of the step." It was not trained to answer that, and still writes as the chat model it was made from. Without the last part it answered once in Chinese. On 11 sentences it doubted, 7 of them with a planted error, its reason was right for 7 of the 8 factual errors when first asked, in the wording without the language, and vague or wrong for the other 3. In the app an answer takes 2 to 9 seconds. A weak one is a sign of a false alarm: of "He et al." it says that it "does not form a complete sentence".
 
-It is given up to 6,000 characters of the draft around the sentence. It first compares the sentence with what comes before and after it, and then says what it makes of the sentence itself. Only the last is shown. Asked for that alone, it passed an error it otherwise finds.
-
-It is not told of the mark, so its verdict is a second opinion. When it finds that the sentence holds, the answer ends by saying so. The mark stays.
-
-Folding "Why" away before it is done stops it, as it now does for everything a model writes to the interface.
+**GPRM** has written its reason by the time it marks a sentence, so it is shown at once. It is given up to 6,000 characters of the draft around the sentence, first compares the sentence with what comes before and after it, and then says what it makes of the sentence itself. Only the last is shown. Asked for that alone, it passed an error it otherwise finds, and its verdict means nothing before it has written.
 
 Its authors describe the prompt format and have not published the wording, so the wording here is a reconstruction. "Step 5" in an answer is the fifth sentence of the draft.
 
-Measured on an M4 with 24 GB, in the worker, on 14 sentences known to be wrong (13 written into six texts, and one a writer had made), the 4 others the checker marked, and 10 it did not:
+Since GPRM also reads what follows, an edit has every sentence near it reviewed again. Typing withdraws the review under way. One that is done is kept for as long as nothing near its sentence changes.
+
+GPRM was measured on an M4 with 24 GB, in the worker, on 14 sentences known to be wrong (13 written into six texts, and one a writer had made), the 4 others FoVer marked, and 10 it did not. It has not been run over a whole draft in the app.
 
 | | Wrong ones found | Marked ones doubted too | Unmarked ones doubted |
 |---|---|---|---|
@@ -63,8 +61,4 @@ Measured on an M4 with 24 GB, in the worker, on 14 sentences known to be wrong (
 | 4 bits, without the comparison with what follows | 7 | 1 | 1 |
 | 8 bits, all parts | 6 | 0 | 0 |
 
-These differences are small for so few sentences. 4 bits was taken for its speed.
-
-In the app, on the 8 marks in four of the texts, the first words came after 9 to 11 seconds and the whole answer after 12 to 21. It found that 4 of the 8 sentences hold, a salutation the checker doubts among them. It passes the same errors the checker does: the p-value, the average treatment effect and the accepted null.
-
-The text generation worker was tried first. It wrote about 10 tokens a second with this model, where MLX writes 23 at the same precision and 40 at 4 bits.
+These differences are small for so few sentences. 4 bits was taken for its speed. It passes the same errors FoVer does: the p-value, the average treatment effect and the accepted null.

@@ -13,7 +13,7 @@ use crate::models::hf_hub::is_model_cached;
 use crate::models::progress::ProgressTx;
 use crate::read::decide::DecisionFormat;
 use crate::read::explain::ReviewFormat;
-use crate::read::verify::StepFormat;
+use crate::read::verify::{CheckFormat, StepFormat};
 use crate::read::worker::{submit, ReadTarget, WorkerReader};
 use crate::read::{
     unexpected, ReadOperation, ReadResult, Reader, ReaderCapability, ReaderEngine, ReaderOperation,
@@ -153,7 +153,7 @@ struct VerifierInfo {
     model: ModelInfo,
     /// See [`crate::read::ReadRequest::quantise`].
     quantise: Option<u8>,
-    format: StepFormat,
+    format: CheckFormat,
 }
 
 const FOVER: &str = "ryokamoi/Qwen-2.5-7B-FoVer-PRM-2026";
@@ -162,7 +162,7 @@ const FOVER: &str = "ryokamoi/Qwen-2.5-7B-FoVer-PRM-2026";
 /// included: it is what the model was trained on. The question and the first
 /// step are ours. Without a step before it the first sentence of a text was
 /// doubted for standing first.
-const FOVER_FORMAT: StepFormat = StepFormat {
+const FOVER_FORMAT: CheckFormat = CheckFormat::Word(StepFormat {
     opening: "<|im_start|>system\n\
 You are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n\
 <|im_start|>user\n\
@@ -186,64 +186,18 @@ correct<|im_end|>\n\
     // Set on six texts after seeing how it did on them: at one in two, about
     // half of what it doubted was sound.
     doubted_below: 0.2,
-};
-
-/// Models that judge a text step by step, see [`crate::read::verify`]. Listed
-/// apart from the readers: they are trained away from reading as a person does.
-const VERIFIERS: &[VerifierInfo] = &[
-    VerifierInfo {
-        model: ModelInfo {
-            engine: ReaderEngine::Mlx,
-            model_id: FOVER,
-            display_name: "FoVer 7B, 8-bit",
-            description: "Finds the sentence where reasoning goes wrong",
-            layers: 28,
-            context_length: 32_768,
-            size_bytes: 15_247_886_486,
-            weight_bytes: 8_091_905_024,
-            is_recommended: false,
-        },
-        // Published at full precision only. At 4 bits it lost a sound doubt
-        // and gained two unsound ones on the same six texts.
-        quantise: Some(8),
-        format: FOVER_FORMAT,
-    },
-    VerifierInfo {
-        model: ModelInfo {
-            engine: ReaderEngine::Transformers,
-            model_id: FOVER,
-            display_name: "FoVer 7B",
-            description: "Finds the sentence where reasoning goes wrong",
-            layers: 28,
-            context_length: 32_768,
-            size_bytes: 15_247_886_486,
-            weight_bytes: 15_231_271_864,
-            is_recommended: false,
-        },
-        quantise: None,
-        format: FOVER_FORMAT,
-    },
-];
-
-pub(super) fn step_format(model_id: &str) -> Option<&'static StepFormat> {
-    VERIFIERS
-        .iter()
-        .find(|verifier| verifier.model.model_id == model_id)
-        .map(|verifier| &verifier.format)
-}
-
-struct ExplainerInfo {
-    model: ModelInfo,
-    /// See [`crate::read::ReadRequest::quantise`].
-    quantise: Option<u8>,
-    format: ReviewFormat,
-}
+    // Not what it was trained on: it still writes as the chat model it was made
+    // from. Not told which language, it answered once in Chinese.
+    ask_why: "<|im_end|>\n<|im_start|>user\n\
+What is the mistake in this step? Answer in one short sentence, in the language of the step.\
+<|im_end|>\n<|im_start|>assistant\n",
+});
 
 /// GPRM's authors describe the format (arXiv 2611.20755) and have not published
 /// the wording, which is ours but for the names of the parts and the verdicts.
 /// Their fourth part, on whether the step serves the problem, is asked for and
 /// not waited for: a text sets no problem to serve.
-const GPRM_FORMAT: ReviewFormat = ReviewFormat {
+const GPRM_FORMAT: CheckFormat = CheckFormat::Review(ReviewFormat {
     opening: "<|im_start|>user\n\
 You are a process reward model. Evaluate whether the current step is correct, using the problem, \
 the earlier steps with their judgments, and the later steps.\n\n\
@@ -264,31 +218,66 @@ validity), and Problem-alignment (whether it serves the problem). End with your 
     before_verdict: "\n\nFinal judgment: [",
     holds: "CORRECT",
     fails: "INCORRECT",
-};
+});
 
-/// Models that say why a step does not hold, see [`crate::read::explain`].
-const EXPLAINERS: &[ExplainerInfo] = &[ExplainerInfo {
-    model: ModelInfo {
-        engine: ReaderEngine::Mlx,
-        model_id: "skylenage-ai/GPRM-4B",
-        display_name: "GPRM 4B, 4-bit",
-        description: "Says in a paragraph what is wrong with a sentence",
-        layers: 36,
-        context_length: 262_144,
-        size_bytes: 8_061_134_110,
-        weight_bytes: 2_262_920_192,
-        is_recommended: false,
+/// Models that judge a text step by step, see [`crate::read::verify`]. Listed
+/// apart from the readers: they are trained away from reading as a person does.
+const VERIFIERS: &[VerifierInfo] = &[
+    VerifierInfo {
+        model: ModelInfo {
+            engine: ReaderEngine::Mlx,
+            model_id: FOVER,
+            display_name: "FoVer 7B, 8-bit",
+            description: "Checks a draft in seconds, and says in a sentence what is wrong",
+            layers: 28,
+            context_length: 32_768,
+            size_bytes: 15_247_886_486,
+            weight_bytes: 8_091_905_024,
+            is_recommended: false,
+        },
+        // Published at full precision only. At 4 bits it lost a sound doubt
+        // and gained two unsound ones on the same six texts.
+        quantise: Some(8),
+        format: FOVER_FORMAT,
     },
-    // Half the wait of 8 bits, and no worse on 14 known errors in six texts.
-    quantise: Some(4),
-    format: GPRM_FORMAT,
-}];
+    VerifierInfo {
+        model: ModelInfo {
+            engine: ReaderEngine::Transformers,
+            model_id: FOVER,
+            display_name: "FoVer 7B",
+            description: "Checks a draft in seconds, and says in a sentence what is wrong",
+            layers: 28,
+            context_length: 32_768,
+            size_bytes: 15_247_886_486,
+            weight_bytes: 15_231_271_864,
+            is_recommended: false,
+        },
+        quantise: None,
+        format: FOVER_FORMAT,
+    },
+    VerifierInfo {
+        model: ModelInfo {
+            engine: ReaderEngine::Mlx,
+            model_id: "skylenage-ai/GPRM-4B",
+            display_name: "GPRM 4B, 4-bit",
+            description: "Reviews every sentence in writing, 10 to 15 seconds each",
+            layers: 36,
+            context_length: 262_144,
+            size_bytes: 8_061_134_110,
+            weight_bytes: 2_262_920_192,
+            is_recommended: false,
+        },
+        // Half the wait of 8 bits, and no worse on 14 known errors in six texts.
+        quantise: Some(4),
+        format: GPRM_FORMAT,
+    },
+];
 
-pub(super) fn review_format(model_id: &str) -> Option<&'static ReviewFormat> {
-    EXPLAINERS
+pub(super) fn check_format(model_id: &str) -> Option<&'static CheckFormat> {
+    VERIFIERS
         .iter()
-        .find(|explainer| explainer.model.model_id == model_id)
-        .map(|explainer| &explainer.format)
+        .find(|verifier| verifier.model.model_id == model_id)
+        .map(|verifier| &verifier.format)
 }
 
 struct DeciderInfo {
@@ -361,9 +350,7 @@ pub(super) fn decision_format(model_id: &str) -> Option<&'static DecisionFormat>
 /// What `model_id` is quantised to as `engine` loads it.
 fn quantised_to(engine: ReaderEngine, model_id: &str) -> Option<u8> {
     let verifiers = VERIFIERS.iter().map(|v| (&v.model, v.quantise));
-    let explainers = EXPLAINERS.iter().map(|e| (&e.model, e.quantise));
     verifiers
-        .chain(explainers)
         .chain(DECIDERS.iter().map(|d| (&d.model, d.quantise)))
         .find(|(model, _)| model.engine == engine && model.model_id == model_id)
         .and_then(|(_, quantise)| quantise)
@@ -420,13 +407,6 @@ pub(super) fn list_verifiers(
     paths: &WorkerPaths,
 ) -> anyhow::Result<Vec<ReaderCapability>> {
     list(engine, paths, VERIFIERS.iter().map(|verifier| &verifier.model))
-}
-
-pub(super) fn list_explainers(
-    engine: ReaderEngine,
-    paths: &WorkerPaths,
-) -> anyhow::Result<Vec<ReaderCapability>> {
-    list(engine, paths, EXPLAINERS.iter().map(|explainer| &explainer.model))
 }
 
 pub(super) fn list_deciders(
@@ -602,34 +582,23 @@ mod tests {
             for verifier in &verifiers {
                 assert!(readers.iter().all(|r| r.model_id != verifier.model_id));
                 assert!(verifier.resident_bytes <= verifier.size_bytes);
-                let format = step_format(&verifier.model_id).unwrap();
-                assert!((0.0..1.0).contains(&format.doubted_below));
+                let format = check_format(&verifier.model_id).unwrap();
+                match format {
+                    CheckFormat::Word(format) => {
+                        assert!((0.0..1.0).contains(&format.doubted_below))
+                    }
+                    // Its verdicts are told apart by their first token, which
+                    // a shared bracket would make one.
+                    CheckFormat::Review(format) => {
+                        assert_ne!(format.holds.chars().next(), format.fails.chars().next())
+                    }
+                }
                 assert!(VERIFIERS
                     .iter()
                     .filter(|v| v.model.model_id == verifier.model_id)
                     .all(|v| v.format == *format));
             }
-            assert!(readers.iter().all(|r| step_format(&r.model_id).is_none()));
-        }
-    }
-
-    #[test]
-    fn an_explainer_is_neither_a_reader_nor_a_verifier() {
-        let dir = tempdir().unwrap();
-        let paths = paths(dir.path());
-        let explainers = list_explainers(ReaderEngine::Mlx, &paths).unwrap();
-        assert!(!explainers.is_empty());
-        let mut others = list_models(ReaderEngine::Mlx, &paths).unwrap();
-        others.extend(list_verifiers(ReaderEngine::Mlx, &paths).unwrap());
-        assert!(others.iter().all(|r| review_format(&r.model_id).is_none()));
-        for explainer in &explainers {
-            assert!(others.iter().all(|r| r.model_id != explainer.model_id));
-            assert!(explainer.resident_bytes.is_some_and(|bytes| bytes > 0));
-            assert!(explainer.resident_bytes <= explainer.size_bytes);
-            // Its verdicts are told apart by their first token, which a
-            // shared bracket would make one.
-            let format = review_format(&explainer.model_id).unwrap();
-            assert_ne!(format.holds.chars().next(), format.fails.chars().next());
+            assert!(readers.iter().all(|r| check_format(&r.model_id).is_none()));
         }
     }
 
@@ -640,7 +609,6 @@ mod tests {
         for engine in [ReaderEngine::Transformers, ReaderEngine::Mlx] {
             let mut others = list_models(engine, &paths).unwrap();
             others.extend(list_verifiers(engine, &paths).unwrap());
-            others.extend(list_explainers(engine, &paths).unwrap());
             assert!(others.iter().all(|m| decision_format(&m.model_id).is_none()));
             let deciders = list_deciders(engine, &paths).unwrap();
             assert!(!deciders.is_empty());

@@ -10,7 +10,7 @@ The model is `PelaAI/KnowLine-4B-Gen5.5` (Apache-2.0), at 8 bits on MLX and as p
 
 ## 2. Components
 
-- **Operation**: `judgements` (addendum 3) takes any number of answers and returns the log of each one's chance among them. The reasoning checker and what explains it use the same operation with two. A text can name points up to which others start with the same words; what was read up to there is kept.
+- **Operation**: `judgements` (addendum 3) takes any number of answers and returns the log of each one's chance among them. The reasoning checker uses the same operation with two. A text can name points up to which others start with the same words; what was read up to there is kept.
 - **Role**: `crates/core/src/read/decide.rs`. Every question is put twice, the second time with its answers turned by half, and the two are averaged, so that no answer gains from where it stands. The format is in the catalogue (`DECIDERS` in `crates/core/src/read/engines/python.rs`).
 - **Slot**: `lovm.decider`, under the same rules as `lovm.verifier`. Both are a `BesideReader` in `crates/api/src/context/reading.rs`.
 - **Decisions**: `crates/core/src/lovm/decisions.rs`. Those LOVM comes with are in `decisions.toml` beside it and are of the same kind as a writer's own. `lovm.decisions` holds only the writer's own and those that were changed.

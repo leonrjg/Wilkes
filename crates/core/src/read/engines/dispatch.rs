@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 use crate::models::progress::ProgressTx;
 use crate::read::decide::DecisionFormat;
-use crate::read::explain::ReviewFormat;
-use crate::read::verify::StepFormat;
+use crate::read::verify::CheckFormat;
 use crate::read::{Reader, ReaderCapability, ReaderCatalogue, ReaderEngine};
 use crate::remote::{RemoteHost, RemoteSeal};
 use crate::worker::manager::{WorkerManager, WorkerPaths};
@@ -53,14 +52,12 @@ fn local_catalogue(paths: &WorkerPaths) -> anyhow::Result<ReaderCatalogue> {
     };
     let models = listed(super::python::list_models)?;
     let verifiers = listed(super::python::list_verifiers)?;
-    let explainers = listed(super::python::list_explainers)?;
     let deciders = listed(super::python::list_deciders)?;
     Ok(ReaderCatalogue {
         engines,
         memory_bytes: crate::memory::total_bytes()?,
         models,
         verifiers,
-        explainers,
         deciders,
     })
 }
@@ -103,15 +100,10 @@ pub fn uninstall(engine: ReaderEngine, model_id: &str, paths: &WorkerPaths) -> a
     }
 }
 
-/// How `model_id` is asked to judge the steps of a text, if it can be.
-pub fn step_format(model_id: &str) -> Option<&'static StepFormat> {
-    super::python::step_format(model_id)
-}
-
-/// How `model_id` is asked to say why a step of a text does not hold, if it
-/// can be.
-pub fn review_format(model_id: &str) -> Option<&'static ReviewFormat> {
-    super::python::review_format(model_id)
+/// How `model_id` is asked to judge the steps of a text and to say what is
+/// wrong with one, if it can be.
+pub fn check_format(model_id: &str) -> Option<&'static CheckFormat> {
+    super::python::check_format(model_id)
 }
 
 /// How `model_id` is asked to pick an answer to a question about a text, if it

@@ -62,13 +62,9 @@ pub struct LovmSettings {
     /// The second embedder slot: the model voice is measured with. Separate
     /// from the semantic index, which never sees its vectors.
     pub style_embedder: Option<SelectedEmbedder>,
-    /// The second reader slot: the model that judges a draft step by step. It
-    /// loads beside the reader, so it runs on the same engine.
+    /// The second reader slot: the model that judges a draft step by step,
+    /// and says what is wrong with what it doubts. It loads beside the reader, so it runs on the same engine.
     pub verifier: Option<ReaderAddress>,
-    /// The model that says why a sentence the verifier doubts does not hold,
-    /// beside the reader as well. Without one, the language model explains
-    /// those marks as it does the others.
-    pub explainer: Option<ReaderAddress>,
     /// The model that answers the decisions, beside the reader as well.
     pub decider: Option<ReaderAddress>,
     /// The writer's own decisions, and those LOVM comes with that the writer

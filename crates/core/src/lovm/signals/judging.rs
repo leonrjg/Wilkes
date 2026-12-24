@@ -1,10 +1,16 @@
 //! What a model trained to check reasoning makes of the draft, sentence by
 //! sentence: see [`crate::read::verify`].
 
-use super::super::segment::content_key;
+use super::super::segment::{content_key, Document};
 use super::super::types::{Cadence, EventKind, SignalUnit};
 use super::super::windows::{budget_characters, local_windows};
 use super::{Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS};
+use crate::read::explain::StepInText;
+
+/// Characters of a draft the verifier is given around one sentence it writes
+/// about. It reads them for every such sentence, so this is most of the wait
+/// before it starts to write.
+const EXPLAINED_CHARS: usize = 6_000;
 
 pub(super) const SIGNALS: &[Signal] = &[Signal {
     id: "step.unsound",
@@ -19,16 +25,82 @@ pub(super) const SIGNALS: &[Signal] = &[Signal {
     compute: unsound,
 }];
 
-/// How likelier each sentence is to fail than to hold, given those before it.
+/// How likelier each sentence is to fail than to hold.
+fn unsound(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    if pass.verifier()?.judges_in_writing() {
+        reviewed(pass)
+    } else {
+        judged(pass)
+    }
+}
+
+/// By a review of each, which reads what comes after it too: an edit has every
+/// sentence near it reviewed again. Each is kept as it is done, so a pass that
+/// is withdrawn is gone on with by the next.
+fn reviewed(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    (0..pass.document.sentences.len())
+        .map(|index| {
+            pass.check()?;
+            let review = pass.review(&step_in_text(pass.document, index), &mut |_| {})?;
+            let doubt = review
+                .doubt
+                .ok_or_else(|| anyhow::anyhow!("The verifier wrote a review without a verdict"))?;
+            Ok(Scored::new(Unit::Sentence(index), doubt))
+        })
+        .collect()
+}
+
+/// What the verifier finds wrong with a sentence it doubts. `show` is given it
+/// piece by piece, as it is written.
+pub fn why(
+    pass: &Pass<'_>,
+    sentence: usize,
+    show: &mut dyn FnMut(&str),
+) -> anyhow::Result<String> {
+    let review = pass.review(&step_in_text(pass.document, sentence), show)?;
+    anyhow::ensure!(!review.explanation.is_empty(), "The model explained nothing");
+    Ok(review.explanation)
+}
+
+/// A sentence among those nearest to it.
+fn step_in_text(document: &Document, index: usize) -> StepInText {
+    let length = |i: usize| document.sentences[i].text.chars().count();
+    let (mut first, mut last) = (index, index);
+    let mut taken = length(index);
+    // Outwards from the sentence, so that what is left out is what is furthest
+    // from it.
+    loop {
+        let before = first.checked_sub(1);
+        let after = Some(last + 1).filter(|&i| i < document.sentences.len());
+        let next = match (before, after) {
+            (Some(before), Some(after)) if index - before <= after - index => before,
+            (_, Some(after)) => after,
+            (Some(before), None) => before,
+            (None, None) => break,
+        };
+        taken += length(next);
+        if taken > EXPLAINED_CHARS {
+            break;
+        }
+        first = first.min(next);
+        last = last.max(next);
+    }
+    StepInText {
+        steps: document.sentences[first..=last]
+            .iter()
+            .map(|sentence| sentence.on_one_line())
+            .collect(),
+        index: index - first,
+        skipped: first,
+    }
+}
+
+/// In one reading of the text, each sentence given those before it.
 ///
 /// What a sentence is given depends only on the text up to its end, so after an
 /// edit only those from there on are judged again.
-fn unsound(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    let verifier = pass
-        .dependencies
-        .verifier
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("No verifier is attached"))?;
+fn judged(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
+    let verifier = pass.verifier()?;
     let document = pass.document;
     let model = verifier.identity().id();
     // A third is left for what the format puts around every sentence.
@@ -89,7 +161,7 @@ mod tests {
     use crate::models::progress::ProgressTx;
     use crate::read::verify::Verifier;
     use crate::read::{
-        ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity, ReaderOperation,
+        ExpectedText, ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity, ReaderOperation,
         ReaderReport,
     };
 
@@ -217,5 +289,167 @@ mod tests {
             (0..document.sentences.len()).collect::<Vec<_>>()
         );
         assert!(reader.1.lock().unwrap().len() > 1);
+    }
+
+    #[test]
+    fn a_sentence_is_written_about_among_those_nearest_to_it() {
+        // Wrapped, as a draft may be, and longer than what is read again.
+        let text: String = (0..200)
+            .map(|i| format!("Sentence {i} goes on\nfor a while about nothing in particular. "))
+            .collect();
+        let document = Document::parse(&text, None, &mut IdSource::default());
+        for index in [0, 100, 199] {
+            let found = step_in_text(&document, index);
+            let start = format!("Sentence {index} goes on for a while");
+            assert!(found.steps[found.index].starts_with(&start), "{index}");
+            assert_eq!(found.skipped + found.index, index);
+            let taken: usize = found.steps.iter().map(|step| step.chars().count()).sum();
+            assert!((5_000..=6_000).contains(&taken), "{index}: {taken}");
+        }
+        let middle = step_in_text(&document, 100);
+        let after = middle.steps.len() - 1 - middle.index;
+        assert!(middle.index.abs_diff(after) <= 1, "as much before it as after");
+    }
+
+    /// Writes the same of every step, and doubts those with "coat" in them.
+    /// Withdraws the pass on being asked for its `stop`th line.
+    struct Writing {
+        model: &'static str,
+        report: ReaderReport,
+        lines: Mutex<Vec<String>>,
+        stop: Option<(usize, CancellationToken)>,
+    }
+
+    impl Reader for Writing {
+        fn perform_reporting(
+            &self,
+            operation: ReadOperation,
+            _: Option<&ProgressTx>,
+            cancel: &CancellationToken,
+        ) -> anyhow::Result<ReadResult> {
+            Ok(match operation {
+                ReadOperation::Expectations { mut contexts, .. } => {
+                    let mut lines = self.lines.lock().unwrap();
+                    lines.push(contexts.remove(0));
+                    if let Some((at, stop)) = &self.stop {
+                        if lines.len() == *at {
+                            stop.cancel();
+                        }
+                    }
+                    if cancel.is_cancelled() {
+                        return Err(crate::read::ReadCancelled.into());
+                    }
+                    ReadResult::Expectations {
+                        items: vec![Some(ExpectedText {
+                            text: " Coats do not follow.".into(),
+                            logprob: 0.0,
+                            tokens: 5,
+                        })],
+                    }
+                }
+                ReadOperation::Judgements { items, .. } => {
+                    let (_, rest) = items[0].text.split_once("Current step:\n").unwrap();
+                    let doubted = rest.lines().next().unwrap().contains("coat");
+                    ReadResult::Judgements {
+                        items: vec![vec![vec![if doubted { 2.0 } else { -2.0 }, 0.0]]],
+                    }
+                }
+                other => anyhow::bail!("not asked here: {other:?}"),
+            })
+        }
+        fn model_id(&self) -> &str {
+            self.model
+        }
+        fn report(&self) -> &ReaderReport {
+            &self.report
+        }
+        fn identity(&self) -> ReaderIdentity {
+            ReaderIdentity::of(ReaderEngine::Mlx, self.model, &self.report)
+        }
+    }
+
+    fn writing(
+        model: &'static str,
+        stop: Option<(usize, CancellationToken)>,
+    ) -> (Arc<Writing>, Dependencies) {
+        let reader = Arc::new(Writing {
+            model,
+            report: judging(1 << 30).0 .0.clone(),
+            lines: Mutex::default(),
+            stop,
+        });
+        let dependencies = Dependencies {
+            verifier: Some(Verifier::of(reader.clone()).unwrap()),
+            ..Dependencies::default()
+        };
+        (reader, dependencies)
+    }
+
+    const TEXT: &str = "It rains. Does it?\n\nSo take a coat.";
+
+    #[test]
+    fn one_that_judges_in_writing_goes_on_where_it_was_stopped_and_has_the_reason_ready() {
+        const REVIEWER: &str = "skylenage-ai/GPRM-4B";
+        let document = Document::parse(TEXT, None, &mut IdSource::default());
+        let (cache, brief) = (Cache::default(), Brief::default());
+        let run = |dependencies: &Dependencies, cancel: &CancellationToken| {
+            let pass = Pass {
+                document: &document,
+                brief: &brief,
+                dependencies,
+                cache: &cache,
+                cancel,
+                reading: None,
+            };
+            unsound(&pass)
+        };
+        // Three lines for each sentence, so this is in the third.
+        let cancel = CancellationToken::new();
+        let (_, stopped) = writing(REVIEWER, Some((8, cancel.clone())));
+        assert!(crate::read::is_cancelled(&run(&stopped, &cancel).unwrap_err()));
+
+        let (reader, dependencies) = writing(REVIEWER, None);
+        let cancel = CancellationToken::new();
+        let scores = run(&dependencies, &cancel).unwrap();
+        assert_eq!(reader.lines.lock().unwrap().len(), 3);
+        let above = dependencies.verifier.as_ref().unwrap().doubted_above();
+        let doubted: Vec<bool> = scores.iter().map(|scored| scored.score > above).collect();
+        assert_eq!(doubted, [false, false, true]);
+
+        let mut shown = String::new();
+        let pass = Pass {
+            document: &document,
+            brief: &brief,
+            dependencies: &dependencies,
+            cache: &cache,
+            cancel: &cancel,
+            reading: None,
+        };
+        let said = why(&pass, 2, &mut |piece| shown.push_str(piece)).unwrap();
+        assert_eq!((said.as_str(), shown.as_str()), ("Coats do not follow.", "Coats do not follow."));
+        assert_eq!(reader.lines.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn one_that_judges_in_a_word_is_asked_for_its_reason_once() {
+        let document = Document::parse(TEXT, None, &mut IdSource::default());
+        let (reader, dependencies) = writing(MODEL, None);
+        let pass = Pass {
+            document: &document,
+            brief: &Brief::default(),
+            dependencies: &dependencies,
+            cache: &Cache::default(),
+            cancel: &CancellationToken::new(),
+            reading: None,
+        };
+        for _ in 0..2 {
+            assert_eq!(why(&pass, 1, &mut |_| {}).unwrap(), "Coats do not follow.");
+        }
+        let lines = reader.lines.lock().unwrap();
+        assert_eq!(lines.len(), 1);
+        // Asked behind its own answer, of the sentence and none after it.
+        let (before, asked) = lines[0].rsplit_once("incorrect<|im_end|>").unwrap();
+        assert!(before.contains("Does it?") && !lines[0].contains("coat"));
+        assert!(asked.contains("What is the mistake"));
     }
 }

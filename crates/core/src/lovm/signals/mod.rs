@@ -25,10 +25,12 @@ use super::windows::{budget_characters, local_windows};
 use crate::embed::Embedder;
 use crate::generate::Generator;
 use crate::read::decide::Decider;
+use crate::read::explain::{StepInText, StepReview};
 use crate::read::verify::Verifier;
 use crate::read::{ReadCancelled, Reader, ReaderOperation, TokenLogprob};
 
 pub use super::types::Source;
+pub use judging::why;
 
 /// How expected each sentence is, which also says how surprising.
 pub const PREDICTABLE: &str = "predictability.run";
@@ -195,6 +197,7 @@ pub struct Cache {
     numbers: Mutex<HashMap<String, f64>>,
     texts: Mutex<HashMap<String, String>>,
     choices: Mutex<HashMap<String, Vec<f64>>>,
+    reviews: Mutex<HashMap<String, StepReview>>,
 }
 
 /// Entries a kind of result may hold before it is emptied. A draft is some
@@ -233,6 +236,13 @@ impl Pass<'_> {
             .reader
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("No reader is attached"))
+    }
+
+    pub(super) fn verifier(&self) -> anyhow::Result<&Verifier> {
+        self.dependencies
+            .verifier
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No verifier is attached"))
     }
 
     fn budget(&self) -> anyhow::Result<usize> {
@@ -432,6 +442,34 @@ impl Pass<'_> {
             .into_iter()
             .map(|text| (!text.is_empty()).then_some(text))
             .collect())
+    }
+
+    /// What the verifier has to say of one sentence, written once. `show` is
+    /// given it as it comes, or at once when it is known.
+    pub(super) fn review(
+        &self,
+        text: &StepInText,
+        show: &mut dyn FnMut(&str),
+    ) -> anyhow::Result<StepReview> {
+        let verifier = self.verifier()?;
+        let key = format!(
+            "review:{}:{}:{}:{}",
+            verifier.identity().id(),
+            text.skipped,
+            text.index,
+            content_key(&text.steps.join("\n"))
+        );
+        let mut known = true;
+        let review = self
+            .once(&self.cache.reviews, &[key], |_| {
+                known = false;
+                Ok(vec![verifier.explain(text, show, self.cancel)?])
+            })?
+            .remove(0);
+        if known {
+            show(&review.explanation);
+        }
+        Ok(review)
     }
 
     fn once<T: Clone>(

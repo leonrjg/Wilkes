@@ -5,7 +5,6 @@
 use super::*;
 use wilkes_core::lovm::types::LovmSettings;
 use wilkes_core::read::decide::Decider;
-use wilkes_core::read::explain::Explainer;
 use wilkes_core::read::verify::Verifier;
 
 /// The model named by a host-side read, as attached.
@@ -325,7 +324,6 @@ impl AppContext {
             .models
             .into_iter()
             .chain(catalogue.verifiers)
-            .chain(catalogue.explainers)
             .chain(catalogue.deciders)
             .find(|model| model.engine == address.engine && model.model_id == address.model)
             .ok_or_else(|| {
@@ -509,74 +507,6 @@ impl AppContext {
         self.spawn_load_beside(role);
     }
 
-    /// The explainer the settings ask for. None while drafts are not read.
-    pub(super) fn chosen_explainer(settings: &Settings) -> Option<&ReaderAddress> {
-        settings
-            .lovm
-            .explainer
-            .as_ref()
-            .filter(|_| settings.lovm.enabled)
-    }
-
-    /// The explainer, attached for one question. That loads nothing: the
-    /// reading worker does, when it is first asked.
-    pub(super) async fn explainer(&self) -> anyhow::Result<Explainer> {
-        let settings = self.settings().await;
-        let address = Self::chosen_explainer(&settings)
-            .ok_or_else(|| anyhow::anyhow!("No explainer is chosen"))?;
-        let there = self.reader_catalogue().await?.explainers;
-        // Downloading it is for the settings, which show how far it is.
-        anyhow::ensure!(
-            there.iter().any(|model| {
-                model.engine == address.engine && model.model_id == address.model && model.is_cached
-            }),
-            "{} is not downloaded. Choose it again in Settings, under LOVM.",
-            address.model
-        );
-        let (progress, _) = mpsc::channel(1);
-        self.attach_explainer(&settings, progress).await
-    }
-
-    /// A third model in the reading worker, so on the reader's engine for the
-    /// reason [`Self::ensure_beside_the_reader`] gives.
-    async fn attach_explainer(
-        &self,
-        settings: &Settings,
-        progress: mpsc::Sender<EmbedProgress>,
-    ) -> anyhow::Result<Explainer> {
-        let address = Self::chosen_explainer(settings)
-            .ok_or_else(|| anyhow::anyhow!("No explainer is chosen"))?;
-        Self::ensure_beside_the_reader(settings, address)?;
-        let location = self.reading_location(settings)?;
-        let reader = read_dispatch::attach_reader(&location, address.clone(), progress).await?;
-        Explainer::of(reader)
-    }
-
-    /// Download and measure the explainer the settings name. Nothing is kept:
-    /// it is attached again when it is asked something.
-    fn spawn_explainer_install(self: &Arc<Self>) {
-        let ctx = Arc::clone(self);
-        tokio::spawn(async move {
-            let settings = ctx.settings().await;
-            let Some(model) = Self::chosen_explainer(&settings).map(|a| a.model.clone()) else {
-                return;
-            };
-            let (progress_tx, progress_rx) = mpsc::channel::<EmbedProgress>(64);
-            let forward = tokio::spawn(Self::forward_reader_progress(
-                Arc::clone(&ctx.events),
-                progress_rx,
-            ));
-            let attached = ctx.attach_explainer(&settings, progress_tx).await;
-            if let Err(error) = forward.await {
-                warn!("explainer progress forwarding failed: {error}");
-            }
-            match attached {
-                Ok(_) => ctx.emit_reader_done(&model),
-                Err(error) => ctx.emit_reader_error(format!("Explainer: {error:#}")),
-            }
-        });
-    }
-
     /// The models that read a draft share a process, and an engine with
     /// another environment would restart it on every alternation between them.
     fn ensure_beside_the_reader(settings: &Settings, address: &ReaderAddress) -> anyhow::Result<()> {
@@ -646,11 +576,6 @@ impl AppContext {
         } else {
             self.follow_choice(&VERIFIER, before, after);
             self.follow_choice(&DECIDER, before, after);
-        }
-        if Self::chosen_explainer(before) != Self::chosen_explainer(after)
-            || before.remote_reading != after.remote_reading
-        {
-            self.spawn_explainer_install();
         }
         if before.lovm.style_embedder != after.lovm.style_embedder {
             self.reload_style_embedder();

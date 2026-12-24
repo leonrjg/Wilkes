@@ -52,7 +52,7 @@ const mocked = vi.mocked(api);
 const PATH = "/library/draft.md";
 const SENTENCES = ["😀 One thing.", "Two things.", "Three things."];
 const TEXT = SENTENCES.join(" ");
-const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, verifier: null, explainer: null, decider: null, decisions: [], baseline: [] };
+const LOVM: LovmSettings = { enabled: true, show_tentative: true, style_embedder: null, verifier: null, decider: null, decisions: [], baseline: [] };
 const FLAGS = {
   0: { badge: "filler" as const },
   1: { badge: "stumble" as const, kind: "surprisal_spike" as const },
@@ -210,12 +210,12 @@ describe("the draft reader in the document editor", () => {
   });
 
   it("has a doubted sentence explained without a language model, and keeps the answer", async () => {
-    await mount({ settings: { ...LOVM, explainer: { engine: "mlx", model: "org/explainer" } }, generation: false });
+    await mount({ generation: false });
     await analyse(analysisOf(TEXT, SENTENCES, { 1: { badge: "unsound", kind: "unsound", tentative: true } }));
     await clickBadge(0);
     const why = () => within(panel()).getByRole("button", { name: /^Why: / });
     await act(async () => fireEvent.click(why()));
-    expect(panel()).toHaveTextContent("Reading it against the rest of the text…");
+    expect(panel()).toHaveTextContent("Asking the reasoning checker…");
     // Folded away before it is done, it is stopped.
     await act(async () => fireEvent.click(why()));
     expect(mocked.cancelGenerationStream).toHaveBeenCalledExactlyOnceWith(mocked.lovmExplain.mock.calls[0][0]);
@@ -230,7 +230,7 @@ describe("the draft reader in the document editor", () => {
   });
 
   it("asks nothing to explain the other marks without a language model", async () => {
-    await mount({ settings: { ...LOVM, explainer: { engine: "mlx", model: "org/explainer" } }, generation: false });
+    await mount({ generation: false });
     await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
     await clickBadge(1);
     await act(async () => fireEvent.click(within(panel()).getByRole("button", { name: /^Why: / })));

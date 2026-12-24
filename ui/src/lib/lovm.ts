@@ -51,8 +51,6 @@ export interface ReaderCatalogue {
   models: ReaderCapability[];
   /** The models that check a text step by step, on every one of them too. */
   verifiers: ReaderCapability[];
-  /** The models that say why a sentence does not hold. */
-  explainers: ReaderCapability[];
   /** The models that answer the decisions. */
   deciders: ReaderCapability[];
 }
@@ -82,8 +80,8 @@ export interface StyleEmbedder {
   dimension: number;
 }
 
-/** A model beside the reader: one that checks a draft step by step, explains
- *  what that finds, or answers the decisions. */
+/** A model beside the reader: one that checks a draft step by step and says
+ *  what is wrong, or one that answers the decisions. */
 export interface Verifier {
   engine: ReaderEngine;
   model: string;
@@ -97,8 +95,6 @@ export interface LovmSettings {
   style_embedder: StyleEmbedder | null;
   /** The second reader slot. Runs on the reader's engine. */
   verifier: Verifier | null;
-  /** The model that says why a sentence the verifier doubts does not hold. */
-  explainer: Verifier | null;
   /** The model that answers the decisions. */
   decider: Verifier | null;
   /** The writer's own decisions, and those Wilkes comes with that were

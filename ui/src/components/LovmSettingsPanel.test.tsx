@@ -14,7 +14,7 @@ const reader = (patch: Partial<ReaderCapability>): ReaderCapability => ({
 });
 const GB = 1_073_741_824;
 const catalogueOf = (models: ReaderCapability[], patch: Partial<ReaderCatalogue> = {}): ReaderCatalogue =>
-  ({ engines: ["transformers"], memory_bytes: 24 * GB, models, verifiers: [], explainers: [], deciders: [], ...patch });
+  ({ engines: ["transformers"], memory_bytes: 24 * GB, models, verifiers: [], deciders: [], ...patch });
 const REPORT: SignalReport = {
   configuration: "Qwen reader, e5 embedder",
   reference_version: 3,
@@ -28,7 +28,7 @@ const REPORT: SignalReport = {
 };
 const SETTINGS = {
   reader: { enabled: false, engine: "transformers", model: null, device: null },
-  lovm: { enabled: false, show_tentative: false, style_embedder: null, verifier: null, explainer: null, decider: null, decisions: [], baseline: ["/w/old.md"] },
+  lovm: { enabled: false, show_tentative: false, style_embedder: null, verifier: null, decider: null, decisions: [], baseline: ["/w/old.md"] },
 } as unknown as Settings;
 
 describe("LovmSettingsPanel", () => {
@@ -261,50 +261,14 @@ describe("LovmSettingsPanel", () => {
       model_id: "org/checker", display_name: "Checker", is_cached: false, is_default: false, is_recommended: false,
       size_bytes: 15 * GB, resident_bytes: 8 * GB,
     });
-    const EXPLAINER = reader({
-      model_id: "org/explainer", display_name: "Explainer", is_cached: false, is_default: false, is_recommended: false,
-      size_bytes: 8 * GB, resident_bytes: 4 * GB,
-    });
     const verifier = { engine: "transformers" as const, model: "org/checker" };
-    const explainer = { engine: "transformers" as const, model: "org/explainer" };
     const lovmWith = (patch: Partial<Settings["lovm"]>) => ({ ...SETTINGS, lovm: { ...SETTINGS.lovm, ...patch } }) as Settings;
     beforeEach(() => api.getReaderCatalogue.mockResolvedValue(catalogueOf(
       [reader({})], {
         verifiers: [CHECKER, { ...CHECKER, engine: "mlx", display_name: "Checker for MLX" }],
-        explainers: [EXPLAINER, { ...EXPLAINER, engine: "mlx", display_name: "Explainer for MLX" }],
       },
     )));
     const checkers = () => within(screen.getByRole("button", { name: /^Reasoning/ }).closest("section")!);
-
-    const explaining = () => within(checkers().getByRole("region", { name: "Explaining its marks" }));
-
-    it("can have its marks explained by another model, got the same way", async () => {
-      const settings = lovmWith({ enabled: true, verifier });
-      const { rerender } = await mount(settings);
-      unfold("Reasoning");
-      expect(explaining().getByText("Explainer")).toHaveTextContent("8.0 GB to download");
-      expect(explaining().queryByText("Explainer for MLX")).not.toBeInTheDocument();
-      await act(async () => fireEvent.click(explaining().getByRole("button", { name: "Download and explain with it" })));
-      expect(onUpdateSettings).toHaveBeenCalledWith({ lovm: { ...settings.lovm, explainer } });
-      act(() => handlers.progress!({ Download: { bytes_received: GB, total_bytes: 8 * GB } } as EmbedProgress));
-      expect(explaining().getByRole("button", { name: "Preparing…" })).toBeDisabled();
-      expect(checkers().getAllByText(/1\.0 GB/)).toHaveLength(1);
-
-      api.getReaderCatalogue.mockResolvedValue(catalogueOf([reader({})], { verifiers: [CHECKER], explainers: [{ ...EXPLAINER, is_cached: true }] }));
-      await act(async () => handlers.done!({ model: "org/explainer" }));
-      const chosen = lovmWith({ enabled: true, verifier, explainer });
-      rerender(<LovmSettingsPanel api={api} settings={chosen} onUpdateSettings={onUpdateSettings} visible />);
-      await act(async () => {});
-      expect(explaining().getByText("In use")).toBeInTheDocument();
-      await act(async () => fireEvent.click(explaining().getByRole("button", { name: "Use none" })));
-      expect(onUpdateSettings).toHaveBeenLastCalledWith({ lovm: { ...chosen.lovm, explainer: null } });
-    });
-
-    it("offers no explaining of marks there are none of", async () => {
-      await mount(lovmWith({ enabled: true }));
-      unfold("Reasoning");
-      expect(checkers().queryByRole("region", { name: "Explaining its marks" })).not.toBeInTheDocument();
-    });
 
     it("is got by saving it, and followed to the end", async () => {
       const settings = lovmWith({ enabled: true });

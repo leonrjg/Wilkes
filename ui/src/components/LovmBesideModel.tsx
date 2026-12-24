@@ -11,7 +11,7 @@ const ROLES = {
   verifier: {
     title: "Reasoning checker",
     models: (catalogue: ReaderCatalogue) => catalogue.verifiers,
-    does: "Marks sentences that do not seem to hold, or to follow from the ones before. It is often wrong.",
+    does: "Marks sentences that do not seem to hold, or to follow from the ones before, and says why when asked. It is often wrong.",
     empty: "No reasoning checkers found",
     ready: "Ready. It reads a draft a few seconds after you stop typing.",
     use: "Check with this model",
