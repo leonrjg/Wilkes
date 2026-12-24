@@ -3,5 +3,5 @@
 # scripts/limit_target.py, and runs here because a commit is the one checkpoint
 # every session passes through -- whoever ran the builds, and however.
 #
-# Enabled per clone with `just hooks`.
+# Switched on by the first build in a clone: see crates/core/build.rs.
 exec python3 "$(git rev-parse --show-toplevel)/scripts/limit_target.py"
