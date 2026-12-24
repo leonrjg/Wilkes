@@ -26,7 +26,16 @@ const UV_SHA256 = {
 };
 
 const args = process.argv.slice(2);
-const isRelease = args.includes("--release");
+
+// The Cargo profile the worker is built with, by the name `cargo build
+// --profile` takes: `dev`, `release`, or one Cargo.toml defines.
+const profileIndex = args.indexOf("--profile");
+if (profileIndex >= 0 && profileIndex + 1 >= args.length) {
+  throw new Error("--profile needs the name of a Cargo profile");
+}
+const profile = profileIndex >= 0 ? args[profileIndex + 1] : "dev";
+// Cargo builds `dev` into `debug`, and every other profile into a directory of its own name.
+const profileDir = profile === "dev" ? "debug" : profile;
 
 const featuresIndex = args.indexOf("--features");
 const features =
@@ -62,7 +71,6 @@ function resolveTargetTriple() {
 const targetTriple = resolveTargetTriple();
 const isWindows = targetTriple.includes("windows");
 const extension = isWindows ? ".exe" : "";
-const profile = isRelease ? "release" : "debug";
 
 const cargoArgs = [
   "build",
@@ -73,11 +81,9 @@ const cargoArgs = [
   "wilkes-rust-worker",
   "--target",
   targetTriple,
+  "--profile",
+  profile,
 ];
-
-if (isRelease) {
-  cargoArgs.push("--release");
-}
 
 if (features) {
   cargoArgs.push("--features", features);
@@ -92,7 +98,7 @@ const builtBinary = join(
   repoRoot,
   "target",
   targetTriple,
-  profile,
+  profileDir,
   `wilkes-rust-worker${extension}`,
 );
 const bundledBinary = join(

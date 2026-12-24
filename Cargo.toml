@@ -22,8 +22,9 @@ futures-util = { path = "vendor/futures-util" }
 
 # Cargo's stock `dev` is unoptimized and carries full debug info for every
 # dependency, which is most of what target/debug weighs. This does not touch
-# `just dev` — that runs `tauri dev --release` — but it does reach
-# `cargo test --workspace`, `just check` and `just server-dev`.
+# `just dev` — that builds with `release-incremental`, at the end of this
+# file — but it does reach `cargo test --workspace`, `just check` and
+# `just server-dev`.
 #
 # It stays a debug profile: assertions and overflow checks are on.
 #
@@ -80,3 +81,15 @@ wilkes-rust-worker = { opt-level = 1, debug = "line-tables-only" }
 # depends on this being >= 1, and that must not silently ride on an unrelated
 # blanket setting someone may later tune down.
 mupdf-sys = { opt-level = 2 }
+
+# What `just dev` builds the application and its sidecar with: `release`, except
+# that our own crates are compiled incrementally. Cargo turns incremental
+# compilation off for `release`, so there every crate an edit reaches is
+# compiled again from nothing — minutes for one line in wilkes-core.
+#
+# A profile of its own, and so a directory of its own, is what keeps
+# incrementally compiled code out of anything that ships: `just build` and CI
+# use `release` and never read target/release-incremental.
+[profile.release-incremental]
+inherits = "release"
+incremental = true

@@ -15,8 +15,10 @@ ui-install:
 
 # Run an optimized Tauri shell and inference sidecar with frontend HMR.
 # --no-watch disables Rust rebuild-on-save; the frontend still hot-reloads via Vite.
+# Both are built with the `release-incremental` profile (Cargo.toml): the shell
+# here, the sidecar by `beforeDevCommand` in crates/desktop/tauri.conf.json.
 dev: ui-install
-    cd crates/desktop && {{tauri}} dev --release --no-watch
+    cd crates/desktop && {{tauri}} dev --no-watch -- --profile release-incremental
 
 # Build for release
 build: ui-install
