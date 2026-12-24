@@ -110,6 +110,27 @@ describe("LovmSettingsPanel", () => {
   const SWITCH = "Read my drafts while I edit them";
   const state = () => screen.getByRole("group", { name: "State of the reader" });
 
+  it("explains how to start when no default reader is offered", async () => {
+    api.getReaderCatalogue.mockResolvedValue(catalogueOf([reader({ is_default: false })]));
+    await mount(NEW);
+    expect(screen.getByLabelText(SWITCH)).toBeDisabled();
+    expect(state()).toHaveTextContent("Choose a model under Reader");
+    unfold("Reader");
+    expect(screen.getByText("Reader model")).toBeVisible();
+  });
+
+  it("distinguishes an empty catalogue from a missing default", async () => {
+    api.getReaderCatalogue.mockResolvedValue(catalogueOf([]));
+    await mount(NEW);
+    expect(state()).toHaveTextContent("No reader models are available.");
+  });
+
+  it("discloses remote reading before activation", async () => {
+    await mount({ ...NEW, remote_reading: { enabled: true } } as Settings);
+    expect(screen.getByText("Draft text goes to your configured reading host.")).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Reader/ })).toHaveAccessibleDescription("Choose the model and how it runs.");
+  });
+
   it("is set up by one switch, which gets the reader to use on this machine", async () => {
     const fourBit = reader({ engine: "mlx", model_id: "org/reader-4bit", display_name: "Four bit", is_cached: false, size_bytes: 2 * GB });
     api.getReaderCatalogue.mockResolvedValue(catalogueOf([fourBit, reader({})], { engines: ["mlx", "transformers"] }));

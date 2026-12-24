@@ -1472,16 +1472,7 @@ export default function SettingsModal({
               )}
             </div>
 
-            <div data-settings-panel="lovm" className={activeTab === "lovm" ? "block min-h-full" : "hidden"}>
-              {isTauri && (
-                <RemoteHostSection
-                  api={api}
-                  task="reading"
-                  settings={settings?.remote_reading}
-                  revision={capabilitiesRevision}
-                  onConfigured={(configured) => remoteHostConfigured("reading", configured)}
-                />
-              )}
+            <div data-settings-panel="lovm" className={activeTab === "lovm" ? "block min-h-full space-y-5" : "hidden"}>
               {settings && (
                 <LovmSettingsPanel
                   key={remoteRevisions.reading}
@@ -1489,6 +1480,15 @@ export default function SettingsModal({
                   settings={settings}
                   onUpdateSettings={handleUpdateSettings}
                   visible={isOpen && activeTab === "lovm"}
+                />
+              )}
+              {isTauri && (
+                <RemoteHostSection
+                  api={api}
+                  task="reading"
+                  settings={settings?.remote_reading}
+                  revision={capabilitiesRevision}
+                  onConfigured={(configured) => remoteHostConfigured("reading", configured)}
                 />
               )}
             </div>

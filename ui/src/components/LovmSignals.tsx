@@ -34,7 +34,7 @@ export function LovmMeasure({ measurement, name }: { measurement: SignalMeasurem
   return (
     <div className="space-y-2">
       <div className="flex items-start justify-between gap-3">
-        <p className={`text-[10px] ${todo ? "text-[var(--accent-amber)]" : "text-[var(--text-dim)]"}`}>
+        <p className={`text-[11px] ${todo ? "text-[var(--accent-amber)]" : "text-[var(--text-muted)]"}`}>
           {stands}
         </p>
         {running && (

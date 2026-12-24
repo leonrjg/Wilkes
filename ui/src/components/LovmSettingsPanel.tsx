@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { X } from "react-feather";
+import { Activity, BookOpen, CheckSquare, Cpu, Feather, FileText, GitBranch, X } from "react-feather";
 import type { LovmSettings, LovmStatus, ReaderCapability, ReaderCatalogue, Verifier } from "../lib/lovm";
 import { errorMessage } from "../lib/lovm/session";
 import type { Settings } from "../lib/types";
@@ -12,7 +12,7 @@ import LovmBesideModel from "./LovmBesideModel";
 import LovmDecisions from "./LovmDecisions";
 import { Disclosure } from "./LovmDisclosure";
 import LovmReader, { readerInUse, useReaderInstall } from "./LovmReader";
-import { LOVM_BUTTON } from "./LovmShared";
+import { LOVM_BUTTON, LOVM_HEADING } from "./LovmShared";
 import LovmSignals, { LovmMeasure } from "./LovmSignals";
 import LovmStyleEmbedder from "./LovmStyleEmbedder";
 import { formatModelBytes } from "./ModelCatalog";
@@ -28,8 +28,9 @@ interface Props {
   visible: boolean;
 }
 
-const HEADING = "mb-2 text-[10px] font-medium uppercase tracking-wider text-[var(--text-dim)]";
-const CARD = "rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] p-3";
+const CATALOGUE_ERROR = "Could not list the reader models";
+const STATUS_ERROR = "Could not say which models are ready";
+const GROUP = "divide-y divide-[var(--border-main)] rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)]";
 
 /** Models chosen for the rest of Wilkes that LOVM draws on too. */
 const SHARED: { role: "embedder" | "generator"; adds: string }[] = [
@@ -82,8 +83,8 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
     if (!visible) return;
     let current = true;
     const isCurrent = () => current;
-    read("Could not list the reader models", api.getReaderCatalogue(), setCatalogue, isCurrent);
-    read("Could not say which models are ready", api.lovmStatus(), setStatus, isCurrent);
+    read(CATALOGUE_ERROR, api.getReaderCatalogue(), setCatalogue, isCurrent);
+    read(STATUS_ERROR, api.lovmStatus(), setStatus, isCurrent);
     void refreshReady();
     return () => {
       current = false;
@@ -118,6 +119,16 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
   };
   // One nobody here started is the reader's: a settings change loads it too.
   const installing = install.busy && (install.subject === null || install.subject === "reader");
+  const setupHint = () => {
+    if (!catalogue) return errors[CATALOGUE_ERROR] ? "Reader list unavailable." : "Checking available readers…";
+    if (!inUse) {
+      if (reader.model) return "The saved reader is missing from the catalogue.";
+      return catalogue.models.length ? "Choose a model under Reader to get started." : "No reader models are available.";
+    }
+    if (inUse.is_cached) return `Reads with ${name}.`;
+    const size = inUse.size_bytes === null ? "" : ` (${formatModelBytes(inUse.size_bytes)})`;
+    return `Turning it on downloads ${name}${size} and gets it ready.`;
+  };
   const nameOf = (models: ReaderCapability[] | undefined, chosen: Verifier | null) =>
     models?.find(({ engine, model_id }) => engine === chosen?.engine && model_id === chosen.model)?.display_name
       ?? chosen?.model ?? "Off";
@@ -125,26 +136,40 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
   return (
     <div className="flex flex-col gap-5 p-1">
       <section>
-        <h3 className={HEADING}>Look over my shoulder</h3>
-        <div className={CARD}>
-          <label className="flex cursor-pointer items-start gap-2.5">
+        <div className="flex items-center gap-3 pb-3">
+          <span className="rounded-lg bg-[var(--accent-blue-muted)] p-2 text-[var(--accent-blue)]">
+            <BookOpen size={20} aria-hidden="true" />
+          </span>
+          <div>
+            <h3 className="text-sm font-semibold text-[var(--text-main)]">Look over my shoulder</h3>
+            <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]">
+              See where a first-time reader might stumble, lose the thread or find a passage striking.
+            </p>
+          </div>
+        </div>
+        <div className={GROUP}>
+          <label className="flex cursor-pointer items-center justify-between gap-3 p-3">
+            <span className="text-xs font-medium text-[var(--text-main)]">
+              Read my drafts while I edit them
+              {remote && (
+                <span className="mt-1 block text-[11px] font-normal text-[var(--accent-amber)]">
+                  Draft text goes to your configured reading host.
+                </span>
+              )}
+            </span>
             <input
               type="checkbox"
               aria-label="Read my drafts while I edit them"
               checked={on}
-              disabled={!on && (inUse === null && reader.model === null || install.busy)}
+              disabled={!on && ((inUse === null && reader.model === null) || install.busy)}
               onChange={(event) => (event.target.checked ? turnOn() : save({ enabled: false }))}
-              className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent-blue)]"
+              className="peer sr-only"
             />
-            <span className="text-xs text-[var(--text-main)]">
-              Read my drafts while I edit them
-              <span className="mt-0.5 block text-[10px] text-[var(--text-dim)]">
-                A model reads the open document as a first-time reader would, and marks where they stumbled, lost the thread or
-                were struck by something.
-              </span>
+            <span aria-hidden="true" className="flex h-5 w-9 shrink-0 items-center rounded-full bg-[var(--text-dim)] p-0.5 peer-checked:justify-end peer-checked:bg-[var(--accent-blue)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent-blue)] peer-focus-visible:ring-offset-2 peer-disabled:opacity-40">
+              <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
             </span>
           </label>
-          <div role="group" aria-label="State of the reader" className="mt-3 space-y-2 border-t border-[var(--border-main)] pt-3 text-[10px] text-[var(--text-dim)]">
+          <div role="group" aria-label="State of the reader" aria-live="polite" className="space-y-2 bg-[var(--bg-active)] px-3 py-2.5 text-[11px] leading-relaxed text-[var(--text-muted)] [overflow-wrap:anywhere]">
             {installing ? (
               <>
                 <p className="text-[var(--text-muted)]">
@@ -153,13 +178,10 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
                 {install.progress && <ModelDownloadBar progress={install.progress} />}
               </>
             ) : !on ? (
-              inUse && (
-                <p>
-                  {inUse.is_cached
-                    ? `Reads with ${name}.`
-                    : `Turning it on downloads ${name}${inUse.size_bytes === null ? "" : ` (${formatModelBytes(inUse.size_bytes)})`} and gets it ready. That is all there is to set up.`}
-                </p>
-              )
+              <div>
+                <p>{setupHint()}</p>
+                {inUse && <p>Wilkes tests the reader on sample essays before showing marks in your drafts.</p>}
+              </div>
             ) : status && !status.reader ? (
               <div className="flex items-start justify-between gap-3">
                 <p className="text-[var(--accent-amber)]">{name} is not loaded.</p>
@@ -172,11 +194,15 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
                   Load it
                 </button>
               </div>
-            ) : status && <LovmMeasure measurement={measurement} name={name} />}
+            ) : status ? (
+              <LovmMeasure measurement={measurement} name={name} />
+            ) : (
+              <p>{errors[STATUS_ERROR] ? "Reader status unavailable." : "Checking reader status…"}</p>
+            )}
           </div>
-          {install.error && <div className="mt-3"><PaneError title="The install did not finish" detail={install.error} /></div>}
+          {install.error && <div className="p-3"><PaneError title="The install did not finish" detail={install.error} /></div>}
           {on && (
-            <label className="mt-3 flex cursor-pointer items-center gap-2.5 border-t border-[var(--border-main)] pt-3">
+            <label className="flex cursor-pointer items-center gap-2.5 p-3">
               <input
                 type="checkbox"
                 checked={lovm.show_tentative}
@@ -185,6 +211,14 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
               />
               <span className="text-xs text-[var(--text-main)]">Also show marks the reader is less sure of</span>
             </label>
+          )}
+          <Disclosure icon={Cpu} title="Reader" summary={name} description="Choose the model and how it runs.">
+            <LovmReader api={api} settings={settings} catalogue={catalogue} install={install} onUpdateSettings={onUpdateSettings} />
+          </Disclosure>
+          {on && signals && status?.reader && (
+            <Disclosure icon={Activity} title="What it can notice" description="Review results on sample essays." summary={`${signals.signals.filter(({ available }) => available).length} of ${signals.signals.length}`}>
+              <LovmSignals measurement={measurement} report={signals} />
+            </Disclosure>
           )}
         </div>
       </section>
@@ -198,19 +232,11 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
         />
       ))}
 
-      <section className="flex flex-col gap-2">
-        <h3 className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-dim)]">Optional</h3>
-        <Disclosure title="Reader" summary={name}>
-          <LovmReader api={api} settings={settings} catalogue={catalogue} install={install} onUpdateSettings={onUpdateSettings} />
-        </Disclosure>
-        {on && (
-          <>
-            {signals && status?.reader && (
-              <Disclosure title="What it can notice" summary={`${signals.signals.filter(({ available }) => available).length} of ${signals.signals.length}`}>
-                <LovmSignals measurement={measurement} report={signals} />
-              </Disclosure>
-            )}
-            <Disclosure title="Reasoning" summary={nameOf(catalogue?.verifiers, lovm.verifier)}>
+      {on && (
+        <section className="space-y-2">
+          <h3 className={LOVM_HEADING}>Optional checks</h3>
+          <div className={GROUP}>
+            <Disclosure icon={GitBranch} title="Reasoning" description="Flag claims that may not follow." summary={nameOf(catalogue?.verifiers, lovm.verifier)}>
               <LovmBesideModel
                 role="verifier"
                 settings={lovm}
@@ -222,7 +248,7 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
                 onChange={patchLovm}
               />
             </Disclosure>
-            <Disclosure title="Decisions" summary={nameOf(catalogue?.deciders, lovm.decider)}>
+            <Disclosure icon={CheckSquare} title="Decisions" description="Ask your own questions about the draft." summary={nameOf(catalogue?.deciders, lovm.decider)}>
               <LovmBesideModel
                 role="decider"
                 settings={lovm}
@@ -241,21 +267,26 @@ export default function LovmSettingsPanel({ api, settings, onUpdateSettings, vis
                 onChange={(decisions) => patchLovm({ decisions })}
               />
             </Disclosure>
-            <Disclosure title="Voice" summary={lovm.style_embedder?.model ?? "Off"}>
+          </div>
+          <h3 className={`${LOVM_HEADING} pt-3`}>Writing style</h3>
+          <div className={GROUP}>
+            <Disclosure icon={Feather} title="Voice" description="Spot shifts in writing style." summary={lovm.style_embedder?.model ?? "Off"}>
               <LovmStyleEmbedder api={api} selected={lovm.style_embedder} revision={shownAs} onChange={patchLovm} />
             </Disclosure>
             <Disclosure
+              icon={FileText}
               title="Your earlier writing"
+              description="Compare scores with your past drafts."
               summary={lovm.baseline.length === 0 ? "None" : `${lovm.baseline.length} ${lovm.baseline.length === 1 ? "document" : "documents"}`}
             >
               <Baseline documents={lovm.baseline} onChange={(baseline) => save({ baseline })} />
             </Disclosure>
-            {status && SHARED.filter(({ role }) => !status[role]).map(({ role, adds }) => (
-              <p key={role} className="px-1 text-[10px] text-[var(--text-dim)]">{adds}</p>
-            ))}
-          </>
-        )}
-      </section>
+          </div>
+          {status && SHARED.filter(({ role }) => !status[role]).map(({ role, adds }) => (
+            <p key={role} className="px-1 pt-1 text-[11px] text-[var(--text-muted)]">{adds}</p>
+          ))}
+        </section>
+      )}
     </div>
   );
 }
