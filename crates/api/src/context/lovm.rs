@@ -33,9 +33,6 @@ const PAUSE: std::time::Duration = std::time::Duration::from_millis(900);
 /// And for the ones that take the reader seconds each.
 const IDLE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Nearest passages looked at for each claim.
-const NEAREST: usize = 3;
-
 /// Sentences, or whatever else it is about, that a decision is tried on before
 /// it is kept.
 const TRIED: usize = 12;
@@ -130,7 +127,7 @@ struct IndexLibrary {
 }
 
 impl Library for IndexLibrary {
-    fn nearest(&self, vectors: &[Vec<f32>]) -> anyhow::Result<Vec<Vec<Near>>> {
+    fn nearest(&self, vectors: &[Vec<f32>], count: usize) -> anyhow::Result<Vec<Vec<Near>>> {
         let guard = self.index.lock().unwrap_or_else(|p| p.into_inner());
         let index = guard
             .as_ref()
@@ -141,7 +138,7 @@ impl Library for IndexLibrary {
                 Ok(index
                     .query_scoped_filtered(
                         vector,
-                        NEAREST,
+                        count,
                         wilkes_core::embed::index::db::SemanticQueryScope::Corpus,
                         None,
                         Some(&self.draft),

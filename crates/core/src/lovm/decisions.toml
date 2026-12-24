@@ -1,6 +1,7 @@
 # The decisions LOVM comes with. Each is what a writer can make in the settings:
 # one or two questions, put to the decision model about each thing `about` names.
-# A mark is made when the likeliest answer to every question is one that `marks`.
+# A mark is made when the likeliest answer to every question is one that `marks`,
+# or for a `note`, a note beside the text that calls for nothing.
 #
 # A question asks one thing. "Needs a source and does not name one", asked at
 # once, did no better than chance on the drafts this was tried on, and asked as
@@ -40,16 +41,36 @@ answers = [{ name = "Yes", marks = true }, { name = "No" }]
 ask = "Does this sentence itself name the source it relies on, such as an author and a year?"
 answers = [{ name = "Yes" }, { name = "No", marks = true }]
 
+# Asked whether a page contradicts a sentence, the model said so of none of them,
+# not even of pages that correct the mistake in it: a book says what is right,
+# and does not deny what someone else wrote. So this finds what the library has
+# on a sentence, and the one after it looks for the correction instead.
 [[decision]]
-id = "library"
-name = "At odds with your library"
+id = "reference"
+name = "Your library covers this"
 about = "library"
+note = true
 enabled = true
 [[decision.questions]]
 ask = "What does this page do to the claim?"
 answers = [
-    { name = "Supports", meaning = "The page says the same or gives evidence for it" },
+    { name = "Supports", meaning = "The page says the same or gives evidence for it", marks = true },
     { name = "Contradicts", meaning = "The page says something that cannot be true if the claim is", marks = true },
+    { name = "Discusses", meaning = "The page is about the same point, without settling it", marks = true },
+    { name = "Unrelated", meaning = "The page is about something else" },
+]
+
+[[decision]]
+id = "correction"
+name = "Your library backs the correction"
+about = "correction"
+note = true
+enabled = true
+[[decision.questions]]
+ask = "What does this page do to the claim?"
+answers = [
+    { name = "Supports", meaning = "The page says the same or gives evidence for it", marks = true },
+    { name = "Contradicts", meaning = "The page says something that cannot be true if the claim is" },
     { name = "Unrelated", meaning = "The page neither supports nor contradicts it" },
 ]
 

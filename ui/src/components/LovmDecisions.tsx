@@ -17,7 +17,7 @@ const MAX_QUESTIONS = 2;
 const answer = (name = "", marks = false): DecisionAnswer => ({ name, meaning: "", marks });
 const question = (): DecisionQuestion => ({ ask: "", answers: [answer("Yes", true), answer("No")] });
 const blank = (): Decision =>
-  ({ id: crypto.randomUUID(), name: "", about: "sentence", enabled: true, questions: [question()] });
+  ({ id: crypto.randomUUID(), name: "", about: "sentence", note: false, enabled: true, questions: [question()] });
 
 const replaced = <T,>(items: T[], index: number, item: T): T[] => items.map((held, at) => (at === index ? item : held));
 const without = <T,>(items: T[], index: number): T[] => items.filter((_, at) => at !== index);
@@ -201,7 +201,7 @@ function Editor({ api, decision, draft, onCancel, onSave }: {
       className="space-y-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] p-2.5 text-[11px]"
     >
       <label className="block space-y-1">
-        <span className="text-[var(--text-main)]">Name of the mark</span>
+        <span className="text-[var(--text-main)]">{edited.note ? "Name of the note" : "Name of the mark"}</span>
         <input type="text" value={edited.name} onChange={(event) => change({ name: event.target.value })} className={LOVM_FIELD} />
       </label>
       <label className="block space-y-1">
@@ -214,6 +214,19 @@ function Editor({ api, decision, draft, onCancel, onSave }: {
           {Object.entries(DECISION_ABOUT).map(([about, { label }]) => <option key={about} value={about}>{label}</option>)}
         </select>
         <span className="block text-[10px] text-[var(--text-dim)]">{DECISION_ABOUT[edited.about].hint}</span>
+      </label>
+      <label className="flex items-start gap-1.5">
+        <input
+          type="checkbox"
+          aria-label="Only a note"
+          checked={edited.note}
+          onChange={(event) => change({ note: event.target.checked })}
+          className="mt-0.5 accent-[var(--accent-blue)]"
+        />
+        <span>
+          <span className="text-[var(--text-main)]">Only a note</span>
+          <span className="block text-[10px] text-[var(--text-dim)]">Listed in the review, with no mark in the text: for what is good to know and needs no fixing.</span>
+        </span>
       </label>
       {edited.questions.map((asked, index) => (
         <QuestionFields

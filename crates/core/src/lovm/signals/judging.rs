@@ -62,6 +62,28 @@ pub fn why(
     Ok(review.explanation)
 }
 
+/// The sentences the verifier doubts, the first `limit` of them, each with what
+/// it says is wrong.
+pub(in crate::lovm) fn corrections(
+    pass: &Pass<'_>,
+    limit: usize,
+) -> anyhow::Result<Vec<(usize, String)>> {
+    let above = pass.verifier()?.doubted_above();
+    unsound(pass)?
+        .into_iter()
+        .filter(|scored| scored.score > above)
+        .filter_map(|scored| match scored.unit {
+            Unit::Sentence(index) => Some(index),
+            _ => None,
+        })
+        .take(limit)
+        .map(|index| {
+            pass.check()?;
+            Ok((index, why(pass, index, &mut |_| {})?))
+        })
+        .collect()
+}
+
 /// A sentence among those nearest to it.
 fn step_in_text(document: &Document, index: usize) -> StepInText {
     let length = |i: usize| document.sentences[i].text.chars().count();
@@ -311,7 +333,8 @@ mod tests {
         assert!(middle.index.abs_diff(after) <= 1, "as much before it as after");
     }
 
-    /// Writes the same of every step, and doubts those with "coat" in them.
+    /// Writes the same of every step, and doubts those with "coat" in them, or
+    /// the last when it judges a text in one reading.
     /// Withdraws the pass on being asked for its `stop`th line.
     struct Writing {
         model: &'static str,
@@ -348,11 +371,15 @@ mod tests {
                     }
                 }
                 ReadOperation::Judgements { items, .. } => {
-                    let (_, rest) = items[0].text.split_once("Current step:\n").unwrap();
-                    let doubted = rest.lines().next().unwrap().contains("coat");
-                    ReadResult::Judgements {
-                        items: vec![vec![vec![if doubted { 2.0 } else { -2.0 }, 0.0]]],
-                    }
+                    let score = |doubted: bool| vec![if doubted { 2.0 } else { -2.0 }, 0.0];
+                    let places = items[0].places.len();
+                    let scores = match items[0].text.split_once("Current step:\n") {
+                        Some((_, rest)) => {
+                            vec![score(rest.lines().next().unwrap().contains("coat"))]
+                        }
+                        None => (1..=places).map(|place| score(place == places)).collect(),
+                    };
+                    ReadResult::Judgements { items: vec![scores] }
                 }
                 other => anyhow::bail!("not asked here: {other:?}"),
             })
@@ -428,6 +455,24 @@ mod tests {
         let said = why(&pass, 2, &mut |piece| shown.push_str(piece)).unwrap();
         assert_eq!((said.as_str(), shown.as_str()), ("Coats do not follow.", "Coats do not follow."));
         assert_eq!(reader.lines.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn what_is_wrong_is_written_only_of_what_is_doubted() {
+        let document = Document::parse(TEXT, None, &mut IdSource::default());
+        let (reader, dependencies) = writing(MODEL, None);
+        let pass = Pass {
+            document: &document,
+            brief: &Brief::default(),
+            dependencies: &dependencies,
+            cache: &Cache::default(),
+            cancel: &CancellationToken::new(),
+            reading: None,
+        };
+        let written = corrections(&pass, usize::MAX).unwrap();
+        assert_eq!(written, [(2, "Coats do not follow.".to_string())]);
+        assert_eq!(reader.lines.lock().unwrap().len(), 1);
+        assert!(corrections(&pass, 0).unwrap().is_empty());
     }
 
     #[test]

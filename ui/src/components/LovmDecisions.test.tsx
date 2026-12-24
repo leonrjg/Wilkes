@@ -4,7 +4,7 @@ import type { Decision, ListedDecision, TriedDecision } from "../lib/lovm";
 import LovmDecisions from "./LovmDecisions";
 
 const decision = (patch: Partial<Decision> = {}): Decision => ({
-  id: "source", name: "Needs a source", about: "sentence", enabled: true,
+  id: "source", name: "Needs a source", about: "sentence", note: false, enabled: true,
   questions: [{ ask: "Does it?", answers: [{ name: "Yes", meaning: "", marks: true }, { name: "No", meaning: "", marks: false }] }],
   ...patch,
 });

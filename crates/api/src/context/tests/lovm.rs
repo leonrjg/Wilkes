@@ -360,6 +360,7 @@ async fn a_decision_marks_the_draft_and_can_be_tried_before_it_does() {
         id: "mine".into(),
         name: "Names the library".into(),
         about: About::Sentence,
+        note: false,
         enabled: true,
         questions: vec![Question {
             ask: "Does it?".into(),

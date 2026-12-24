@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, RotateCcw } from "react-feather";
 import type { Badge, SignalStatus, TextSpan, Verdict } from "../lib/lovm";
 import type { LovmAssistant } from "../hooks/useLovm";
-import { documentEvents, eventsOfSentence, leadingEvent } from "../lib/lovm/analysis";
-import { BADGES, badgeLabel, findingOf } from "../lib/lovm/labels";
+import { documentEvents, eventsOfSentence, leadingEvent, sentenceNotes } from "../lib/lovm/analysis";
+import { BADGES, badgeLabel, detailOf, findingOf } from "../lib/lovm/labels";
 import { errorMessage, regradeResult } from "../lib/lovm/session";
-import LovmMark, { Finding } from "./LovmMark";
+import LovmMark, { Finding, PageQuote } from "./LovmMark";
 import { BadgePill, LOVM_BUTTON, LOVM_HEADING, LOVM_LINK } from "./LovmShared";
 import { PaneError } from "./PaneError";
 
@@ -146,6 +146,7 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
   const { session, snapshot, settings, verdicts, current, only } = assistant;
   const { analysis, doc } = snapshot;
   const [showDismissed, setShowDismissed] = useState(false);
+  const [showNotes, setShowNotes] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const opened = useRef<HTMLLIElement>(null);
   const failures = useRef<HTMLDivElement>(null);
@@ -178,6 +179,7 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
   for (const { badge } of verdicts) counts.set(badge, (counts.get(badge) ?? 0) + 1);
   const dismissed = analysis.verdicts.filter((verdict) => verdict.dismissed);
   const docEvents = documentEvents(analysis, settings.show_tentative);
+  const notes = sentenceNotes(analysis, settings.show_tentative);
   const hidden = settings.show_tentative
     ? 0
     : analysis.verdicts.filter((verdict) => verdict.tentative && !verdict.dismissed).length;
@@ -280,6 +282,29 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
         <button type="button" onClick={() => assistant.setShowTentative(true)} className={`${LOVM_LINK} block px-2 text-[11px] font-medium`}>
           Show {hidden} tentative {hidden === 1 ? "mark" : "marks"}
         </button>
+      )}
+
+      {notes.length > 0 && (
+        <section aria-label="Notes" className="border-t border-[var(--border-main)] pt-2">
+          <Fold label={`Notes (${notes.length})`} open={showNotes} onToggle={() => setShowNotes((all) => !all)} />
+          {showNotes && (
+            <ul className="mt-1.5 space-y-1.5">
+              {notes.map((note) => {
+                const detail = detailOf(note);
+                return (
+                  <li key={note.id} className="space-y-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)]/60 p-2.5">
+                    <button type="button" onClick={() => assistant.goToSentence(note.sentence!)} className="block w-full text-left">
+                      <span className="block text-[11px] font-medium text-[var(--text-main)]">{findingOf(note, "")}</span>
+                      <span className="mt-0.5 line-clamp-2 text-[11px] text-[var(--text-dim)]">{textOf(note.span)}</span>
+                    </button>
+                    {detail && <p className="text-[11px] leading-snug text-[var(--text-muted)] [overflow-wrap:anywhere]">{detail}</p>}
+                    {note.decision!.page && <PageQuote page={note.decision!.page} canOpen />}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
       )}
 
       {dismissed.length > 0 && (

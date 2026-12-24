@@ -33,12 +33,13 @@ struct Earned<'a> {
     events: Vec<&'a ReaderEvent>,
 }
 
-/// One for each decision: they have nothing to do with each other.
+/// One for each decision, but for those that only make a note: they have
+/// nothing to do with each other.
 fn decision_badges<'a>(events: &[&'a ReaderEvent]) -> impl Iterator<Item = Earned<'a>> {
     let decided: Vec<&ReaderEvent> = events
         .iter()
         .copied()
-        .filter(|e| e.kind == EventKind::Decided)
+        .filter(|e| e.decision.as_ref().is_some_and(|decision| !decision.note))
         .collect();
     decided.into_iter().map(|event| Earned {
         badge: Badge::Decision,

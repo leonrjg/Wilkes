@@ -43,6 +43,8 @@ At 4 bits it lost a sound doubt and gained two unsound ones; at 8 bits it agreed
 
 ## 5. Why a sentence does not hold
 
+With a decision model and an indexed library, what the checker says is also looked for in the library without being asked, see [addendum 4](lovm-addendum-4.md), section 5.
+
 "Why" on a "Doesn't hold" mark is answered by the model that made it, with no language model needed. There was a third slot for this, `lovm.explainer`, which is gone; a setting left from it is ignored. An answer is kept until the text around the sentence changes.
 
 **FoVer** is asked after its own verdict: "What is the mistake in this step? Answer in one short sentence, in the language of the step." It was not trained to answer that, and still writes as the chat model it was made from. Without the last part it answered once in Chinese. On 11 sentences it doubted, 7 of them with a planted error, its reason was right for 7 of the 8 factual errors when first asked, in the wording without the language, and vague or wrong for the other 3. In the app an answer takes 2 to 9 seconds. A weak one is a sign of a false alarm: of "He et al." it says that it "does not form a complete sentence".

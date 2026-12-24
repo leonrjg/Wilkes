@@ -104,7 +104,7 @@ pub(super) const SIGNALS: &[Signal] = &[
     },
 ];
 
-fn cosine(left: &[f32], right: &[f32]) -> f64 {
+pub(super) fn cosine(left: &[f32], right: &[f32]) -> f64 {
     let dot: f64 = left.iter().zip(right).map(|(a, b)| f64::from(a * b)).sum();
     let norm = |v: &[f32]| v.iter().map(|x| f64::from(x * x)).sum::<f64>().sqrt();
     let length = norm(left) * norm(right);

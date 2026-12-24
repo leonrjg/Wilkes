@@ -220,6 +220,29 @@ impl Document {
     }
 }
 
+/// What a passage of a book says, two sentences at a time, each pair starting
+/// with the sentence the one before it ends with. A passage of one sentence is
+/// its own. On one line, since the lines of a page mean nothing.
+pub fn extracts(passage: &str) -> Vec<[String; 2]> {
+    let passage = passage.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut sentences: Vec<String> = Vec::new();
+    let mut rest = passage.as_str();
+    while !rest.is_empty() {
+        let length = first_sentence_boundary(rest).unwrap_or(rest.len());
+        let (sentence, after) = rest.split_at(length);
+        sentences.push(sentence.trim().to_string());
+        rest = after.trim_start();
+    }
+    match &sentences[..] {
+        [] => Vec::new(),
+        [only] => vec![[only.clone(), String::new()]],
+        several => several
+            .windows(2)
+            .map(|pair| [pair[0].clone(), pair[1].clone()])
+            .collect(),
+    }
+}
+
 /// The prose blocks of a Markdown or plain text, as byte offsets and slices.
 fn prose_blocks(text: &str) -> Vec<(usize, &str)> {
     // The open block, as byte offsets.
@@ -488,6 +511,17 @@ mod tests {
         assert_eq!(before.paragraphs[1].id, after.paragraphs[2].id);
         let unique: HashSet<u64> = after.sentences.iter().map(|s| s.id).collect();
         assert_eq!(unique.len(), after.sentences.len());
+    }
+
+    #[test]
+    fn a_passage_is_taken_two_sentences_at_a_time() {
+        let said: Vec<String> = extracts("Ice came.\nTrams\nstopped at 1.5 km. Énd")
+            .iter()
+            .map(|pair| pair.join("|"))
+            .collect();
+        assert_eq!(said, ["Ice came.|Trams stopped at 1.5 km.", "Trams stopped at 1.5 km.|Énd"]);
+        assert_eq!(extracts("no end to it"), [["no end to it".to_string(), String::new()]]);
+        assert!(extracts(" \n ").is_empty());
     }
 
     #[test]

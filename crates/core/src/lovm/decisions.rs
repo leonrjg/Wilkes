@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::events::{event_id, place, ranks};
 use super::segment::{content_key, Document};
-use super::signals::{Dependencies, Pass, Source, Unit};
+use super::signals::{corrections, Dependencies, Pass, Source, Unit};
 use super::types::{Brief, EventKind, ReaderEvent, Span, Support, Tier};
 use super::windows::{budget_characters, local_windows};
 use crate::read::decide::{Asked, Decider};
@@ -26,9 +26,6 @@ pub const MAX_ANSWERS: usize = 8;
 /// Questions put to the model at once. What was answered is kept, so an edit
 /// that withdraws a pass loses no more than this.
 const AT_ONCE: usize = 4;
-
-/// Passages of the library each sentence is put beside: the nearest ones.
-const PAGES: usize = 2;
 
 const THESIS: &str = "{thesis}";
 const AUDIENCE: &str = "{audience}";
@@ -49,8 +46,11 @@ pub enum About {
     Outline,
     /// Each term the brief lists, given the draft.
     Term,
-    /// Each sentence, given a page of the library.
+    /// Each sentence, given what the library says nearest to it.
     Library,
+    /// What the reasoning checker finds wrong with each sentence it doubts,
+    /// given what the library says nearest to that.
+    Correction,
 }
 
 impl About {
@@ -62,8 +62,13 @@ impl About {
             About::Draft => None,
             About::Outline => Some("Point"),
             About::Term => Some("Term"),
-            About::Library => Some("Claim"),
+            About::Library | About::Correction => Some("Claim"),
         }
+    }
+
+    /// Whether what it is made with comes from the library.
+    pub(super) fn reads_library(self) -> bool {
+        matches!(self, About::Library | About::Correction)
     }
 }
 
@@ -90,6 +95,10 @@ pub struct Decision {
     /// What a mark it makes is called.
     pub name: String,
     pub about: About,
+    /// What it finds is noted beside the text, and is no mark: there is nothing
+    /// for the writer to put right.
+    #[serde(default)]
+    pub note: bool,
     pub enabled: bool,
     pub questions: Vec<Question>,
 }
@@ -201,6 +210,9 @@ impl Decision {
                 "This waits for terms to explain, and who the draft is for, in its brief"
             }
             About::Library => "This needs an indexed library and an embedding model",
+            About::Correction => {
+                "This needs a reasoning checker, an indexed library and an embedding model"
+            }
             _ if self.mentions(THESIS) => "This waits for the thesis in the draft's brief",
             _ => "This waits for who the draft is for, in its brief",
         }
@@ -210,11 +222,13 @@ impl Decision {
     /// writer to fill in the brief, or for a library, is not a failure.
     pub fn applies(&self, dependencies: &Dependencies, brief: &Brief) -> bool {
         let filled = |items: &[String]| items.iter().any(|item| !item.trim().is_empty());
+        let library = dependencies.library.is_some() && dependencies.embedder.is_some();
         let given = match self.about {
             About::Sentence | About::Paragraph | About::Draft => true,
             About::Outline => filled(&brief.outline),
             About::Term => filled(&brief.terms),
-            About::Library => dependencies.library.is_some() && dependencies.embedder.is_some(),
+            About::Library => library,
+            About::Correction => library && dependencies.verifier.is_some(),
         };
         given
             && (!self.mentions(THESIS) || !brief.thesis.trim().is_empty())
@@ -222,7 +236,7 @@ impl Decision {
     }
 }
 
-/// A page of the library a sentence was put beside.
+/// What a page of the library says that a sentence was put beside.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
     pub path: std::path::PathBuf,
@@ -244,7 +258,8 @@ pub struct Answered {
 pub struct Decided {
     #[serde(skip, default = "whole_draft")]
     pub unit: Unit,
-    /// The outline point or the term, which have no place in the draft.
+    /// What it was made about, where that is not in the draft: the outline
+    /// point, the term or the correction.
     pub subject: Option<String>,
     pub marks: bool,
     /// Those that were asked: one that rules a mark out is the last.
@@ -267,6 +282,9 @@ pub struct DecisionMark {
     /// What happened, for a person: the name, and the answer where more than
     /// one makes a mark.
     pub title: String,
+    /// As [`Decision::note`].
+    #[serde(default)]
+    pub note: bool,
     pub answered: Vec<Answered>,
     pub page: Option<Page>,
 }
@@ -371,28 +389,33 @@ fn cases(
         About::Outline => Ok(listed(&pass.brief.outline, Unit::Outline)),
         About::Term => Ok(listed(&pass.brief.terms, Unit::Term)),
         About::Library => {
-            let asked: Vec<(usize, String)> =
-                sentences.map(|(i, s)| (i, s.on_one_line())).collect();
-            let texts: Vec<&str> = asked.iter().map(|(_, text)| text.as_str()).collect();
-            let near = pass.library_near(&texts)?;
-            Ok(asked
-                .into_iter()
-                .zip(near)
-                .flat_map(|((i, claim), near)| {
-                    near.into_iter().take(PAGES).map(move |near| Case {
-                        unit: Unit::Sentence(i),
-                        subject: Some(claim.clone()),
-                        texts: vec![format!("Page from the library:\n{}", near.text)],
-                        page: Some(Page {
-                            path: near.path,
-                            page: near.page,
-                            text: near.text,
-                        }),
-                    })
-                })
-                .collect())
+            beside_library(pass, sentences.map(|(i, s)| (i, s.on_one_line())).collect())
         }
+        About::Correction => beside_library(pass, corrections(pass, limit)?),
     }
+}
+
+/// What is said of each sentence, once for each extract of the library that is
+/// near to it.
+fn beside_library(pass: &Pass<'_>, said: Vec<(usize, String)>) -> anyhow::Result<Vec<Case>> {
+    let texts: Vec<&str> = said.iter().map(|(_, text)| text.as_str()).collect();
+    let near = pass.library_extracts(&texts)?;
+    Ok(said
+        .into_iter()
+        .zip(near)
+        .flat_map(|((i, claim), near)| {
+            near.into_iter().map(move |near| Case {
+                unit: Unit::Sentence(i),
+                subject: Some(claim.clone()),
+                texts: vec![format!("Page from the library:\n{}", near.text)],
+                page: Some(Page {
+                    path: near.path,
+                    page: near.page,
+                    text: near.text,
+                }),
+            })
+        })
+        .collect())
 }
 
 /// The question as it is put about `subject`.
@@ -493,7 +516,7 @@ pub fn decide(
         .iter()
         .map(|case| Decided {
             unit: case.unit,
-            subject: matches!(decision.about, About::Outline | About::Term)
+            subject: matches!(decision.about, About::Outline | About::Term | About::Correction)
                 .then(|| case.subject.clone())
                 .flatten(),
             marks: true,
@@ -531,7 +554,7 @@ pub fn decide(
             });
         }
     }
-    if decision.about != About::Library {
+    if !decision.about.reads_library() {
         return Ok(decided);
     }
     // One thing to say of each sentence: what the page that makes a mark says,
@@ -595,11 +618,14 @@ pub(super) fn raise(
                 detail: decided.subject.clone(),
                 decision: Some(DecisionMark {
                     id: decision.id.clone(),
-                    title: if several {
+                    // The answer to a note is a reading of the page, which is
+                    // there to be read: it does not say the sentence is right.
+                    title: if several && !decision.note {
                         format!("{name}: {}", decided.answer)
                     } else {
                         name.to_string()
                     },
+                    note: decision.note,
                     answered: decided.answered.clone(),
                     page: decided.page.clone(),
                 }),
@@ -731,7 +757,7 @@ mod tests {
         }
         assert!(decision_format(MODEL).unwrap().labels.len() >= MAX_ANSWERS);
         let on: Vec<String> = in_use(&[]).into_iter().map(|d| d.id).collect();
-        assert_eq!(on, ["outline", "term", "source", "library"]);
+        assert_eq!(on, ["outline", "term", "source", "reference", "correction"]);
     }
 
     #[test]
@@ -840,31 +866,61 @@ mod tests {
     struct TwoPages;
 
     impl Library for TwoPages {
-        fn nearest(&self, vectors: &[Vec<f32>]) -> anyhow::Result<Vec<Vec<Near>>> {
+        fn nearest(&self, vectors: &[Vec<f32>], count: usize) -> anyhow::Result<Vec<Vec<Near>>> {
             let page = |page: u32, text: &str| Near {
                 similarity: 0.5,
                 text: text.into(),
                 path: "/lib/frost.pdf".into(),
                 page: Some(page),
             };
-            let near = vec![page(12, "It agrees."), page(40, "It differs.")];
+            let near = vec![page(12, "It snowed. It thawed.\nIt froze."), page(40, "It agrees.")];
+            assert!(count >= near.len());
             Ok(vec![near; vectors.len()])
         }
     }
 
-    #[test]
-    fn a_page_against_a_sentence_is_named_whatever_the_nearer_one_says() {
-        let (_, mut deps) = picking(1 << 30, |text, _| {
-            if text.contains("differs") { "Contradicts" } else { "Supports" }
-        });
-        let library = named("library");
-        assert!(!library.applies(&deps, &Brief::default()));
+    fn with_library(deps: &mut Dependencies) {
         deps.embedder = Some(Arc::new(MockEmbedder::default()));
         deps.library = Some(Arc::new(TwoPages));
+    }
+
+    #[test]
+    fn the_extract_that_has_something_to_say_is_named_whatever_the_nearer_one_says() {
+        let (reader, mut deps) = picking(1 << 30, |text, _| {
+            if text.contains("agrees") { "Discusses" } else { "Unrelated" }
+        });
+        let library = named("reference");
+        assert!(!library.applies(&deps, &Brief::default()));
+        with_library(&mut deps);
         assert!(library.applies(&deps, &Brief::default()));
         let decided = made(&library, "Trams pay. Trams last.", &Brief::default(), &deps);
         assert_eq!(decided.len(), 2);
         assert!(decided.iter().all(|d| d.marks && d.page.as_ref().unwrap().page == Some(40)));
+        // Of the three extracts there are, two share a sentence, and one of
+        // those is left out. Each is asked about in both orders.
+        assert_eq!(reader.asked.lock().unwrap().len(), 2 * 2 * 2);
+    }
+
+    #[test]
+    fn a_correction_waits_for_a_checker_to_write_it() {
+        let (_, mut deps) = picking(1 << 30, |_, _| "Supports");
+        with_library(&mut deps);
+        assert!(!named("correction").applies(&deps, &Brief::default()));
+    }
+
+    #[test]
+    fn a_note_is_there_to_be_read_and_gives_no_badge() {
+        let (_, mut deps) = picking(1 << 30, |_, _| "Supports");
+        with_library(&mut deps);
+        deps.decisions = vec![named("reference")];
+        let mut session = Session::new("/d.md".into(), "Trams pay.", Brief::default(), &[]);
+        read(&mut session, &deps, &Cache::default());
+        let analysis = session.analysis(&Default::default(), &deps);
+        assert!(analysis.verdicts.is_empty());
+        let note = analysis.events[0].decision.as_ref().unwrap();
+        assert!(note.note && note.page.is_some());
+        // Not "Supports", which would pass for saying that the sentence is right.
+        assert_eq!(note.title, "Your library covers this");
     }
 
     /// A session put through the idle pass.

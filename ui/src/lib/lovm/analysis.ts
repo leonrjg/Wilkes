@@ -150,6 +150,13 @@ export function documentEvents(analysis: Analysis, showTentative: boolean): Read
   );
 }
 
+/** What was noted beside sentences and is no mark, in document order. */
+export function sentenceNotes(analysis: Analysis, showTentative: boolean): ReaderEvent[] {
+  return analysis.events.filter(
+    (event) => event.sentence !== null && event.decision?.note === true && (showTentative || !event.tentative),
+  );
+}
+
 /** The verdicts the writer is shown: not dismissed, and not tentative unless
  *  tentative ones are switched on. In document order. */
 export function visibleVerdicts(analysis: Analysis, showTentative: boolean): Verdict[] {

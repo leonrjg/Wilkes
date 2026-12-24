@@ -99,7 +99,11 @@ export const DECISION_ABOUT: Record<DecisionAbout, { label: string; hint: string
   draft: { label: "The whole draft", hint: "Asked once. The draft has to be short enough to be read at once." },
   outline: { label: "Each outline point", hint: "From the draft's brief. The model is given the draft." },
   term: { label: "Each term to explain", hint: "From the draft's brief. The model is given the draft." },
-  library: { label: "Each sentence, with a library page", hint: "The pages nearest to the sentence, one at a time." },
+  library: { label: "Each sentence, with your library", hint: "The lines of your library nearest to the sentence, one extract at a time." },
+  correction: {
+    label: "What the reasoning checker finds wrong, with your library",
+    hint: "What it says of each sentence it doubts, and the lines of your library nearest to that.",
+  },
 };
 
 /** The continuous signal profiles the line across the piece can show. */

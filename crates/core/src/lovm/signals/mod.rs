@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use super::decisions::Decision;
-use super::segment::{content_key, Document};
+use super::segment::{content_key, extracts, Document};
 use super::events::{Calibration, Calibrations};
 use super::types::{Brief, Cadence, EventKind, LensAvailability, SignalUnit, Span, Tier};
 use super::windows::{budget_characters, local_windows};
@@ -30,6 +30,7 @@ use crate::read::verify::Verifier;
 use crate::read::{ReadCancelled, Reader, ReaderOperation, TokenLogprob};
 
 pub use super::types::Source;
+pub(super) use judging::corrections;
 pub use judging::why;
 
 /// How expected each sentence is, which also says how surprising.
@@ -68,7 +69,7 @@ impl Need {
     }
 }
 
-/// A passage of the writer's library.
+/// A passage of the writer's library, or an extract of one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Near {
     pub similarity: f32,
@@ -81,9 +82,23 @@ pub struct Near {
 /// What the writer's library holds. Implemented by the host, which is what has
 /// the index open.
 pub trait Library: Send + Sync {
-    /// For each vector, the passages nearest to it, nearest first. None when
-    /// the library holds nothing to compare with.
-    fn nearest(&self, vectors: &[Vec<f32>]) -> anyhow::Result<Vec<Vec<Near>>>;
+    /// For each vector, the `count` passages nearest to it, nearest first. None
+    /// when the library holds nothing to compare with.
+    fn nearest(&self, vectors: &[Vec<f32>], count: usize) -> anyhow::Result<Vec<Vec<Near>>>;
+}
+
+/// Passages of the library that extracts are taken from.
+const PASSAGES: usize = 10;
+
+/// Extracts of them a sentence is put beside.
+const EXTRACTS: usize = 3;
+
+/// What a text is embedded as: models can tell what is looked for from what it
+/// is looked for in.
+#[derive(Clone, Copy)]
+enum Embedded {
+    Passage,
+    Query,
 }
 
 /// The models and stores a pass runs with. Any may be missing, and a signal
@@ -251,8 +266,20 @@ impl Pass<'_> {
 
     /// One vector per text, computing only those not seen before.
     fn embed(&self, embedder: &dyn Embedder, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+        self.embed_as(Embedded::Passage, embedder, texts)
+    }
+
+    fn embed_as(
+        &self,
+        what: Embedded,
+        embedder: &dyn Embedder,
+        texts: &[&str],
+    ) -> anyhow::Result<Vec<Vec<f32>>> {
         self.check()?;
-        let space = embedder.embedding_space_identity().id().0;
+        let mut space = embedder.embedding_space_identity().id().0;
+        if let Embedded::Query = what {
+            space.push_str(":query");
+        }
         let keys: Vec<String> = texts
             .iter()
             .map(|text| format!("{space}:{}", content_key(text)))
@@ -274,7 +301,10 @@ impl Pass<'_> {
         for chunk in missing.chunks(batch) {
             self.check()?;
             let inputs: Vec<&str> = chunk.iter().map(|&i| texts[i]).collect();
-            let vectors = embedder.embed_passages(&inputs)?;
+            let vectors = match what {
+                Embedded::Passage => embedder.embed_passages(&inputs)?,
+                Embedded::Query => embedder.embed_query(&inputs)?,
+            };
             anyhow::ensure!(
                 vectors.len() == inputs.len(),
                 "The embedder returned {} vectors for {} texts",
@@ -302,29 +332,78 @@ impl Pass<'_> {
         Ok(found)
     }
 
-    fn embed_with_main(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
-        let embedder = self
-            .dependencies
+    fn main_embedder(&self) -> anyhow::Result<&dyn Embedder> {
+        self.dependencies
             .embedder
             .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("No embedder is attached"))?;
-        self.embed(embedder, texts)
+            .ok_or_else(|| anyhow::anyhow!("No embedder is attached"))
     }
 
-    /// The passages of the library nearest to each text, nearest first.
-    pub(super) fn library_near(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<Near>>> {
-        let vectors = self.embed_with_main(texts)?;
-        let near = self
+    fn embed_with_main(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+        self.embed(self.main_embedder()?, texts)
+    }
+
+    /// The extracts of the library nearest to each text, nearest first: of the
+    /// passages nearest to it, the sentences that are. A whole passage says
+    /// much besides what the text is about. No two share a sentence.
+    pub(super) fn library_extracts(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<Near>>> {
+        let embedder = self.main_embedder()?;
+        let wanted = self.embed_as(Embedded::Query, embedder, texts)?;
+        let passages = self
             .dependencies
             .library
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("No library is attached"))?
-            .nearest(&vectors)?;
+            .nearest(&wanted, PASSAGES)?;
         anyhow::ensure!(
-            near.len() == texts.len(),
+            passages.len() == texts.len(),
             "The library did not answer for every sentence"
         );
-        Ok(near)
+        wanted
+            .iter()
+            .zip(passages)
+            .map(|(wanted, passages)| {
+                let parts: Vec<(&Near, [String; 2])> = passages
+                    .iter()
+                    .flat_map(|near| extracts(&near.text).into_iter().map(move |part| (near, part)))
+                    .collect();
+                let read: Vec<String> = parts
+                    .iter()
+                    .map(|(_, part)| part.join(" ").trim().to_string())
+                    .collect();
+                let vectors =
+                    self.embed(embedder, &read.iter().map(String::as_str).collect::<Vec<_>>())?;
+                let mut ranked: Vec<(f64, usize)> = vectors
+                    .iter()
+                    .map(|vector| embedding::cosine(wanted, vector))
+                    .zip(0..)
+                    .collect();
+                ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+                let mut taken: Vec<usize> = Vec::new();
+                let mut near = Vec::new();
+                for (similarity, i) in ranked {
+                    let (from, part) = &parts[i];
+                    let said = |other: &usize| {
+                        let other = &parts[*other].1;
+                        part.iter().any(|s| !s.is_empty() && other.contains(s))
+                    };
+                    if taken.iter().any(said) {
+                        continue;
+                    }
+                    taken.push(i);
+                    near.push(Near {
+                        similarity: similarity as f32,
+                        text: read[i].clone(),
+                        path: from.path.clone(),
+                        page: from.page,
+                    });
+                    if near.len() == EXTRACTS {
+                        break;
+                    }
+                }
+                Ok(near)
+            })
+            .collect()
     }
 
     /// The log-probability of every token of the draft, placed in it. Read in

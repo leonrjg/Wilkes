@@ -5,9 +5,10 @@ import { eventsOfSentence } from "../lib/lovm/analysis";
 import { BADGES, DISMISS_REASONS, TIERS, detailOf, findingOf, isAboutWords } from "../lib/lovm/labels";
 import { errorMessage } from "../lib/lovm/session";
 import type { LovmAssistant } from "../hooks/useLovm";
+import { useViewerStore } from "../stores/useViewerStore";
 import { useGenerationStream, type GenerationStreamPhase } from "../hooks/useGenerationStream";
 import { api } from "../services";
-import { BadgePill, LOVM_BUTTON, LOVM_FIELD, LOVM_HEADING, LOVM_PRIMARY, Passage } from "./LovmShared";
+import { BadgePill, LOVM_BUTTON, LOVM_FIELD, LOVM_HEADING, LOVM_LINK, LOVM_PRIMARY, Passage } from "./LovmShared";
 import { fileName } from "./DocumentEntryRow";
 import { PaneError } from "./PaneError";
 
@@ -72,9 +73,54 @@ function Evidence({ event, signals }: { event: ReaderEvent; signals: ReadonlyMap
   );
 }
 
+/** What a page of the library says, and where. */
+export function PageQuote({ page, canOpen }: {
+  page: DecisionPage;
+  /** Whether the page can be shown beside what this is in. */
+  canOpen: boolean;
+}) {
+  const name = fileName(page.path);
+  const at = page.page === null ? "" : `, page ${page.page}`;
+  // A long name is cut, and never the page.
+  const where = (
+    <span className="flex min-w-0">
+      <span className="truncate">{name}</span>
+      <span className="shrink-0 whitespace-pre">{at}</span>
+    </span>
+  );
+  return (
+    <figure className="space-y-1 rounded-md border border-[var(--border-main)] bg-[var(--bg-card)] p-2.5 text-[11px]">
+      <blockquote className="selectable line-clamp-6 border-l-2 border-[var(--border-strong)] pl-2.5 leading-relaxed text-[var(--text-muted)]">
+        {page.text}
+      </blockquote>
+      <figcaption title={page.path} className="text-[10px] font-medium text-[var(--text-dim)]">
+        {canOpen
+          ? (
+            <button
+              type="button"
+              aria-label={`Open ${name}${at}`}
+              onClick={() => useViewerStore.getState().openMatch({
+                path: page.path,
+                origin: page.page === null ? { TextFile: { line: 0, col: 0 } } : { PdfPage: { page: page.page, bbox: null } },
+              })}
+              className={`block max-w-full text-left ${LOVM_LINK}`}
+            >
+              {where}
+            </button>
+          )
+          : where}
+      </figcaption>
+    </figure>
+  );
+}
+
 /** How a decision was answered, question by question, and the library page it
  *  was made with. */
-export function Answers({ answered, page }: { answered: AnsweredQuestion[]; page: DecisionPage | null }) {
+export function Answers({ answered, page, canOpen = false }: {
+  answered: AnsweredQuestion[];
+  page: DecisionPage | null;
+  canOpen?: boolean;
+}) {
   return (
     <div className="space-y-2.5 text-[11px] text-[var(--text-dim)]">
       <ul className="space-y-2">
@@ -94,16 +140,7 @@ export function Answers({ answered, page }: { answered: AnsweredQuestion[]; page
           );
         })}
       </ul>
-      {page && (
-        <figure className="space-y-1 rounded-md border border-[var(--border-main)] bg-[var(--bg-card)] p-2.5">
-          <blockquote className="selectable line-clamp-6 border-l-2 border-[var(--border-strong)] pl-2.5 leading-relaxed text-[var(--text-muted)]">
-            {page.text}
-          </blockquote>
-          <figcaption title={page.path} className="text-[10px] font-medium text-[var(--text-dim)]">
-            {fileName(page.path)}{page.page !== null && `, page ${page.page}`}
-          </figcaption>
-        </figure>
-      )}
+      {page && <PageQuote page={page} canOpen={canOpen} />}
     </div>
   );
 }
@@ -145,14 +182,14 @@ export function Finding({ assistant, event, signals, leading = false }: {
       {!leading && (
         <p className="text-xs font-medium leading-snug text-[var(--text-main)]">
           {finding}
-          {event.tentative && <span className="font-normal text-[var(--text-dim)]"> · tentative</span>}
+          {event.tentative && !event.decision?.note && <span className="font-normal text-[var(--text-dim)]"> · tentative</span>}
         </p>
       )}
       {detail && <p className="text-xs leading-snug text-[var(--text-muted)] [overflow-wrap:anywhere]">{detail}</p>}
       {event.related && <Passage assistant={assistant} span={event.related} />}
-      {event.decision && <Answers answered={event.decision.answered} page={event.decision.page} />}
+      {event.decision && <Answers answered={event.decision.answered} page={event.decision.page} canOpen />}
       {/* How a decision was answered is above, so only words are left to add. */}
-      {(canWrite || !event.decision) && (
+      {(event.decision ? canWrite && !event.decision.note : true) && (
         <button
           type="button"
           aria-expanded={open}

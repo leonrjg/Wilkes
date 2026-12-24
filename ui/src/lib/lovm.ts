@@ -108,7 +108,7 @@ export interface LovmSettings {
 // They mirror `crates/core/src/lovm/decisions.rs`.
 
 /** What a decision is made about, one at a time. */
-export type DecisionAbout = "sentence" | "paragraph" | "draft" | "outline" | "term" | "library";
+export type DecisionAbout = "sentence" | "paragraph" | "draft" | "outline" | "term" | "library" | "correction";
 
 export interface DecisionAnswer {
   name: string;
@@ -129,6 +129,8 @@ export interface Decision {
   /** What a mark it makes is called. */
   name: string;
   about: DecisionAbout;
+  /** What it finds is noted beside the text, and is no mark. */
+  note: boolean;
   enabled: boolean;
   /** One or two. A mark takes an answer that marks to each. */
   questions: DecisionQuestion[];
@@ -146,7 +148,7 @@ export interface AnsweredQuestion {
   chances: [string, number][];
 }
 
-/** A page of the library a sentence was put beside. */
+/** What a page of the library says that a sentence was put beside. */
 export interface DecisionPage {
   path: string;
   page: number | null;
@@ -245,7 +247,7 @@ export interface ReaderEvent {
   /** The term, the note, the top alternatives: what the kind alone cannot say. */
   detail: string | null;
   /** For `decided`: which decision, and how it was answered. */
-  decision: { id: string; title: string; answered: AnsweredQuestion[]; page: DecisionPage | null } | null;
+  decision: { id: string; title: string; note: boolean; answered: AnsweredQuestion[]; page: DecisionPage | null } | null;
 }
 
 export interface SentenceUnit {

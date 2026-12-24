@@ -12,6 +12,7 @@ import { api } from "../services";
 import { useEditorStore } from "../stores/useEditorStore";
 import { useReaderStore } from "../stores/useReaderStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
+import { useViewerStore } from "../stores/useViewerStore";
 import { analysisOf, signalOf } from "../test/lovm";
 import DocumentEditor from "./DocumentEditor";
 
@@ -297,8 +298,9 @@ describe("the draft reader in the document editor", () => {
   it("shows how a decision was answered, with the page it was made with, and dismisses that one", async () => {
     await mount({ generation: false });
     await analyse(analysisOf(TEXT, SENTENCES, { 1: { badge: "decision", kind: "decided", tentative: true, event: { decision: {
-      id: "library",
+      id: "against",
       title: "At odds with your library",
+      note: false,
       answered: [{ ask: "What does this page do to the claim?", chances: [["Supports", 0.08], ["Contradicts", 0.84], ["Unrelated", 0.08]] }],
       page: { path: "/library/frost.pdf", page: 190, text: "It is the other way round." },
     } } } }));
@@ -309,8 +311,32 @@ describe("the draft reader in the document editor", () => {
     expect(screen.queryByRole("button", { name: "Why: At odds with your library" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss…" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "I meant it" })));
-    expect(mocked.lovmDismiss).toHaveBeenCalledWith(PATH, 1, "decision", "library", "I meant it");
+    expect(mocked.lovmDismiss).toHaveBeenCalledWith(PATH, 1, "decision", "against", "I meant it");
     expect(badges()).toEqual([]);
+  });
+
+  it("lists what the library covers without marking it, and opens the page", async () => {
+    const openMatch = vi.spyOn(useViewerStore.getState(), "openMatch").mockImplementation(() => {});
+    const { view } = await mount({ generation: true });
+    const noted = analysisOf(TEXT, SENTENCES, { 1: { badge: "decision", kind: "decided", tentative: true, event: { decision: {
+      id: "reference",
+      title: "Your library covers this",
+      note: true,
+      answered: [{ ask: "What does this page do to the claim?", chances: [["Supports", 0.8], ["Unrelated", 0.2]] }],
+      page: { path: "/library/frost.pdf", page: 190, text: "The more tests you perform." },
+    } } } });
+    await analyse({ ...noted, verdicts: [] });
+    expect(badges()).toEqual([]);
+    openPanel();
+    const notes = within(screen.getByRole("region", { name: "Notes" }));
+    expect(notes.getByText("The more tests you perform.")).toBeInTheDocument();
+    await act(async () => fireEvent.click(notes.getByRole("button", { name: /^Your library covers this/ })));
+    expect(view().state.selection.main.head).toBe(TEXT.indexOf("Two"));
+    fireEvent.click(notes.getByRole("button", { name: "Open frost.pdf, page 190" }));
+    expect(openMatch).toHaveBeenCalledWith({ path: "/library/frost.pdf", origin: { PdfPage: { page: 190, bbox: null } } });
+    fireEvent.click(screen.getByRole("button", { name: "Notes (1)" }));
+    expect(screen.queryByText("The more tests you perform.")).not.toBeInTheDocument();
+    openMatch.mockRestore();
   });
 
   it("lists the marks in order and opens the one at the caret where it stands", async () => {

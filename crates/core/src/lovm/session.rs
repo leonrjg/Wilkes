@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use super::decisions::{self, About, Decided, Decision};
+use super::decisions::{self, Decided, Decision};
 use super::events::{changes, failure, raise, Calibrations, Results};
 use super::segment::{Document, IdSource};
 use super::signals::{
@@ -499,11 +499,12 @@ pub fn run(
             }
         }
     }
-    // Those that read a page for every sentence take longest, so they come last.
+    // Those that read the library for every sentence take longest, so they come
+    // last.
     let (slow, quick): (Vec<_>, Vec<_>) = in_use
         .into_iter()
         .filter(|_| cadence == Cadence::Idle)
-        .partition(|decision| decision.about == About::Library);
+        .partition(|decision| decision.about.reads_library());
     for decision in quick.into_iter().chain(slow) {
         if cancel.is_cancelled() {
             return;
