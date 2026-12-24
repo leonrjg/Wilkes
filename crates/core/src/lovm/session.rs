@@ -16,14 +16,14 @@ use super::decisions::{self, About, Decided, Decision};
 use super::events::{changes, failure, raise, Calibrations, Results};
 use super::segment::{Document, IdSource};
 use super::signals::{
-    registry, signal, summaries_at, Cache, Dependencies, Pass, Scored, Unit, PREDICTABLE,
+    registry, signal, Cache, Dependencies, Pass, Scored, Unit, PREDICTABLE,
 };
 use super::types::{
     Analysis, Badge, Brief, Cadence, Draft, DraftComparison, Expected, Lens, LensAvailability,
-    LensSpan, Lenses, ReaderEvent, ReaderState, SavedDismissal, SignalFailure, Span, Verdict,
+    LensSpan, Lenses, ReaderEvent, SavedDismissal, SignalFailure, Span, Verdict,
     VerdictChange,
 };
-use super::verdicts::{line, state_at, verdicts, Dismissals};
+use super::verdicts::{line, verdicts, Dismissals};
 use super::windows::budget_characters;
 use crate::read::{is_cancelled, ReaderOperation};
 
@@ -49,8 +49,6 @@ pub enum Finding {
     /// The decisions now in use: what is held of any other is out of date.
     InUse(Vec<Decision>),
     Decided(Decision, Vec<Decided>),
-    /// Reader-inferred one-sentence takeaways by paragraph index.
-    Summaries(Vec<(usize, String)>),
 }
 
 pub struct Session {
@@ -63,8 +61,6 @@ pub struct Session {
     dismissals: Dismissals,
     results: Results,
     decided: Vec<(Decision, Vec<Decided>)>,
-    /// Reader-inferred takeaway at each paragraph's end, keyed by paragraph id.
-    summaries: HashMap<u64, String>,
     expected: Option<Expected>,
     failures: HashMap<String, SignalFailure>,
     running: BTreeSet<Cadence>,
@@ -93,7 +89,6 @@ impl Session {
             dismissals,
             results: Results::new(),
             decided: Vec::new(),
-            summaries: HashMap::new(),
             expected: None,
             failures: HashMap::new(),
             running: BTreeSet::new(),
@@ -141,17 +136,6 @@ impl Session {
                 })
                 .collect();
         }
-        // A running summary up to paragraph `i` depends on every paragraph
-        // before it, so keep only the unchanged leading prefix.
-        let unchanged_prefix = self
-            .document
-            .paragraphs
-            .iter()
-            .zip(&document.paragraphs)
-            .take_while(|(before, after)| before.id == after.id && before.key == after.key)
-            .map(|(_, after)| after.id)
-            .collect::<std::collections::HashSet<_>>();
-        self.summaries.retain(|id, _| unchanged_prefix.contains(id));
         self.revision = revision;
         self.cursor = cursor.min(document.len());
         self.document = Arc::new(document);
@@ -247,13 +231,6 @@ impl Session {
                 self.decided.retain(|(held, _)| held.id != decision.id);
                 self.decided.push((decision, decided));
             }
-            Finding::Summaries(items) => {
-                for (index, summary) in items {
-                    if let Some(paragraph) = self.document.paragraphs.get(index) {
-                        self.summaries.insert(paragraph.id, summary);
-                    }
-                }
-            }
         }
         true
     }
@@ -262,18 +239,6 @@ impl Session {
     /// has been over this version of it.
     fn complete(&self) -> bool {
         self.running.is_empty() && self.document.paragraphs.len() >= 3
-    }
-
-    /// The takeaways by paragraph index.
-    fn summaries(&self) -> HashMap<usize, String> {
-        self.document
-            .paragraphs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, paragraph)| {
-                Some((index, self.summaries.get(&paragraph.id)?.clone()))
-            })
-            .collect()
     }
 
     /// Real continuous signal profiles over the draft, keyed by profile id.
@@ -322,14 +287,7 @@ impl Session {
         dependencies: &Dependencies,
     ) -> Analysis {
         let events = self.events(calibrations);
-        let summaries = self.summaries();
         let (established, revised, withdrawn) = changes(&self.sent, &events);
-        let states = self
-            .document
-            .paragraphs
-            .iter()
-            .filter_map(|p| state_at(&self.document, &summaries, p.span.end))
-            .collect();
         let mut failures: Vec<SignalFailure> = self.failures.values().cloned().collect();
         failures.sort_by(|a, b| a.signal.cmp(&b.signal));
         let analysis = Analysis {
@@ -338,15 +296,8 @@ impl Session {
             paragraphs: self.document.paragraph_units(),
             sentences: self.document.sentence_units(),
             verdicts: verdicts(&self.document, &events, &self.dismissals),
-            states,
             line: line(&self.document, &events),
             profiles: self.profiles(),
-            inferred_thesis: self
-                .document
-                .paragraphs
-                .last()
-                .and_then(|p| self.summaries.get(&p.id))
-                .cloned(),
             expected: self.expected.clone(),
             established,
             revised,
@@ -358,11 +309,6 @@ impl Session {
         };
         self.sent = events;
         analysis
-    }
-
-    /// What the reader holds at any position, not only at a paragraph's end.
-    pub fn state_at(&self, position: usize) -> Option<ReaderState> {
-        state_at(&self.document, &self.summaries(), position)
     }
 
     /// A lens that shows what a signal measured. `None` while the reading that
@@ -571,38 +517,6 @@ pub fn run(
                     signal: failure_id(&decision),
                     message: format!("{error:#}"),
                 }));
-            }
-        }
-    }
-    // Reader-inferred takeaways: whole-draft takeaway on pause (one fast call),
-    // and paragraph-by-paragraph evolution on idle (reusing the cached end).
-    if matches!(cadence, Cadence::Pause | Cadence::Idle)
-        && !cancel.is_cancelled()
-        && dependencies
-            .reader
-            .as_deref()
-            .is_some_and(|r| r.supports(ReaderOperation::TokenLogprobs))
-        && !snapshot.document.paragraphs.is_empty()
-    {
-        let targets: Vec<usize> = match cadence {
-            Cadence::Pause => vec![snapshot.document.paragraphs.len() - 1],
-            Cadence::Idle => (0..snapshot.document.paragraphs.len()).collect(),
-            Cadence::Keystroke => Vec::new(),
-        };
-        match summaries_at(&pass, &targets) {
-            Ok(items) => {
-                let pairs: Vec<(usize, String)> = targets
-                    .into_iter()
-                    .zip(items)
-                    .filter_map(|(i, text)| text.map(|t| (i, t)))
-                    .collect();
-                if !pairs.is_empty() {
-                    found(Finding::Summaries(pairs));
-                }
-            }
-            Err(error) if is_cancelled(&error) => return,
-            Err(error) => {
-                tracing::warn!("LOVM reader summary failed: {error:#}");
             }
         }
     }
@@ -973,49 +887,21 @@ mod tests {
     }
 
     #[test]
-    fn summaries_and_signal_profiles_surface_in_analysis_and_drop_past_an_edit() {
+    fn a_surprising_sentence_stands_above_a_predictable_one() {
         let mut session = session();
-        let none = Calibrations::new();
-        let deps = Dependencies::default();
-        assert!(session.commit(
-            0,
-            Finding::Summaries(vec![
-                (0, "Ferries pause in winter.".into()),
-                (1, "Libraries stay open on Sundays.".into()),
-                (2, "Winter schedules shift city routines.".into()),
-            ])
-        ));
         assert!(session.commit(
             0,
             Finding::Scored(
                 PREDICTABLE,
                 vec![
-                    Scored::new(Unit::Sentence(2), -3.0), // surprising
-                    Scored::new(Unit::Sentence(3), -1.0), // predictable
+                    Scored::new(Unit::Sentence(2), -3.0),
+                    Scored::new(Unit::Sentence(3), -1.0),
                 ],
             )
         ));
-        let analysis = session.analysis(&none, &deps);
-        assert_eq!(
-            analysis.inferred_thesis.as_deref(),
-            Some("Winter schedules shift city routines.")
-        );
-        assert_eq!(
-            analysis.states[0].summary.as_deref(),
-            Some("Ferries pause in winter.")
-        );
+        let analysis = session.analysis(&Calibrations::new(), &Dependencies::default());
         let surprise = &analysis.profiles["surprise"];
         assert_eq!(surprise.len(), analysis.sentences.len());
         assert!(surprise[2].value > 0.3 && surprise[3].value < -0.3);
-
-        // Editing paragraph 1 keeps paragraph 0's summary and drops paragraphs 1 and 2.
-        assert!(session.edit(&TEXT.replace("Sundays", "Mondays"), 0, 1));
-        let after = session.analysis(&none, &deps);
-        assert_eq!(
-            after.states[0].summary.as_deref(),
-            Some("Ferries pause in winter.")
-        );
-        assert_eq!(after.states[1].summary, None);
-        assert_eq!(after.inferred_thesis, None);
     }
 }

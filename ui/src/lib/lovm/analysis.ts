@@ -4,7 +4,6 @@ import type {
   DraftComparison,
   LensSpan,
   ReaderEvent,
-  ReaderState,
   SentenceUnit,
   TextSpan,
   Verdict,
@@ -51,9 +50,6 @@ function relocate(analysis: Analysis, mapSpan: SpanMap, mapPosition: (position: 
     sentences,
     events,
     verdicts: analysis.verdicts.filter((verdict) => sentenceIds.has(verdict.sentence)),
-    states: analysis.states
-      .filter((state) => paragraphIds.has(state.paragraph))
-      .map((state) => ({ ...state, position: mapPosition(state.position) })),
     line: analysis.line.filter((point) => sentenceIds.has(point.sentence)),
     profiles,
     expected: analysis.expected && { ...analysis.expected, position: mapPosition(analysis.expected.position) },
@@ -85,10 +81,6 @@ export const fromWire = {
   analysis(analysis: Analysis, doc: Text): EditorAnalysis {
     const index = new CodePointIndex(doc.toString());
     return relocate(analysis, spanFromWire(index), (position) => index.toUtf16(position));
-  },
-  state(state: ReaderState, doc: Text): ReaderState {
-    const index = new CodePointIndex(doc.toString());
-    return { ...state, position: index.toUtf16(state.position) };
   },
   lens(spans: LensSpan[], doc: Text): LensSpan[] {
     const toEditor = spanFromWire(new CodePointIndex(doc.toString()));

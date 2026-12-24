@@ -4,7 +4,6 @@ import type { LovmAssistant, LovmPanelTab } from "../hooks/useLovm";
 import LovmBrief from "./LovmBrief";
 import LovmDrafts from "./LovmDrafts";
 import LovmMarks from "./LovmMarks";
-import LovmReaderState from "./LovmReaderState";
 import { PaneError } from "./PaneError";
 
 const TABS: { tab: LovmPanelTab; label: string; title: string }[] = [
@@ -127,7 +126,6 @@ export default function LovmPanel({ assistant, readOnly }: { assistant: LovmAssi
           : <p className="text-[var(--text-dim)]">Opening…</p>)}
         {panel === "versions" && <LovmDrafts assistant={assistant} />}
       </div>
-      {panel === "marks" && snapshot.analysis && <LovmReaderState assistant={assistant} />}
     </aside>
   );
 }

@@ -7,7 +7,7 @@ use super::super::segment::{content_key, Document};
 use super::super::types::{Cadence, EventKind, SignalUnit, Span};
 use super::super::wording::{self, fill, Choice};
 use super::{
-    cosine, Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS, PREDICTABLE,
+    Need, Pass, Scored, Signal, Source, Trial, Unit, ALWAYS, PREDICTABLE,
 };
 use crate::generate::tasks::draft_review::rival_thesis;
 use crate::read::{ContinuationItem, ReaderOperation, TokenLogprob};
@@ -71,8 +71,6 @@ pub(super) const SIGNALS: &[Signal] = &[
         trial: Trial::Labelled(LabelledSet::ThesisStatements),
         compute: thesis_jump,
     },
-    // Two ways of putting "this paragraph leads away from the thesis" to a
-    // reader. Which of them works is for validation to say, reader by reader.
     Signal {
         id: "thesis.drop.rivals",
         claim: "After this paragraph other theses on the subject gain on this one",
@@ -84,18 +82,6 @@ pub(super) const SIGNALS: &[Signal] = &[
         floor: 0.0,
         trial: Trial::Planted(&[Plant::Unrelated, Plant::Tangent]),
         compute: dropped_against_rivals,
-    },
-    Signal {
-        id: "thesis.drop.summary",
-        claim: "After this paragraph the reader sums the piece up further from the thesis",
-        unit: SignalUnit::Paragraph,
-        cadence: Cadence::Idle,
-        needs: &[READS, Need::Embedder, Need::Thesis],
-        source: Source::Continuations,
-        event: Some(EventKind::ThesisDrift),
-        floor: 0.0,
-        trial: Trial::Planted(&[Plant::Unrelated, Plant::Tangent]),
-        compute: dropped_in_summary,
     },
 ];
 
@@ -381,78 +367,6 @@ fn dropped_against_rivals(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
         .collect())
 }
 
-/// Tokens of a summary. One that goes on is cut there.
-const SUMMARY_TOKENS: usize = 32;
-
-/// The piece up to the end of each requested paragraph index, in one line of
-/// the reader's own. `None` where it would rather end the text.
-pub fn summaries_at(pass: &Pass<'_>, paragraphs: &[usize]) -> anyhow::Result<Vec<Option<String>>> {
-    if paragraphs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let reader = pass.reader()?;
-    let model = reader.identity().id();
-    let contexts = paragraphs
-        .iter()
-        .map(|&index| {
-            let p = &pass.document.paragraphs[index];
-            Ok(fill(
-                wording::SUMMARY,
-                &[("text", &text_to(pass, p.span.end)?)],
-            ))
-        })
-        .collect::<anyhow::Result<Vec<String>>>()?;
-    let keys: Vec<String> = contexts
-        .iter()
-        .map(|context| format!("summary:{model}:{}", content_key(context)))
-        .collect();
-    pass.texts(&keys, |missing| {
-        let contexts = missing.iter().map(|&i| contexts[i].clone()).collect();
-        let found = reader.expectations(contexts, SUMMARY_TOKENS, pass.cancel)?;
-        Ok(found
-            .into_iter()
-            .map(|expected| {
-                expected
-                    .map(|expected| expected.text.trim().to_string())
-                    .filter(|text| !text.is_empty())
-            })
-            .collect())
-    })
-}
-
-/// The piece up to the end of each paragraph in one line of the reader's own.
-fn summaries(pass: &Pass<'_>) -> anyhow::Result<Vec<Option<String>>> {
-    let all: Vec<usize> = (0..pass.document.paragraphs.len()).collect();
-    summaries_at(pass, &all)
-}
-
-/// How much further from the thesis the reader's own summary is after each
-/// paragraph than before it. The first has nothing before it to compare with.
-fn dropped_in_summary(pass: &Pass<'_>) -> anyhow::Result<Vec<Scored>> {
-    let summaries = summaries(pass)?;
-    let mut texts = vec![pass.brief.thesis.trim()];
-    texts.extend(summaries.iter().flatten().map(String::as_str));
-    let vectors = pass.embed_with_main(&texts)?;
-    let mut near = vectors[1..]
-        .iter()
-        .map(|vector| cosine(vector, &vectors[0]));
-    let levels: Vec<Option<f64>> = summaries
-        .iter()
-        .map(|summary| summary.as_ref().and_then(|_| near.next()))
-        .collect();
-    Ok(levels
-        .windows(2)
-        .enumerate()
-        .filter_map(|(i, pair)| {
-            let scored = Scored::new(Unit::Paragraph(i + 1), pair[0]? - pair[1]?);
-            Some(match &summaries[i + 1] {
-                Some(text) => scored.detail(text.clone()),
-                None => scored,
-            })
-        })
-        .collect())
-}
-
 #[cfg(all(test, feature = "test-utils"))]
 mod thesis_tests {
     use std::collections::HashSet;
@@ -464,14 +378,12 @@ mod thesis_tests {
     use super::super::super::types::Brief;
     use super::super::{Cache, Dependencies};
     use super::*;
-    use crate::embed::{Embedder, EmbeddingSpaceIdentity};
     use crate::generate::mock::MockGenerator;
     use crate::models::progress::ProgressTx;
     use crate::read::{
-        ExpectedText, ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity,
+        ReadOperation, ReadResult, Reader, ReaderEngine, ReaderIdentity,
         ReaderReport, ScoredContinuation,
     };
-    use crate::types::EmbeddingEngine;
 
     fn words(text: &str) -> HashSet<String> {
         text.split(|c: char| !c.is_alphanumeric())
@@ -485,7 +397,7 @@ mod thesis_tests {
         context.rsplit("\n\n").nth(1).unwrap_or("")
     }
 
-    /// Finds likely what the last paragraph said, and sums up by repeating it.
+    /// Finds likely what the last paragraph said.
     /// Keeps how many questions each request put.
     struct Echo(ReaderReport, std::sync::Mutex<Vec<(&'static str, usize)>>);
 
@@ -501,9 +413,6 @@ mod thesis_tests {
                     "continuations",
                     items.iter().map(|item| item.candidates.len()).sum(),
                 )),
-                ReadOperation::Expectations { contexts, .. } => {
-                    Some(("expectations", contexts.len()))
-                }
                 _ => None,
             });
             Ok(match operation {
@@ -525,18 +434,6 @@ mod thesis_tests {
                         })
                         .collect(),
                 },
-                ReadOperation::Expectations { contexts, .. } => ReadResult::Expectations {
-                    items: contexts
-                        .iter()
-                        .map(|context| {
-                            Some(ExpectedText {
-                                text: format!(" {}", latest(context)),
-                                logprob: -1.0,
-                                tokens: 4,
-                            })
-                        })
-                        .collect(),
-                },
                 other => anyhow::bail!("not asked of an echo: {other:?}"),
             })
         }
@@ -548,38 +445,6 @@ mod thesis_tests {
         }
         fn identity(&self) -> ReaderIdentity {
             ReaderIdentity::of(ReaderEngine::Mlx, "echo", &self.0)
-        }
-    }
-
-    /// One dimension for each word of the thesis, and one for all others.
-    struct OnThesis;
-
-    impl Embedder for OnThesis {
-        fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
-            Ok(texts
-                .iter()
-                .map(|text| {
-                    let mut left = words(text);
-                    let mut vector: Vec<f32> = ["trams", "pay", "for", "themselves"]
-                        .iter()
-                        .map(|word| f32::from(u8::from(left.remove(*word))))
-                        .collect();
-                    vector.push(left.len() as f32);
-                    vector
-                })
-                .collect())
-        }
-        fn model_id(&self) -> &str {
-            "thesis"
-        }
-        fn dimension(&self) -> usize {
-            5
-        }
-        fn engine(&self) -> EmbeddingEngine {
-            EmbeddingEngine::Candle
-        }
-        fn embedding_space_identity(&self) -> EmbeddingSpaceIdentity {
-            EmbeddingSpaceIdentity::for_test(EmbeddingEngine::Candle, "thesis", 5)
         }
     }
 
@@ -729,7 +594,7 @@ mod thesis_tests {
     }
 
     #[test]
-    fn every_way_of_losing_the_thesis_points_at_the_stray_paragraph() {
+    fn losing_the_thesis_to_its_rivals_points_at_the_stray_paragraph() {
         let generator = Arc::new(MockGenerator::scripted([
             "Buses cost less.",
             "Roads matter more.",
@@ -738,7 +603,6 @@ mod thesis_tests {
         let reader = echo();
         let dependencies = Dependencies {
             reader: Some(reader.clone()),
-            embedder: Some(Arc::new(OnThesis)),
             generator: Some(generator.clone()),
             ..Dependencies::default()
         };
@@ -761,43 +625,28 @@ mod thesis_tests {
             cancel: &cancel,
             reading: None,
         };
-        let variants: Vec<&Signal> = SIGNALS
-            .iter()
-            .filter(|s| s.id.starts_with("thesis.drop."))
-            .collect();
-        assert_eq!(variants.len(), 2);
+        let signal = super::super::signal("thesis.drop.rivals").unwrap();
+        assert!(signal.applies(&dependencies, &brief));
         for _ in 0..2 {
-            for signal in &variants {
-                assert!(signal.applies(&dependencies, &brief), "{}", signal.id);
-                let scores = (signal.compute)(&pass).unwrap();
-                let worst = scores
-                    .iter()
-                    .max_by(|a, b| a.score.total_cmp(&b.score))
-                    .unwrap();
-                assert_eq!(worst.unit, Unit::Paragraph(2), "{}: {scores:?}", signal.id);
-                assert!(worst.score > signal.floor, "{}", signal.id);
-                let back = scores
-                    .iter()
-                    .find(|s| s.unit == Unit::Paragraph(3))
-                    .unwrap();
-                assert!(back.score < 0.0, "{}", signal.id);
-            }
+            let scores = (signal.compute)(&pass).unwrap();
+            let worst = scores
+                .iter()
+                .max_by(|a, b| a.score.total_cmp(&b.score))
+                .unwrap();
+            assert_eq!(worst.unit, Unit::Paragraph(2), "{scores:?}");
+            assert!(worst.score > signal.floor);
+            let back = scores
+                .iter()
+                .find(|s| s.unit == Unit::Paragraph(3))
+                .unwrap();
+            assert!(back.score < 0.0);
         }
         // The rivals are stated once, however often the draft is read.
         assert_eq!(generator.requests().len(), RIVALS);
-        // The summaries in one request, and the thesis beside its rivals.
-        let asked = reader.1.lock().unwrap();
-        let of = |kind| {
-            asked
-                .iter()
-                .filter(move |(k, _)| *k == kind)
-                .map(|(_, count)| *count)
-        };
-        assert_eq!(of("expectations").collect::<Vec<_>>(), [4]);
         // Five boundaries with all four candidates.
         assert_eq!(
-            of("continuations").collect::<Vec<_>>(),
-            [5 * (1 + RIVALS)]
+            *reader.1.lock().unwrap(),
+            [("continuations", 5 * (1 + RIVALS))]
         );
     }
 

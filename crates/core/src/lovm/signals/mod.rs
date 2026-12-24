@@ -29,8 +29,6 @@ use crate::read::verify::Verifier;
 use crate::read::{ReadCancelled, Reader, ReaderOperation, TokenLogprob};
 
 pub use super::types::Source;
-pub use embedding::cosine;
-pub use reading::summaries_at;
 
 /// How expected each sentence is, which also says how surprising.
 pub const PREDICTABLE: &str = "predictability.run";

@@ -8,7 +8,7 @@
 /// Part of what a tier is measured on. Bump it with any change below, and every
 /// configuration is validated again. Taking a reference set away lowers the sum
 /// this is part of, so bump it past what that set counted for as well.
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 16;
 
 /// Two continuations of one frame. The measure is the probability of `first`
 /// against `second`.
@@ -21,10 +21,6 @@ pub struct Choice {
 
 /// Ahead of the thesis, for how well the reader could have stated it.
 pub const THESIS: &str = "{text}\n\nThe point of this piece is that";
-
-/// Ahead of the reader's own summary, which is whatever it goes on with to the
-/// end of the line.
-pub const SUMMARY: &str = "{text}\n\nIn one sentence, the point of this piece is that";
 
 /// Whether a paragraph break follows a sentence end rather than continuing on.
 pub const PARAGRAPH_BREAK: Choice = Choice {

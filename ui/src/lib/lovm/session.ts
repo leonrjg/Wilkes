@@ -8,7 +8,6 @@ import type {
   DraftComparison,
   Lens,
   LensSpan,
-  ReaderState,
   TextSpan,
 } from "../lovm";
 import { editedSentences, fromWire, mapSpan, throughEdit, type EditorAnalysis } from "./analysis";
@@ -16,7 +15,7 @@ import { CodePointIndex } from "./offsets";
 
 type SessionApi = Pick<
   SearchApi,
-  | "lovmOpen" | "lovmEdit" | "lovmClose" | "lovmRunIdle" | "lovmLens" | "lovmStateAt"
+  | "lovmOpen" | "lovmEdit" | "lovmClose" | "lovmRunIdle" | "lovmLens"
   | "lovmSetBrief" | "lovmDismiss" | "lovmRestore"
   | "lovmSaveDraft" | "lovmDeleteDraft" | "lovmCompareDraft" | "onLovmAnalysis"
 >;
@@ -357,18 +356,6 @@ export class LovmSession {
         this.lensRunning = false;
         if (!this.closed && (this.lensStale || this.snapshot!.lens !== lens)) this.refreshLens();
       });
-  }
-
-  /** What the reader holds at an editor position of the current text. Null if
-   *  the text was edited away from under the question. */
-  async stateAt(position: number): Promise<ReaderState | null> {
-    const { revision } = this.snapshot!;
-    return this.measure(
-      (index) => this.snapshot!.revision === revision
-        ? this.api.lovmStateAt(this.path, index.toCodePoint(position))
-        : Promise.resolve(null),
-      (state, doc) => state && fromWire.state(state, doc),
-    );
   }
 
   runIdle(): Promise<void> {

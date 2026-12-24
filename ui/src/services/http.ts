@@ -103,7 +103,6 @@ import type {
   LovmStatus,
   OpenedSession,
   ReaderCatalogue,
-  ReaderState,
   SignalReport,
   TriedDecision,
   ValidationProgress,
@@ -1104,11 +1103,6 @@ export class HttpSearchApi implements SearchApi {
   async lovmLens(path: string, lens: Lens): Promise<LensSpan[] | null> {
     const res = await this.lovm("lens", { path, lens });
     return res.json() as Promise<LensSpan[] | null>;
-  }
-
-  async lovmStateAt(path: string, offset: number): Promise<ReaderState> {
-    const res = await this.lovm("state_at", { path, offset });
-    return res.json() as Promise<ReaderState>;
   }
 
   async lovmSetBrief(path: string, brief: Brief): Promise<void> {

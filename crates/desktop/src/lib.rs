@@ -703,7 +703,6 @@ pub fn run() {
             lovm_close,
             lovm_run_idle,
             lovm_lens,
-            lovm_state_at,
             lovm_set_brief,
             lovm_dismiss,
             lovm_restore,

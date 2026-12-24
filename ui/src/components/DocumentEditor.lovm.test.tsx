@@ -32,7 +32,6 @@ vi.mock("../services", () => ({
     lovmClose: vi.fn(),
     lovmRunIdle: vi.fn(),
     lovmLens: vi.fn(),
-    lovmStateAt: vi.fn(),
     lovmSetBrief: vi.fn(),
     lovmDismiss: vi.fn(),
     lovmRestore: vi.fn(),
@@ -127,9 +126,6 @@ describe("the draft reader in the document editor", () => {
     } satisfies OpenedSession);
     mocked.lovmSignals.mockResolvedValue({
       configuration: "c", reference_version: 1, current: true, signals: [signalOf()],
-    });
-    mocked.lovmStateAt.mockResolvedValue({
-      paragraph: 0, position: 0, summary: "Ferries stop.",
     });
   });
 
@@ -239,17 +235,6 @@ describe("the draft reader in the document editor", () => {
     await clickBadge(1);
     await act(async () => fireEvent.click(within(panel()).getByRole("button", { name: /^Why: / })));
     expect(mocked.lovmExplain).not.toHaveBeenCalled();
-  });
-
-  it("says what the reader holds at the caret only once asked", async () => {
-    const { view } = await mount();
-    await analyse(analysisOf(TEXT, SENTENCES, FLAGS));
-    await caretTo(view(), "Two");
-    openPanel();
-    expect(mocked.lovmStateAt).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "What the reader holds at the caret" }));
-    await waitFor(() => expect(panel()).toHaveTextContent("What the reader thinks your point isFerries stop."));
-    expect(mocked.lovmStateAt).toHaveBeenCalledWith(PATH, Array.from("😀 One thing. ").length);
   });
 
   it("applies a rewrite only when it is accepted, and then shows the new grade", async () => {
@@ -575,18 +560,10 @@ describe("the draft reader in the document editor", () => {
     error.mockRestore();
   });
 
-  it("shows the reader's inferred takeaway and document-level note/outline findings", async () => {
+  it("shows what was found about the brief as a whole", async () => {
     await mount();
     const end = Array.from(TEXT).length;
     await analyse(analysisOf(TEXT, SENTENCES, {}, {
-      inferred_thesis: "Winter schedules stop the ferry and keep libraries open.",
-      states: [
-        {
-          paragraph: 0,
-          position: end,
-          summary: "Winter schedules stop the ferry.",
-        },
-      ],
       events: [
         {
           id: "unused_note:d:abc",
@@ -605,8 +582,6 @@ describe("the draft reader in the document editor", () => {
       ],
     }));
     openPanel("Marks");
-    const takeaway = screen.getByRole("region", { name: "Reader's takeaway" });
-    expect(takeaway).toHaveTextContent("Winter schedules stop the ferry and keep libraries open.");
     const notes = screen.getByRole("region", { name: "Brief and notes" });
     expect(notes).toHaveTextContent("A note is not used");
     expect(notes).toHaveTextContent("Port authority timetable from 2024.");

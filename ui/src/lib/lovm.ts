@@ -281,14 +281,6 @@ export interface Verdict {
   dismissed: Dismissal | null;
 }
 
-/** What the reader holds at the end of a paragraph. */
-export interface ReaderState {
-  paragraph: number;
-  position: number;
-  /** What the reader thinks the point of the piece is by here, in one line. */
-  summary?: string | null;
-}
-
 export interface LinePoint {
   sentence: number;
   /** -1 (lost) to 1 (following and interested). */
@@ -309,12 +301,9 @@ export interface Analysis {
   sentences: SentenceUnit[];
   events: ReaderEvent[];
   verdicts: Verdict[];
-  states: ReaderState[];
   line: LinePoint[];
   /** Real continuous signal profiles over the draft, keyed by profile id. */
   profiles?: Record<string, LinePoint[]>;
-  /** The reader's inferred one-sentence takeaway of the whole draft. */
-  inferred_thesis?: string | null;
   expected: Expected | null;
   /** Event ids, against the analysis sent before this one. */
   established: string[];

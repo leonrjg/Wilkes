@@ -289,16 +289,6 @@ pub struct Verdict {
     pub dismissed: Option<Dismissal>,
 }
 
-/// What the reader holds at the end of a paragraph.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ReaderState {
-    pub paragraph: u64,
-    pub position: usize,
-    /// What the reader thinks the point of the piece is by here, in one line.
-    #[serde(default)]
-    pub summary: Option<String>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LinePoint {
     pub sentence: u64,
@@ -327,15 +317,11 @@ pub struct Analysis {
     pub sentences: Vec<SentenceUnit>,
     pub events: Vec<ReaderEvent>,
     pub verdicts: Vec<Verdict>,
-    pub states: Vec<ReaderState>,
     pub line: Vec<LinePoint>,
     /// Real continuous signal profiles over the draft, keyed by profile id
     /// (`"surprise"`). Values lie in -1 to 1.
     #[serde(default)]
     pub profiles: BTreeMap<String, Vec<LinePoint>>,
-    /// The reader's inferred one-sentence takeaway of the whole draft.
-    #[serde(default)]
-    pub inferred_thesis: Option<String>,
     pub expected: Option<Expected>,
     /// Event ids, against the analysis sent before this one.
     pub established: Vec<String>,

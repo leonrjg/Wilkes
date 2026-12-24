@@ -30,7 +30,6 @@ describe("LovmSession", () => {
     lovmClose: vi.fn(),
     lovmRunIdle: vi.fn(),
     lovmLens: vi.fn(),
-    lovmStateAt: vi.fn(),
     lovmSetBrief: vi.fn(),
     lovmDismiss: vi.fn(),
     lovmRestore: vi.fn(),
@@ -265,17 +264,6 @@ describe("LovmSession", () => {
     expect(session.getSnapshot()).toMatchObject({ lens: null, error: expect.stringContaining("needs attention") });
     expect(api.lovmLens).toHaveBeenCalledOnce();
     error.mockRestore();
-  });
-
-  it("asks what the reader holds in code points and answers in editor positions", async () => {
-    session.attach(doc, 0);
-    await flush();
-    api.lovmStateAt.mockResolvedValue({
-      paragraph: 0, position: 12, summary: "One.",
-    });
-    const state = await session.stateAt(13);
-    expect(api.lovmStateAt).toHaveBeenCalledWith(PATH, 12);
-    expect(state!.position).toBe(13);
   });
 
   it("hides a dismissed badge at once, and shows a restored one", async () => {

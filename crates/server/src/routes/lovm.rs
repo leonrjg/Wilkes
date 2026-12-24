@@ -128,10 +128,6 @@ pub(crate) enum LovmCommand {
         path: String,
         lens: Lens,
     },
-    StateAt {
-        path: String,
-        offset: usize,
-    },
     SetBrief {
         path: String,
         brief: Brief,
@@ -234,9 +230,6 @@ pub(crate) async fn lovm_handler(
         }
         LovmCommand::RunIdle { path } => done(ctx.lovm_run_idle(draft(&path)?)),
         LovmCommand::Lens { path, lens } => reply(ctx.lovm_lens(draft(&path)?, lens).await),
-        LovmCommand::StateAt { path, offset } => {
-            reply(ctx.lovm_state_at(draft(&path)?, offset).await)
-        }
         LovmCommand::SetBrief { path, brief } => done(ctx.lovm_set_brief(draft(&path)?, brief)),
         LovmCommand::Dismiss {
             path,

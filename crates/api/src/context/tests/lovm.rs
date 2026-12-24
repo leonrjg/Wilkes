@@ -146,7 +146,6 @@ async fn a_draft_is_read_as_it_is_typed_and_an_old_edit_does_not_come_back() {
 
     // Overtaken on its way here.
     ctx.lovm_edit(path.clone(), "Old.".into(), 4, 1).unwrap();
-    assert_eq!(ctx.lovm_state_at(path.clone(), 5).await.unwrap().position, 5);
     ctx.lovm_close(&path);
     assert!(ctx.lovm_run_idle(path).is_err());
     assert!(analyses(&events).iter().all(|a| a.revision != 1));

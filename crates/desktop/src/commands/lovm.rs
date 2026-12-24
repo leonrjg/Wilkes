@@ -4,7 +4,7 @@ use wilkes_api::context::{AppContext, TriedDecision};
 use wilkes_core::lovm::decisions::{Decision, ListedDecision};
 use wilkes_core::lovm::types::{
     Badge, Brief, Draft, DraftComparison, Lens, LensSpan, LovmStatus,
-    OpenedSession, ReaderState, SignalReport,
+    OpenedSession, SignalReport,
 };
 use wilkes_core::read::ReaderCatalogue;
 
@@ -88,15 +88,6 @@ pub(crate) async fn lovm_lens(
     window: tauri::Window,
 ) -> Result<Option<Vec<LensSpan>>, String> {
     window_context(&window).lovm_lens(path, lens).await
-}
-
-#[tauri::command]
-pub(crate) async fn lovm_state_at(
-    path: PathBuf,
-    offset: usize,
-    window: tauri::Window,
-) -> Result<ReaderState, String> {
-    window_context(&window).lovm_state_at(path, offset).await
 }
 
 #[tauri::command]

@@ -135,75 +135,6 @@ function Unmarked({ assistant, signals, onRestore }: {
   );
 }
 
-/** What the reader thinks the piece is about, beside the writer's own thesis,
- *  with the paragraph-by-paragraph evolution folded underneath. */
-function ReaderTakeaway({ assistant }: { assistant: LovmAssistant }) {
-  const { analysis, brief } = assistant.snapshot;
-  const [showOutline, setShowOutline] = useState(false);
-  if (!analysis) return null;
-  const takeaway = analysis.inferred_thesis?.trim() || null;
-  const paragraphs = new Map(analysis.paragraphs.map((p, index) => [p.id, { span: p.span, index }]));
-  const outline = analysis.states
-    .filter((state): state is typeof state & { summary: string } => Boolean(state.summary?.trim()))
-    .map((state) => ({
-      paragraph: state.paragraph,
-      index: paragraphs.get(state.paragraph)?.index ?? 0,
-      span: paragraphs.get(state.paragraph)?.span ?? null,
-      summary: state.summary.trim(),
-    }));
-  if (!takeaway && outline.length === 0) return null;
-  const stated = brief?.thesis.trim() || null;
-
-  return (
-    <section
-      aria-label="Reader's takeaway"
-      className="space-y-2 rounded-lg border border-[var(--border-main)] bg-[var(--bg-app)] p-3"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className={LOVM_HEADING}>Reader&apos;s takeaway</h3>
-        {!stated && brief && (
-          <button type="button" onClick={() => assistant.openPanel("brief")} className={`text-[10px] font-medium ${LOVM_LINK}`}>
-            Add thesis →
-          </button>
-        )}
-      </div>
-      {takeaway && <p className="text-xs leading-relaxed text-[var(--text-main)]">{takeaway}</p>}
-      {stated && (
-        <div className="rounded-md bg-[var(--bg-card)] px-2.5 py-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
-          <span className="font-medium text-[var(--text-dim)]">Your thesis: </span>
-          {stated}
-        </div>
-      )}
-      {outline.length > 1 && (
-        <div className="border-t border-[var(--border-main)] pt-1.5">
-          <Fold
-            label={`Paragraph by paragraph (${outline.length})`}
-            open={showOutline}
-            onToggle={() => setShowOutline((open) => !open)}
-          />
-          {showOutline && (
-            <ol className="mt-1.5 space-y-1 border-l-2 border-[var(--border-main)] pl-2.5 text-[11px]">
-              {outline.map((entry) => (
-                <li key={entry.paragraph}>
-                  <button
-                    type="button"
-                    disabled={!entry.span}
-                    onClick={() => entry.span && assistant.goTo(entry.span)}
-                    className="w-full rounded px-1.5 py-1 text-left leading-snug text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]"
-                  >
-                    <span className="mr-1.5 font-mono text-[10px] text-[var(--text-dim)]">¶{entry.index + 1}</span>
-                    {entry.summary}
-                  </button>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
 /** The marks in the order of the text, the one at the caret opened where it
  *  stands. Where the writer is in the list is where the caret is, so moving in
  *  the text moves it too. */
@@ -261,7 +192,6 @@ export default function LovmMarks({ assistant, signals, readOnly }: {
 
   return (
     <div className="space-y-3">
-      <ReaderTakeaway assistant={assistant} />
       <Regraded assistant={assistant} />
       {verdicts.length === 0 && docEvents.length === 0 && <NoMarks assistant={assistant} hidden={hidden} />}
       {docEvents.length > 0 && (

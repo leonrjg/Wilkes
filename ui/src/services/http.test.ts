@@ -773,7 +773,6 @@ describe("HttpSearchApi", () => {
     ["close", (api) => api.lovmClose("/a.md"), { path: "/a.md" }, false],
     ["run_idle", (api) => api.lovmRunIdle("/a.md"), { path: "/a.md" }, false],
     ["lens", (api) => api.lovmLens("/a.md", { kind: "predictability" }), { path: "/a.md", lens: { kind: "predictability" } }, true],
-    ["state_at", (api) => api.lovmStateAt("/a.md", 4), { path: "/a.md", offset: 4 }, true],
     ["set_brief", (api) => api.lovmSetBrief("/a.md", BRIEF), { path: "/a.md", brief: BRIEF }, false],
     ["dismiss", (api) => api.lovmDismiss("/a.md", 5, "filler", null, "Meant"), { path: "/a.md", sentence: 5, badge: "filler", decision: null, reason: "Meant" }, false],
     ["restore", (api) => api.lovmRestore("/a.md", 5, "decision", "mine"), { path: "/a.md", sentence: 5, badge: "decision", decision: "mine" }, false],

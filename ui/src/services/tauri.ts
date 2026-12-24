@@ -122,7 +122,6 @@ import type {
   LovmStatus,
   OpenedSession,
   ReaderCatalogue,
-  ReaderState,
   SignalReport,
   TriedDecision,
   ValidationProgress,
@@ -860,10 +859,6 @@ export class TauriSearchApi implements SearchApi {
 
   async lovmLens(path: string, lens: Lens): Promise<LensSpan[] | null> {
     return invoke<LensSpan[] | null>("lovm_lens", { path, lens });
-  }
-
-  async lovmStateAt(path: string, offset: number): Promise<ReaderState> {
-    return invoke<ReaderState>("lovm_state_at", { path, offset });
   }
 
   async lovmSetBrief(path: string, brief: Brief): Promise<void> {

@@ -104,7 +104,6 @@ import type {
   LovmStatus,
   OpenedSession,
   ReaderCatalogue,
-  ReaderState,
   SignalReport,
   TriedDecision,
   ValidationProgress,
@@ -702,7 +701,6 @@ export interface SearchApi {
   lovmRunIdle(path: string): Promise<void>;
   /** Null while the reading the lens shows is still to come. */
   lovmLens(path: string, lens: Lens): Promise<LensSpan[] | null>;
-  lovmStateAt(path: string, offset: number): Promise<ReaderState>;
   lovmSetBrief(path: string, brief: Brief): Promise<void>;
   /** `decision` is the one a "decision" badge was given for. */
   lovmDismiss(path: string, sentence: number, badge: Badge, decision: string | null, reason: string): Promise<void>;

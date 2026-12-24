@@ -23,7 +23,7 @@ The 20 signals that need nothing but a reader were run on six real texts: a lett
 
 As with the tones in [addendum 5](lovm-addendum-5.md), a high grade on texts written or planted for the purpose was no sign of use.
 
-`thesis.drop.rivals` and `thesis.drop.summary` also need a generator or an embedder, were not part of this, and stay. So do the embedder's own signals.
+`thesis.drop.rivals`, which also needs a generator, was not part of this and stays. So do the embedder's own signals.
 
 ## 2. The first word
 
@@ -38,9 +38,13 @@ The cut-off is the same for every reader. A larger one foresees more and will ti
 ## 4. What went with them
 
 - **Marks**: Sets up, Pays off, Dangling, Unprepared, Against thesis, Early break, Wrong link, Missing link and Great. Off-thesis is now only for endings; drift and a rough transition together are a Tangent. Dismissals of the marks that are gone are dropped, and a saved version that has one shows none in its place.
-- **What the reader holds**: open promises, unclear references, the audience the text reads as written for, and how well the thesis could be stated. The takeaway stays.
+- **What the reader holds**: open promises, unclear references, the audience the text reads as written for, how well the thesis could be stated, and the takeaway, see 5. Nothing is left of it, so the panel for it at the caret went too.
 - **The line**: its Preparation and Stance profiles, and the share the thesis and unclear references had in it.
 - **The reader**: the entropy of each prediction, which only `predictability.confident_miss` read.
 - **Reference sets**: references, audiences, relations and stance, the enumerations of the essays, and the truncated enumeration and split paragraph planters.
 
 A measurement with a reader and an embedder, and no generator, now takes 192 texts instead of 716. The signals have to be measured again.
+
+## 5. The takeaway
+
+The one-line takeaway, of the whole draft and after each paragraph, was what the reader wrote on with after "In one sentence, the point of this piece is that". A base model of 2B parameters does not sum up: for the letter it wrote "I'm not paranoid. I'm not a paranoid, I'm a rationalist. I'm not", and for the second thesis excerpt that agentic AI "is not a conventional statistical test". It is gone, and with it `thesis.drop.summary`, which compared these lines with the thesis and never found the planted paragraph.

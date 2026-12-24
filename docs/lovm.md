@@ -9,13 +9,13 @@ Later measurements and the changes they bring are in [addendum 1](lovm-addendum-
 ## 1. How it fits together
 
 ```
-signals  ->  events  ->  verdicts and reader state  ->  editor surfaces
+signals  ->  events  ->  verdicts and the line  ->  editor surfaces
 ```
 
 - **Signal**: one measurement from one source, over tokens, sentences, paragraphs or the whole document.
 - **Event**: something that happened at a span ("a paragraph break is missing", "this word was unexpected"), with the signals that support it.
 - **Verdict**: the badge a sentence gets, derived from its events.
-- **Reader state**: what the reader holds at a position: their one-line takeaway so far.
+- **Line**: how the reader is doing at each sentence, from its events and those before it.
 
 Signal sources are the model roles: the existing `Embedder` and `Generator`, a second embedder slot for style (3.11), and a new `Reader` (3.1).
 
@@ -105,7 +105,7 @@ One per open document. It owns:
 - **Scheduling** in three cadences:
   - *keystroke*: extend the reader's prefix; token log-probabilities and the expected continuation;
   - *pause*: embedding and continuation signals for changed units and the units that depend on them;
-  - *idle or on request*: the takeaway paragraph by paragraph, decisions, explanations.
+  - *idle or on request*: rival theses, decisions, explanations.
 - **Cancellation**: an edit cancels work it has made stale.
 - **Normalisation**: each score is expressed as a rank within the document and relative to the writer baseline.
 - **Windows** for documents longer than the reader can hold. The window size comes from memory per token, measured for the installed reader at install.
@@ -114,11 +114,11 @@ One per open document. It owns:
 
 It emits events as they are established, revised or withdrawn.
 
-### 3.8 Events, verdicts and reader state
+### 3.8 Events, verdicts and the line
 
 - **Events** are typed and anchored to span ids. Each carries its supporting signals with their tiers, a strength, and whether it is provisional (later text can still resolve it). Agreement between independent sources raises strength.
 - **Verdicts** map a sentence's events to one badge (section 5); the remaining events are available in its explanation.
-- **Reader state** is computed at paragraph ends, and at any position on request. The line across the piece is a weighted combination of its components, with the weights defined in one place.
+- **The line** across the piece moves with each event by its weight and goes back towards the middle after it. The weights are defined in one place.
 
 ### 3.9 Explanations
 
@@ -142,7 +142,7 @@ Above the text, one row: the number of marks and the way to the next and the pre
 
 In the panel:
 
-- **Marks**: every mark in the order of the text, by kind if wanted, each led by what happened to the reader and at which words. The one at the caret is open where it stands in the list: its sentence, why (in words, with the evidence and how many sources agree), a rewrite to accept or not, which is then graded again, and dismissing it with a reason, kept with the document. Below them are the dismissed ones, the checks that failed, and what the reader holds at the caret.
+- **Marks**: every mark in the order of the text, by kind if wanted, each led by what happened to the reader and at which words. The one at the caret is open where it stands in the list: its sentence, why (in words, with the evidence and how many sources agree), a rewrite to accept or not, which is then graded again, and dismissing it with a reason, kept with the document. Below them are the dismissed ones and the checks that failed.
 - **Brief**: the brief editor, which keeps what is typed and says what each field is used for. Thesis and source notes are read by signals; the audience, the outline and the terms to explain are put to the decision model, see [addendum 4](lovm-addendum-4.md).
 - **Versions**: badges that appeared, cleared or changed between a saved version and the text as it is.
 
@@ -189,7 +189,7 @@ First-pass results are from `Qwen3.5-2B-Base` and three embedding models on smal
 
 ## 6. Implementation tasks
 
-Grouped by milestone, in build order. Each milestone leaves something usable; tasks within one are listed in dependency order. This is the list as it was planned: what M5, M6 and M7 say of hidden states, dictionaries, attention and attribution was built and has been removed, see [addendum 5](lovm-addendum-5.md), as have the promise, reference, audience, removal and thesis likelihood signals, see [addendum 6](lovm-addendum-6.md).
+Grouped by milestone, in build order. Each milestone leaves something usable; tasks within one are listed in dependency order. This is the list as it was planned: what M5, M6 and M7 say of hidden states, dictionaries, attention and attribution was built and has been removed, see [addendum 5](lovm-addendum-5.md), as have the reader state and the promise, reference, audience, removal and thesis likelihood signals, see [addendum 6](lovm-addendum-6.md).
 
 ### M1. Reader role
 

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::segment::Document;
 use super::types::{
-    Badge, Dismissal, EventKind, LinePoint, ReaderEvent, ReaderState, Verdict,
+    Badge, Dismissal, EventKind, LinePoint, ReaderEvent, Verdict,
 };
 
 /// Dismissed badges by sentence id, badge and, for one given for a decision,
@@ -169,24 +169,6 @@ pub fn verdicts(
     verdicts
 }
 
-/// What the reader holds at `position`. `summaries` is their one-line takeaway
-/// up to each paragraph's end, by paragraph index.
-pub fn state_at(
-    document: &Document,
-    summaries: &HashMap<usize, String>,
-    position: usize,
-) -> Option<ReaderState> {
-    let index = document
-        .paragraphs
-        .partition_point(|p| p.span.start <= position)
-        .checked_sub(1)?;
-    Some(ReaderState {
-        paragraph: document.paragraphs[index].id,
-        position,
-        summary: summaries.get(&index).cloned(),
-    })
-}
-
 /// What moves the line, and by how much. The one place its weights are set.
 pub mod line_weights {
     use super::EventKind;
@@ -298,17 +280,6 @@ mod tests {
         assert_eq!(found[0].badge, Badge::Stumble);
         assert_eq!(found[0].events, [events[1].id.clone(), events[0].id.clone()]);
         assert_eq!(found[0].dismissed.as_ref().unwrap().reason, "a name");
-    }
-
-    #[test]
-    fn the_reader_holds_what_the_paragraph_at_the_place_left_them_with() {
-        let document = document();
-        let summaries = HashMap::from([(0, "Ferries stop.".to_string())]);
-        let at = |position| state_at(&document, &summaries, position).unwrap();
-        let early = at(document.sentences[1].span.end);
-        assert_eq!(early.summary.as_deref(), Some("Ferries stop."));
-        let late = at(document.len());
-        assert_eq!((late.paragraph, late.summary), (document.paragraphs[2].id, None));
     }
 
     #[test]

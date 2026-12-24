@@ -18,7 +18,7 @@ use wilkes_core::lovm::signals::{
 };
 use wilkes_core::lovm::types::{
     Analysis, Badge, Brief, Cadence, Draft, DraftComparison, EventKind, Lens,
-    LensSpan, LovmStatus, OpenedSession, ReaderEvent, ReaderState, SignalReport, Span,
+    LensSpan, LovmStatus, OpenedSession, ReaderEvent, SignalReport, Span,
     ValidationPhase, ValidationProgress,
 };
 use wilkes_core::lovm::validation::{
@@ -474,12 +474,6 @@ impl AppContext {
         check_lens(&lens, &dependencies).map_err(|e| format!("{e:#}"))?;
         let shown = draft.session.lock().lens(&lens);
         shown.map_err(|e| format!("{e:#}"))
-    }
-
-    pub async fn lovm_state_at(&self, path: PathBuf, offset: usize) -> Result<ReaderState, String> {
-        let draft = self.open_draft(&path)?;
-        let state = draft.session.lock().state_at(offset);
-        state.ok_or_else(|| "There is nothing to have read before this position".to_string())
     }
 
     pub fn lovm_set_brief(self: &Arc<Self>, path: PathBuf, brief: Brief) -> Result<(), String> {

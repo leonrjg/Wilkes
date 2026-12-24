@@ -10,7 +10,8 @@
 
 ### Removed
 
-- Sixteen of LOVM's signals, which were wrong, silent or no better than chance on real texts, and the marks that rested on them: Sets up, Pays off, Dangling, Unprepared, Against thesis, Early break, Wrong link, Missing link and Great. The reader's state keeps only the takeaway. Drafts kept with those marks still open.
+- Sixteen of LOVM's signals, which were wrong, silent or no better than chance on real texts, and the marks that rested on them: Sets up, Pays off, Dangling, Unprepared, Against thesis, Early break, Wrong link, Missing link and Great. Drafts kept with those marks still open.
+- LOVM's "Reader's takeaway" and "What the reader holds at the caret". The takeaway was often nonsense.
 
 ## 1.0.10 - 2026-12-22
 
