@@ -26,15 +26,26 @@ futures-util = { path = "vendor/futures-util" }
 # `cargo test --workspace`, `just check` and `just server-dev`.
 #
 # It stays a debug profile: assertions and overflow checks are on.
+#
+# What is set in this table is what a *dependency* gets; our own crates are
+# named under `[profile.dev.package]` below. It is that way round, and not our
+# settings here with a `[profile.dev.package."*"]` for the rest, because of
+# what else "*" matches: proc macros, build scripts and the crates only they
+# use. Cargo ranks "*" above `build-override`, so that form compiled all of
+# them at opt-level 3 — over a quarter of a cold build's compile time, spent
+# optimizing code that runs for a moment while building. A named package still
+# ranks above `build-override`, and `build-override` above this table, which is
+# the one order in which all three can be said.
 [profile.dev]
-opt-level = 1
-# Our own crates keep file:line in panic backtraces; line tables cost a
-# fraction of what full DWARF does.
-debug = "line-tables-only"
-# ...and Cargo's macOS default for that debug info is `unpacked`, which leaves
-# the DWARF sitting in the per-codegen-unit object files. rustc must then keep
-# those objects alive for the debugger, and neither rustc nor Cargo ever deletes
-# the set a previous build wrote: every edit mints a fresh `*.rcgu.o` family in
+# Dependencies are compiled once and then cached, so optimizing them is paid
+# for on the first build and never again. Their debug info is the bulk of
+# target/debug and is of no use to us.
+opt-level = 3
+debug = false
+# Cargo's macOS default for debug info is `unpacked`, which leaves the DWARF
+# sitting in the per-codegen-unit object files. rustc must then keep those
+# objects alive for the debugger, and neither rustc nor Cargo ever deletes the
+# set a previous build wrote: every edit mints a fresh `*.rcgu.o` family in
 # target/debug/deps and the old one stays there for good. That, not the size of
 # any single artifact, is what makes this directory grow without bound.
 # `packed` hands the objects to dsymutil, which consolidates the DWARF into a
@@ -43,19 +54,29 @@ split-debuginfo = "packed"
 debug-assertions = true
 overflow-checks = true
 
-# Dependencies are compiled once and then cached, so optimizing them is paid
-# for on the first build and never again. Their debug info is the bulk of
-# target/debug and is of no use to us.
-[profile.dev.package."*"]
-opt-level = 3
-debug = false
+# Proc macros, build scripts and what they are built from: compiled as fast as
+# they can be. This is Cargo's own default for them, written out because the
+# table above would otherwise read as covering them too.
+[profile.dev.build-override]
+opt-level = 0
 
+[profile.dev.package]
+# Our own crates: lightly optimized, and with file:line in panic backtraces —
+# line tables cost a fraction of what full DWARF does. Every workspace member
+# is listed, and a crate added to the workspace has to be added here: one that
+# is missing is compiled as a dependency, fully optimized on every edit and
+# with no line numbers.
+wilkes-core = { opt-level = 1, debug = "line-tables-only" }
+wilkes-api = { opt-level = 1, debug = "line-tables-only" }
+wilkes-agent = { opt-level = 1, debug = "line-tables-only" }
+wilkes-desktop = { opt-level = 1, debug = "line-tables-only" }
+wilkes-server = { opt-level = 1, debug = "line-tables-only" }
+wilkes-rust-worker = { opt-level = 1, debug = "line-tables-only" }
 # mupdf-sys compiles bundled C code with /MDd (debug CRT) at opt-level 0,
 # but ort-sys ships pre-built ONNX Runtime objects compiled with /MD (release CRT).
 # MSVC refuses to link these together (_ITERATOR_DEBUG_LEVEL mismatch).
 # Raising opt-level for mupdf-sys makes the cc crate switch to /MD in all profiles.
-# Kept as its own entry rather than left to the glob above: the Windows link
+# Kept as its own entry rather than left to the table above: the Windows link
 # depends on this being >= 1, and that must not silently ride on an unrelated
 # blanket setting someone may later tune down.
-[profile.dev.package.mupdf-sys]
-opt-level = 2
+mupdf-sys = { opt-level = 2 }
