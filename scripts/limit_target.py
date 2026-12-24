@@ -33,19 +33,25 @@ that is busy is skipped, and said to be.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import os
 import shutil
 import sys
 import time
 from pathlib import Path
 
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import msvcrt
+else:
+    import fcntl
+
 LIMIT_GB = 20
 
 # The part of the limit that incremental caches are owed.
 CACHE_SHARE = 0.25
 
-# Cargo takes an exclusive flock on this file for the length of a build.
+# Cargo locks this file exclusively for the length of a build: with flock, and
+# on Windows with LockFileEx over the whole of it.
 BUILD_LOCK = ".cargo-lock"
 INCREMENTAL = "incremental"
 
@@ -61,14 +67,33 @@ def disk_usage(root: Path) -> int:
                 if entry.is_dir(follow_symlinks=False):
                     stack.append(entry.path)
                     continue
-                stat = entry.stat(follow_symlinks=False)
+                stat = file_stat(entry)
                 if stat.st_nlink > 1:
                     inode = (stat.st_dev, stat.st_ino)
                     if inode in seen:
                         continue
                     seen.add(inode)
-                total += stat.st_blocks * 512
+                total += allocated(stat)
     return total
+
+
+def file_stat(entry: os.DirEntry) -> os.stat_result:
+    """`entry`'s stat, with the link count and the identity a hard link is known by.
+
+    A directory listing carries those everywhere but on Windows, which leaves
+    all three zero there: every file would look like the only name for its
+    contents, and what Cargo hard-links between deps/, the profile directory
+    and the caches would be counted once per name. So there each file is asked
+    about by name.
+    """
+    if WINDOWS:
+        return os.stat(entry.path, follow_symlinks=False)
+    return entry.stat(follow_symlinks=False)
+
+
+def allocated(stat: os.stat_result) -> int:
+    """Bytes the file takes on disk. Windows reports no block count, so there it is the file's length."""
+    return stat.st_size if WINDOWS else stat.st_blocks * 512
 
 
 def profile_dirs(target: Path) -> list[Path]:
@@ -83,11 +108,26 @@ def try_lock(profile: Path) -> int | None:
     """Take Cargo's build lock on `profile` without waiting; None if a build holds it."""
     fd = os.open(profile / BUILD_LOCK, os.O_RDWR)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if WINDOWS:
+            # The first byte: any part of the file collides with Cargo's lock
+            # over all of it, and holds a build off in turn.
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    # What each refusal looks like: EWOULDBLOCK from flock, EACCES from Windows.
+    except (PermissionError if WINDOWS else BlockingIOError):
         os.close(fd)
         return None
     return fd
+
+
+def release(fd: int) -> None:
+    """Give back a lock `try_lock` took."""
+    if WINDOWS:
+        # Closing the file would release it too, but Windows does not say when.
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    os.close(fd)
 
 
 def incremental_caches(profile: Path) -> list[Path]:
@@ -174,7 +214,7 @@ def limit(target: Path, limit_bytes: int, dry_run: bool) -> bool:
             total = disk_usage(target)
 
     for fd in locks.values():
-        os.close(fd)
+        release(fd)
 
     if total > limit_bytes:
         print(f"{target}: still {gb(total)} after evicting everything no running build holds",

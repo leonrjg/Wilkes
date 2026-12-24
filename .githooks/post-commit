@@ -4,4 +4,12 @@
 # every session passes through -- whoever ran the builds, and however.
 #
 # Switched on by the first build in a clone: see crates/core/build.rs.
-exec python3 "$(git rev-parse --show-toplevel)/scripts/limit_target.py"
+#
+# Python is `python3` everywhere but on Windows, where that name is the
+# Microsoft Store's stub and the installer's own name for it is the `py`
+# launcher.
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) set -- py -3 ;;
+    *) set -- python3 ;;
+esac
+exec "$@" "$(git rev-parse --show-toplevel)/scripts/limit_target.py"
