@@ -62,6 +62,22 @@ pub(crate) async fn reading_order_handler(
     Ok(Json(order))
 }
 
+/// Confined as [`reading_order_handler`] is.
+pub(crate) async fn document_clusters_handler(
+    State(state): State<Arc<AppState>>,
+    Json(mut query): Json<DocumentClustersQuery>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorBody>)> {
+    let (ctx, uploads_dir) = state.workspace_snapshot();
+    query.root = crate::http::state::confined_root_for_search(
+        &query.root.to_string_lossy(),
+        &uploads_dir,
+        &TokioServerFs,
+    )
+    .await?;
+    let clusters = ctx.cluster_documents(query).await.map_err(server_err)?;
+    Ok(Json(clusters))
+}
+
 /// A citation graph is read from the workspace's library roots; a named root
 /// is confined like any other search root.
 pub(crate) async fn confine_citation_graph_query(

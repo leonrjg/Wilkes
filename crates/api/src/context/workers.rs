@@ -29,11 +29,13 @@ impl AppContext {
         self.cancel_text_index_upkeep();
         self.shut_down_feeds();
         self.cancel_all_completions();
-        self.cancel_lovm_work();
+        self.cancel_reading_work();
         self.cancel_embed().await;
         self.await_winddown().await;
-        if let Some(task) = self.cluster_label_task.lock().take() {
-            task.abort();
+        for running in [&self.cluster_label_task, &self.document_clusters.labelling] {
+            if let Some(task) = running.lock().take() {
+                task.abort();
+            }
         }
         for (_, operation) in self.topic_operations.lock().drain() {
             operation.cancel_flag.store(true, Ordering::Relaxed);

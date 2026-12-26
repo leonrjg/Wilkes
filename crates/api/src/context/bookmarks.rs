@@ -330,7 +330,20 @@ impl AppContext {
 
         // Labels are asynchronous: decode is ~370ms each, so labelling inline
         // would add seconds to a call that is otherwise pure compute.
-        self.attach_cluster_labels(&mut clusters, &prepared).await;
+        let inputs: std::collections::HashMap<&str, &str> = prepared
+            .iter()
+            .map(|(id, input, _)| (id.as_str(), input.as_str()))
+            .collect();
+        let named = clusters
+            .iter()
+            .map(|cluster| (cluster.cluster_key.clone(), label_inputs(cluster, &inputs)))
+            .collect();
+        let labels = self
+            .label_clusters(&self.cluster_label_task, "bookmark-cluster-labelled", named)
+            .await;
+        for cluster in &mut clusters {
+            cluster.label = labels.get(&cluster.cluster_key).cloned();
+        }
 
         let clustered_unassigned = clustered
             .unclustered_indices
@@ -349,33 +362,36 @@ impl AppContext {
             unclustered_bookmark_ids,
         })
     }
-    /// Fill in cached labels, then kick off a background run for the misses.
-    /// Returns immediately; late labels arrive as `bookmark-cluster-labelled`
-    /// events, patched by `cluster_key`.
-    pub(super) async fn attach_cluster_labels(
+    /// The cached labels of `clusters`, each a cluster key with the texts of its
+    /// members, and a background run for the ones without. Returns immediately;
+    /// late labels arrive as `event`, patched by `cluster_key`. `running` holds
+    /// the run, one for each kind of cluster.
+    pub(super) async fn label_clusters(
         self: &Arc<Self>,
-        clusters: &mut [BookmarkCluster],
-        prepared: &[(String, String, String)],
-    ) {
+        running: &PLMutex<Option<JoinHandle<()>>>,
+        event: &'static str,
+        clusters: Vec<(String, Vec<String>)>,
+    ) -> HashMap<String, String> {
+        let mut labels = HashMap::new();
         // A newer run supersedes the previous one outright: its results are for
         // a partition that is no longer displayed.
-        if let Some(previous) = self.cluster_label_task.lock().take() {
+        if let Some(previous) = running.lock().take() {
             previous.abort();
         }
         if clusters.is_empty() {
-            return;
+            return labels;
         }
 
         let Some(generator) = self.generator.lock().clone() else {
-            return;
+            return labels;
         };
         let settings = self.generation_settings().await;
         if !settings.enabled {
-            return;
+            return labels;
         }
         let model_id = generator.model_id().to_string();
 
-        let keys: Vec<String> = clusters.iter().map(|c| c.cluster_key.clone()).collect();
+        let keys: Vec<String> = clusters.iter().map(|(key, _)| key.clone()).collect();
         let cached = match self.research_store() {
             Ok(store) => store
                 .lock()
@@ -387,41 +403,32 @@ impl AppContext {
             Ok(cached) => cached,
             Err(e) => {
                 error!("Could not read cached cluster labels: {e:#}");
-                return;
+                return labels;
             }
         };
 
-        let inputs: std::collections::HashMap<&str, &str> = prepared
-            .iter()
-            .map(|(id, input, _)| (id.as_str(), input.as_str()))
-            .collect();
-
+        let count = clusters.len();
         let mut pending: Vec<(String, Vec<String>)> = Vec::new();
-        for cluster in clusters.iter_mut() {
-            let members = label_inputs(cluster, &inputs);
-            if let Some(label) = cached.get(&cluster.cluster_key) {
+        for (key, members) in clusters {
+            if let Some(label) = cached.get(&key) {
                 let refs: Vec<&str> = members.iter().map(String::as_str).collect();
                 if validate_cluster_label(label, &refs).is_ok() {
-                    cluster.label = Some(label.clone());
+                    labels.insert(key, label.clone());
                     continue;
                 }
-                warn!(
-                    "Ignoring invalid cached cluster label for {}",
-                    cluster.cluster_key
-                );
+                warn!("Ignoring invalid cached cluster label for {key}");
             }
-            pending.push((cluster.cluster_key.clone(), members));
+            pending.push((key, members));
         }
 
         if pending.is_empty() {
-            return;
+            return labels;
         }
-        if clusters.len() > MAX_LABELLED_CLUSTERS {
+        if count > MAX_LABELLED_CLUSTERS {
             info!(
-                "Skipping cluster labelling: {} clusters exceeds the {MAX_LABELLED_CLUSTERS} cap",
-                clusters.len()
+                "Skipping cluster labelling: {count} clusters exceeds the {MAX_LABELLED_CLUSTERS} cap"
             );
-            return;
+            return labels;
         }
 
         let ctx = Arc::clone(self);
@@ -456,6 +463,11 @@ impl AppContext {
                     }
                 };
 
+                let refs: Vec<&str> = members.iter().map(String::as_str).collect();
+                if let Err(e) = validate_cluster_label(&label, &refs) {
+                    warn!("Leaving cluster {key} without a label: {e:#}");
+                    continue;
+                }
                 if let Ok(store) = ctx.research_store() {
                     if let Err(e) = store
                         .lock()
@@ -472,12 +484,13 @@ impl AppContext {
                 }
 
                 ctx.events.emit(
-                    "bookmark-cluster-labelled",
+                    event,
                     serde_json::json!({ "cluster_key": key, "label": label }),
                 );
             }
         });
-        *self.cluster_label_task.lock() = Some(task);
+        *running.lock() = Some(task);
+        labels
     }
 }
 

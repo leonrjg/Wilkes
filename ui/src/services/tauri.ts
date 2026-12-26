@@ -58,6 +58,8 @@ import type {
   PreviewData,
   CitationGraph,
   CitationGraphQuery,
+  DocumentClusters,
+  DocumentClusterSortEvent,
   ReadingOrder,
   ReadingOrderQuery,
   CitationLinks,
@@ -244,6 +246,10 @@ export class TauriSearchApi implements SearchApi {
 
   async readingOrder(query: ReadingOrderQuery): Promise<ReadingOrder> {
     return invoke<ReadingOrder>("reading_order", { query });
+  }
+
+  async documentClusters(query: { root: string }): Promise<DocumentClusters> {
+    return invoke<DocumentClusters>("document_clusters", { query });
   }
 
   async fetchMissingCitations(query: CitationGraphQuery): Promise<number> {
@@ -1157,6 +1163,22 @@ export class TauriSearchApi implements SearchApi {
   ): Promise<() => void> {
     return listen<BookmarkClusterLabelled>("bookmark-cluster-labelled", (e) =>
       handler(e.payload),
+    );
+  }
+
+  async onDocumentClusterLabelled(
+    handler: (event: BookmarkClusterLabelled) => void,
+  ): Promise<() => void> {
+    return listen<BookmarkClusterLabelled>("document-cluster-labelled", (event) =>
+      handler(event.payload),
+    );
+  }
+
+  async onDocumentClustersSort(
+    handler: (event: DocumentClusterSortEvent) => void,
+  ): Promise<() => void> {
+    return listen<DocumentClusterSortEvent>("document-clusters-sort", (event) =>
+      handler(event.payload),
     );
   }
 

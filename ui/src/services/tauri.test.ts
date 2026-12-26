@@ -700,6 +700,8 @@ describe("TauriSearchApi", () => {
     ["reader-progress", "onReaderProgress"],
     ["reader-done", "onReaderDone"],
     ["reader-error", "onReaderError"],
+    ["document-cluster-labelled", "onDocumentClusterLabelled"],
+    ["document-clusters-sort", "onDocumentClustersSort"],
     ["lovm-analysis", "onLovmAnalysis"],
     ["lovm-validation", "onLovmValidation"],
   ] as const)("hears %s", async (event, subscribe) => {

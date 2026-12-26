@@ -137,6 +137,14 @@ pub(crate) async fn reading_order(
 }
 
 #[tauri::command]
+pub(crate) async fn document_clusters(
+    query: wilkes_core::types::DocumentClustersQuery,
+    window: tauri::Window,
+) -> Result<wilkes_core::types::DocumentClusters, String> {
+    window_context(&window).cluster_documents(query).await
+}
+
+#[tauri::command]
 pub(crate) async fn citation_links(
     query: wilkes_core::types::CitationLinksQuery,
     window: tauri::Window,

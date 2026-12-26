@@ -56,7 +56,7 @@ use wilkes_core::types::{
     AddOutcome, BookmarkClustersQuery, ChunkTopicsQuery, CitationGraphQuery, CitationLinksQuery,
     CitationResult, CollectionValidation, DocumentMetadata, DocumentTagUpdate, EmbeddingEngine,
     IntegrationStatus, LiteratureSearchResult, MatchRef, NewBookmark, NewSavedWork,
-    NewSmartCollection, NewTag, ReadingOrderQuery, RelatedDocumentsQuery, SearchLogEntry,
+    DocumentClustersQuery, NewSmartCollection, NewTag, ReadingOrderQuery, RelatedDocumentsQuery, SearchLogEntry,
     SearchQuery, SelectedEmbedder, SmartCollection, Tag, UpdateSmartCollection, UpdateTag,
 };
 #[cfg(test)]
@@ -198,6 +198,7 @@ pub fn api_router(state: Arc<AppState>, token: ApiToken) -> Router {
         .route("/api/related-documents", post(related_documents_handler))
         .route("/api/citation-links", post(citation_links_handler))
         .route("/api/reading-order", post(reading_order_handler))
+        .route("/api/document-clusters", post(document_clusters_handler))
         .route("/api/citation-graph", post(citation_graph_handler))
         .route(
             "/api/citation-graph/fetch-missing",

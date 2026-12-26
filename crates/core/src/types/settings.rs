@@ -511,6 +511,9 @@ pub enum FileSortKey {
     /// The order [`crate::reading_order`] gives the listed folder. Not a
     /// field of a file: the list asks for it.
     ReadingOrder,
+    /// The groups the listed folder's documents form by their stored vectors.
+    /// Asked for by the list, as [`Self::ReadingOrder`] is.
+    Clusters,
 }
 
 /// Optional document-metadata field that can be shown as a column in the file

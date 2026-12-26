@@ -162,6 +162,66 @@ pub struct BookmarkClustersResult {
     pub unclustered_bookmark_ids: Vec<String>,
 }
 
+/// Which folder's documents to cluster.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DocumentClustersQuery {
+    /// A library root or a folder beneath one.
+    pub root: PathBuf,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DocumentCluster {
+    /// Content-derived identity, as [`BookmarkCluster::cluster_key`] is.
+    pub cluster_key: String,
+    pub paths: Vec<PathBuf>,
+    /// The document nearest to all the others.
+    pub representative: PathBuf,
+    pub cohesion: f32,
+    /// As [`BookmarkCluster::label`].
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// Every document of a folder, in the group its stored vectors put it in.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DocumentClusters {
+    pub root: PathBuf,
+    /// Identity of this grouping: what a later [`DocumentClusterSortEvent`]
+    /// says it is about.
+    pub partition: String,
+    /// Largest first. `sort` may hold another order.
+    pub clusters: Vec<DocumentCluster>,
+    /// Indexed, and like no other document of the folder.
+    pub unclustered: Vec<PathBuf>,
+    /// Without a stored vector.
+    pub not_indexed: Vec<PathBuf>,
+    pub sort: DocumentClusterSort,
+}
+
+/// How far the decision model is with putting the clusters in order, the ones
+/// to study first at the front.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DocumentClusterSort {
+    /// No decision model is chosen.
+    Off,
+    /// One is chosen and is not attached yet.
+    Waiting,
+    /// There are more clusters than are compared.
+    TooMany,
+    /// `done` of `total` pairs of clusters are compared.
+    Running { done: usize, total: usize },
+    /// The cluster keys, first to last.
+    Done { order: Vec<String> },
+    Failed { message: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DocumentClusterSortEvent {
+    pub partition: String,
+    pub sort: DocumentClusterSort,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NewBookmark {
     pub path: PathBuf,

@@ -110,11 +110,11 @@ impl WardTree {
         anyhow::ensure!(dimension > 0, "Cannot cluster zero-dimensional embeddings");
         anyhow::ensure!(
             vectors.iter().all(|vector| vector.len() == dimension),
-            "Bookmark embedding dimensions do not match"
+            "Embedding dimensions do not match"
         );
         anyhow::ensure!(
             vectors.iter().flatten().all(|value| value.is_finite()),
-            "Bookmark embeddings contain non-finite values"
+            "Embeddings contain non-finite values"
         );
 
         let mut normalized = Vec::with_capacity(count);

@@ -44,6 +44,8 @@ import type {
   EmbedderCapabilityManifest,
   CitationGraph,
   CitationGraphQuery,
+  DocumentClusters,
+  DocumentClusterSortEvent,
   ReadingOrder,
   ReadingOrderQuery,
   CitationLinks,
@@ -243,6 +245,9 @@ export interface SearchApi {
   citationGraph(query: CitationGraphQuery): Promise<CitationGraph>;
   /** A folder's documents in the order they build on one another. */
   readingOrder(query: ReadingOrderQuery): Promise<ReadingOrder>;
+  /** A folder's documents in groups, by their stored vectors. Labels and the
+   *  order of the clusters can follow as events. */
+  documentClusters(query: { root: string }): Promise<DocumentClusters>;
   /** Asks the providers again for references no provider has answered for in
    *  the scope; resolves to how many documents were queued. Progress arrives
    *  as file-metadata updates. */
@@ -662,6 +667,12 @@ export interface SearchApi {
 
   onBookmarkClusterLabelled(
     handler: (event: BookmarkClusterLabelled) => void,
+  ): Promise<() => void>;
+  onDocumentClusterLabelled(
+    handler: (event: BookmarkClusterLabelled) => void,
+  ): Promise<() => void>;
+  onDocumentClustersSort(
+    handler: (event: DocumentClusterSortEvent) => void,
   ): Promise<() => void>;
   onChunkTopicLabelled(handler: (event: ChunkTopicLabelled) => void): Promise<() => void>;
   onGenerationStream(handler: (event: GenerationStreamEvent) => void): Promise<() => void>;

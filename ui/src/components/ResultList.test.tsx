@@ -17,6 +17,7 @@ import { useChatStore } from "../stores/useChatStore";
 import { useTopicsStore } from "../stores/useTopicsStore";
 import { useCatalogueStore } from "../stores/useCatalogueStore";
 import { useReadingOrderStore } from "../stores/useReadingOrderStore";
+import { useDocumentClustersStore } from "../stores/useDocumentClustersStore";
 import type { FileEntry, GenerationStreamEvent, LiteratureProviderInfo } from "../lib/types";
 
 const {
@@ -36,6 +37,7 @@ const {
   mockOpenChatPaneAndSend,
   mockCoversVisible,
   mockReadingOrder,
+  mockDocumentClusters,
 } = vi.hoisted(() => ({
   mockOpenPath: vi.fn(),
   mockRevealPath: vi.fn(),
@@ -53,6 +55,7 @@ const {
   mockOpenChatPaneAndSend: vi.fn().mockResolvedValue(undefined),
   mockCoversVisible: { value: false },
   mockReadingOrder: vi.fn(),
+  mockDocumentClusters: vi.fn(),
 }));
 
 vi.mock("../lib/covers", () => ({
@@ -77,6 +80,10 @@ vi.mock("../services", () => ({
     onGenerationStream: mockOnGenerationStream,
     cancelGenerationStream: vi.fn(async () => {}),
     readingOrder: mockReadingOrder,
+    documentClusters: mockDocumentClusters,
+    onDocumentClusterLabelled: vi.fn(async () => () => {}),
+    onDocumentClustersSort: vi.fn(async () => () => {}),
+    onReaderDone: vi.fn(async () => () => {}),
   },
   source: {
     type: "desktop",
@@ -183,6 +190,7 @@ describe("ResultList", () => {
     });
     useTopicsStore.setState({ selectedTopicKey: null });
     useReadingOrderStore.getState().resetForWorkspace();
+    useDocumentClustersStore.getState().resetForWorkspace();
   });
 
   it("renders empty state when no root is chosen", () => {
@@ -708,6 +716,51 @@ describe("ResultList", () => {
     expect(screen.getByRole("heading", { name: "Not placed" })).toBeInTheDocument();
   });
 
+  it("lists a folder in clusters across its folders, and takes the order when it comes", async () => {
+    const file = (path: string): FileEntry => ({
+      path: `/test/${path}`,
+      size_bytes: 10,
+      file_type: "PlainText",
+      extension: "txt",
+      title: null,
+      created_at_ms: 1,
+      modified_at_ms: 1,
+    });
+    const files = ["a/one.txt", "b/two.txt", "a/three.txt", "b/four.txt", "five.txt", "six.txt"].map(file);
+    mockListFiles.mockResolvedValue({ files, omitted: [] });
+    mockDocumentClusters.mockResolvedValue({
+      root: "/test",
+      partition: "p",
+      clusters: [
+        { cluster_key: "k1", paths: ["/test/a/one.txt", "/test/b/two.txt"], representative: "/test/b/two.txt", cohesion: 1, label: null },
+        { cluster_key: "k2", paths: ["/test/a/three.txt", "/test/b/four.txt"], representative: "/test/b/four.txt", cohesion: 1, label: "Linear Algebra" },
+      ],
+      unclustered: ["/test/five.txt"],
+      not_indexed: ["/test/six.txt"],
+      sort: { state: "running", done: 0, total: 1 },
+    });
+    useSettingsStore.setState({
+      directory: "/test",
+      fileSortKey: "clusters",
+      fileTreeEnabled: true,
+      fileList: files,
+    });
+
+    renderWithToasts();
+
+    expect(await screen.findByText("2 clusters · 1 in none · 1 not indexed")).toBeInTheDocument();
+    expect(mockDocumentClusters).toHaveBeenCalledWith({ root: "/test" });
+    expect(screen.getByText("Finding what to study first… 0 of 1")).toBeInTheDocument();
+    const headings = () => screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings()).toEqual(["Like two.txt", "Linear Algebra", "In no cluster", "Not indexed"]);
+
+    act(() => useDocumentClustersStore.getState().onSort({ partition: "p", sort: { state: "done", order: ["k2", "k1"] } }));
+    expect(headings()).toEqual(["Linear Algebra", "Like two.txt", "In no cluster", "Not indexed"]);
+    // Descending turns the clusters round, and nothing else.
+    act(() => useSettingsStore.setState({ fileSortDirection: "desc" }));
+    expect(headings()).toEqual(["Like two.txt", "Linear Algebra", "In no cluster", "Not indexed"]);
+  });
+
   it("offers reading order as a sort with no column of its own", () => {
     renderWithToasts();
     fireEvent.click(screen.getByRole("button", { name: "Sort and column visibility" }));
@@ -744,7 +797,7 @@ describe("ResultList", () => {
     // Up from the first choice wraps to the last.
     fireEvent.keyDown(document.activeElement!, { key: "Home" });
     fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
-    expect(within(menu).getByRole("menuitemradio", { name: "Reading order" })).toHaveFocus();
+    expect(within(menu).getByRole("menuitemradio", { name: "Clusters" })).toHaveFocus();
 
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();

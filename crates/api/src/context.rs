@@ -56,7 +56,9 @@ use wilkes_core::types::{
     Bookmark, BookmarkCluster, BookmarkClustersQuery, BookmarkClustersResult, ChunkTopic,
     ChunkTopicMember, ChunkTopicsQuery, ChunkTopicsResult, CitationCoverage, CitationGraph,
     CitationGraphDocument, CitationGraphEdge, CitationGraphQuery, CitationLinks,
-    CitationLinksQuery, CollectionValidation, DocumentMetadata, DocumentTagUpdate, EmbeddingEngine,
+    CitationLinksQuery, CollectionValidation, DocumentCluster,
+    DocumentClusterSort, DocumentClusterSortEvent, DocumentClusters, DocumentClustersQuery,
+    DocumentMetadata, DocumentTagUpdate, EmbeddingEngine,
     ExternalCitedWork, FileEntry, FileListResponse, FileType, IndexStatus, IndexingConfig,
     MetadataConflictValue, MetadataSourcePreference, NewBookmark, NewSmartCollection, NewTag,
     OmittedFileReason, PreviewData, ReadingOrder, ReadingOrderDocument, ReadingOrderLink,
@@ -96,6 +98,7 @@ pub mod web_article;
 mod bookmarks;
 mod chunks;
 mod citations;
+mod clusters;
 mod embedding;
 mod exports;
 mod files;
@@ -117,6 +120,7 @@ mod workers;
 
 pub use self::chunks::*;
 use self::citations::*;
+use self::clusters::*;
 use self::embedding::*;
 pub use self::exports::*;
 use self::files::*;
@@ -282,6 +286,7 @@ impl AppContext {
             image_analyzer_load_lock: tokio::sync::Mutex::new(()),
             generator_epoch: AtomicU64::new(0),
             cluster_label_task: PLMutex::new(None),
+            document_clusters: DocumentClustersState::default(),
             topic_operations: PLMutex::new(HashMap::new()),
             topic_tree_caches: PLMutex::new(TopicTreeCaches::default()),
             topic_tree_build_lock: tokio::sync::Mutex::new(()),

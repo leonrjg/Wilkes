@@ -694,7 +694,9 @@ export type FileSortKey =
   | "citations"
   /** The order the backend reads off the listed folder's text; not a field of
    *  a file. */
-  | "reading_order";
+  | "reading_order"
+  /** The groups the backend finds by the documents' stored vectors. */
+  | "clusters";
 /** Optional document-metadata field that can be shown as a column in the file
  *  list. Extend alongside FILE_DISPLAY_FIELDS as FileEntry gains more fields. */
 export type FileDisplayField =
@@ -1083,6 +1085,42 @@ export interface GeneratorDescriptor {
 export interface BookmarkClusterLabelled {
   cluster_key: string;
   label: string;
+}
+
+export interface DocumentCluster {
+  cluster_key: string;
+  paths: string[];
+  /** The document nearest to all the others. */
+  representative: string;
+  cohesion: number;
+  label: string | null;
+}
+
+/** How far the decision model is with putting clusters in order, the ones to
+ *  study first at the front. */
+export type DocumentClusterSort =
+  | { state: "off" }
+  | { state: "waiting" }
+  | { state: "too_many" }
+  | { state: "running"; done: number; total: number }
+  | { state: "done"; order: string[] }
+  | { state: "failed"; message: string };
+
+/** Every document of a folder: in a cluster, in none, or not indexed. */
+export interface DocumentClusters {
+  root: string;
+  /** Identity of this grouping, which a later sort event names. */
+  partition: string;
+  /** Largest first; `sort` may hold another order. */
+  clusters: DocumentCluster[];
+  unclustered: string[];
+  not_indexed: string[];
+  sort: DocumentClusterSort;
+}
+
+export interface DocumentClusterSortEvent {
+  partition: string;
+  sort: DocumentClusterSort;
 }
 
 export interface ChunkTopicLabelled {

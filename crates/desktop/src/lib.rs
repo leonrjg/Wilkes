@@ -537,6 +537,7 @@ pub fn run() {
             related_documents,
             tidy_folder,
             reading_order,
+            document_clusters,
             citation_links,
             citation_graph,
             fetch_missing_citations,

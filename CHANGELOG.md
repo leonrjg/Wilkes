@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- The file list can be sorted by clusters: the folder's documents in groups by subject, across its subfolders, from the vectors semantic search already stores. It needs the index, not the embedding model. With a decision model chosen in Settings › LOVM, the clusters to study first come first; without one, the largest does.
+
 ### Changed
 
 - In LOVM, the Predictability tint only shades sentences the reader could largely have predicted. It used to shade every sentence by how it compared with the rest of the draft.

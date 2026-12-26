@@ -350,7 +350,14 @@ impl AppContext {
 
     /// Stop everything LOVM is doing. What a detached reader, a closed
     /// workspace and the quitting application have in common.
-    pub(super) fn cancel_lovm_work(&self) {
+    /// Everything that reads with the reading worker's models, the sorting of
+    /// document clusters among it.
+    pub(super) fn cancel_reading_work(&self) {
+        self.document_clusters.stop_sorting();
+        self.cancel_lovm_work();
+    }
+
+    fn cancel_lovm_work(&self) {
         for draft in self.lovm.drafts.lock().values() {
             draft.cancel.lock().cancel();
         }

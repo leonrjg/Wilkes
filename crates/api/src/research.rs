@@ -8,6 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 /// Cap on persisted cluster labels. Pruning on write is what keeps orphaned
 /// rows from accumulating: there is no cascade to hang them off.
 const MAX_CLUSTER_LABEL_ROWS: i64 = 500;
+const MAX_CLUSTER_COMPARISON_ROWS: i64 = 5000;
 use wilkes_core::metadata::cache::FileIdentity;
 use wilkes_core::metadata::doi::normalize_doi;
 use wilkes_core::types::{
@@ -181,6 +182,13 @@ impl ResearchStore {
                label TEXT NOT NULL,
                updated_at_ms INTEGER NOT NULL,
                PRIMARY KEY(cluster_key, model_id, recipe_version)
+             );
+             CREATE TABLE IF NOT EXISTS document_cluster_comparisons (
+               comparison_key TEXT NOT NULL,
+               model_id TEXT NOT NULL,
+               chance REAL NOT NULL,
+               updated_at_ms INTEGER NOT NULL,
+               PRIMARY KEY(comparison_key, model_id)
              );
              CREATE TABLE IF NOT EXISTS search_log (
                id TEXT PRIMARY KEY, query_json TEXT NOT NULL,
@@ -608,6 +616,55 @@ impl ResearchStore {
              )",
             [MAX_CLUSTER_LABEL_ROWS],
         )?;
+        Ok(())
+    }
+
+    /// What a decision model answered when it compared two document clusters,
+    /// by the key of what it was asked.
+    pub fn cluster_comparisons(
+        &self,
+        keys: &[String],
+        model_id: &str,
+    ) -> anyhow::Result<HashMap<String, f64>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT chance FROM document_cluster_comparisons
+             WHERE comparison_key=?1 AND model_id=?2",
+        )?;
+        let mut found = HashMap::new();
+        for key in keys {
+            let chance = stmt
+                .query_row(params![key, model_id], |row| row.get(0))
+                .optional()?;
+            if let Some(chance) = chance {
+                found.insert(key.clone(), chance);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Bounded for the reason [`Self::upsert_cluster_label`] gives.
+    pub fn keep_cluster_comparisons(
+        &mut self,
+        answered: &[(String, f64)],
+        model_id: &str,
+    ) -> anyhow::Result<()> {
+        let transaction = self.conn.transaction()?;
+        for (key, chance) in answered {
+            transaction.execute(
+                "INSERT OR REPLACE INTO document_cluster_comparisons(
+                   comparison_key,model_id,chance,updated_at_ms
+                 ) VALUES(?1,?2,?3,?4)",
+                params![key, model_id, chance, now_ms()],
+            )?;
+        }
+        transaction.execute(
+            "DELETE FROM document_cluster_comparisons WHERE rowid NOT IN (
+               SELECT rowid FROM document_cluster_comparisons
+               ORDER BY updated_at_ms DESC LIMIT ?1
+             )",
+            [MAX_CLUSTER_COMPARISON_ROWS],
+        )?;
+        transaction.commit()?;
         Ok(())
     }
 

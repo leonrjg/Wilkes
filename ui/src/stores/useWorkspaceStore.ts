@@ -14,6 +14,7 @@ import { useSemanticStore } from "./useSemanticStore";
 import { useSettingsStore } from "./useSettingsStore";
 import { useTopicsStore } from "./useTopicsStore";
 import { useCitationsStore } from "./useCitationsStore";
+import { useDocumentClustersStore } from "./useDocumentClustersStore";
 import { useReadingOrderStore } from "./useReadingOrderStore";
 import { useViewerStore } from "./useViewerStore";
 
@@ -71,6 +72,7 @@ function clearWorkspaceUi() {
   useTopicsStore.getState().resetForWorkspace();
   useCitationsStore.getState().resetForWorkspace();
   useReadingOrderStore.getState().resetForWorkspace();
+  useDocumentClustersStore.getState().resetForWorkspace();
   useChatStore.getState().resetForWorkspace();
 }
 

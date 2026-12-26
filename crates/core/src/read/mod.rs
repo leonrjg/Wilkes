@@ -8,6 +8,7 @@
 pub mod decide;
 pub mod engines;
 pub mod explain;
+pub mod foundations;
 pub(crate) mod store;
 pub mod verify;
 pub mod worker;

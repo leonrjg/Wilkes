@@ -412,6 +412,7 @@ pub struct AppContext {
     /// makes the previous run's results describe a partition nobody is looking
     /// at any more.
     pub(super) cluster_label_task: PLMutex<Option<JoinHandle<()>>>,
+    pub(super) document_clusters: DocumentClustersState,
     /// Root and document clouds can be visible together. Each request owns one
     /// cancellation lifecycle; closing or redrawing one surface must not stop
     /// the other.

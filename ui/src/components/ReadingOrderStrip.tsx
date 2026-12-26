@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, X } from "react-feather";
+import { X } from "react-feather";
 import { Tooltip } from "@leonrjg/wilkes-reader";
 import { readingOrderCounts } from "../lib/readingOrder";
 import { useReadingOrderStore } from "../stores/useReadingOrderStore";
+import FolderListStatus from "./FolderListStatus";
 
 /** Subjects offered as one-click themes. More than a line or two of them is a
  *  list to read, and any other phrase can be typed. */
@@ -30,7 +31,6 @@ export default function ReadingOrderStrip() {
   useEffect(() => setDraft(theme), [theme]);
 
   const status = (() => {
-    if (error) return error;
     if (!order) return loading ? "Working out the reading order…" : "";
     const counts = readingOrderCounts(order);
     if (order.theme) {
@@ -54,25 +54,14 @@ export default function ReadingOrderStrip() {
       className="flex flex-shrink-0 flex-col gap-1 border-b border-[var(--border-main)] px-2 py-1.5 text-[11px] text-[var(--text-muted)]"
       aria-label="Reading order"
     >
-      <div className="flex min-w-0 items-center gap-1">
-        <span
-          className={`min-w-0 flex-1 truncate ${error ? "text-[var(--accent-red)]" : ""}`}
-          role={error ? "alert" : "status"}
-        >
-          {status}
-        </span>
-        <Tooltip content="Work out the order again">
-          <button
-            type="button"
-            aria-label="Work out the reading order again"
-            disabled={loading}
-            onClick={() => void refresh()}
-            className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-main)] disabled:opacity-50"
-          >
-            <RefreshCw size={11} aria-hidden="true" className={loading ? "animate-spin" : ""} />
-          </button>
-        </Tooltip>
-      </div>
+      <FolderListStatus
+        status={status}
+        error={error}
+        loading={loading}
+        hint="Work out the order again"
+        label="Work out the reading order again"
+        onRefresh={() => void refresh()}
+      />
       <form
         className="flex min-w-0 items-center gap-1"
         onSubmit={(event) => {

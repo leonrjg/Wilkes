@@ -66,7 +66,7 @@ pub(super) struct Role<T> {
 impl<T> Role<T> {
     /// The model the settings ask for. None while drafts are not read: it does
     /// nothing else, and takes gigabytes.
-    fn chosen<'s>(&self, settings: &'s Settings) -> Option<&'s ReaderAddress> {
+    pub(super) fn chosen<'s>(&self, settings: &'s Settings) -> Option<&'s ReaderAddress> {
         (self.setting)(&settings.lovm).filter(|_| settings.lovm.enabled)
     }
 }
@@ -503,7 +503,7 @@ impl AppContext {
             // Its weights leave memory with the process they share with the
             // reader's, which comes back when it is next read with.
             (role.slot)(self).detach();
-            self.cancel_lovm_work();
+            self.cancel_reading_work();
             self.read_manager.request_shutdown();
         }
         self.spawn_load_beside(role);
@@ -526,7 +526,7 @@ impl AppContext {
     /// reap their process, or let go of the host they run on.
     pub fn unload_reader(&self) {
         self.reader_epoch.fetch_add(1, Ordering::SeqCst);
-        self.cancel_lovm_work();
+        self.cancel_reading_work();
         *self.reader.lock() = None;
         self.verifier.detach();
         self.decider.detach();

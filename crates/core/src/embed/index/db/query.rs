@@ -282,6 +282,22 @@ impl SemanticIndex {
             .filter_map(|(key, acc)| requested.remove(&key).map(|path| (path, acc.centroid())))
             .collect())
     }
+    /// When each of `paths` that the index holds was last indexed: what tells
+    /// whether an answer of [`Self::document_vectors`] still stands.
+    pub fn indexed_at(&self, paths: &[PathBuf]) -> anyhow::Result<HashMap<PathBuf, i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT indexed_at_ms FROM files WHERE file_path = ?1")?;
+        let mut found = HashMap::new();
+        for path in paths {
+            let key = self.path_key_for_existing_path(path);
+            let mut rows = stmt.query([key.to_string_lossy()])?;
+            if let Some(row) = rows.next()? {
+                found.insert(path.clone(), row.get(0)?);
+            }
+        }
+        Ok(found)
+    }
     /// Sum each file's normalised chunk vectors into `by_file`, checking every
     /// stored vector has the index's width. The one place a document's vector
     /// is assembled from its chunks.

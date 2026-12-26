@@ -38,6 +38,14 @@ import { useTopicsStore } from "../stores/useTopicsStore";
 import { useTidyStore } from "../stores/useTidyStore";
 import { useReadingOrderStore } from "../stores/useReadingOrderStore";
 import ReadingOrderStrip from "./ReadingOrderStrip";
+import { useDocumentClustersStore } from "../stores/useDocumentClustersStore";
+import { useSemanticStore } from "../stores/useSemanticStore";
+import DocumentClustersStrip from "./DocumentClustersStrip";
+import {
+  indexDocumentClusters,
+  sortByCluster,
+  type DocumentClusterIndex,
+} from "../lib/documentClusters";
 import {
   READING_GROUP_LABELS,
   describeReadingPlacement,
@@ -204,9 +212,9 @@ const FILE_DETAIL_ICONS: Record<FileDisplayField, DetailIcon> = {
   size: HardDrive,
 };
 
-const SORT_KEYS: FileSortKey[] = ["filename", "title", "author", "created", "modified", "publication", "citations", "size", "reading_order"];
+const SORT_KEYS: FileSortKey[] = ["filename", "title", "author", "created", "modified", "publication", "citations", "size", "reading_order", "clusters"];
 /** Sort keys that are not a column of the list, so have none to show or hide. */
-const COLUMNLESS_SORT_KEYS: FileSortKey[] = ["filename", "reading_order"];
+const COLUMNLESS_SORT_KEYS: FileSortKey[] = ["filename", "reading_order", "clusters"];
 const SORT_KEY_LABELS: Record<FileSortKey, string> = {
   filename: "Name",
   title: "Title",
@@ -217,6 +225,7 @@ const SORT_KEY_LABELS: Record<FileSortKey, string> = {
   citations: "Citations",
   size: "Size",
   reading_order: "Reading order",
+  clusters: "Clusters",
 };
 
 const FIELD_MATCH_LABELS: Record<SearchField, string> = {
@@ -352,7 +361,12 @@ function sortFileEntries<T extends FileEntry>(
   /** The folder's reading order, when the list has it. Until it arrives the
    *  files are listed by name. */
   reading: ReadingOrderIndex | null = null,
+  /** The folder's clusters, likewise. They are already in their direction. */
+  clusters: DocumentClusterIndex | null = null,
 ): T[] {
+  if (key === "clusters") {
+    return sortByCluster(entries, clusters, (a, b) => compareFileNames(a, b) || a.localeCompare(b));
+  }
   if (key === "reading_order") {
     return sortByReadingOrder(
       entries,
@@ -551,33 +565,52 @@ export default function ResultList({
   const readingOrderActive = !documents && fileSortKey === "reading_order" && !!directory;
   const readingOrder = useReadingOrderStore((s) => s.order);
   const loadReadingOrder = useReadingOrderStore((s) => s.load);
-  const readingListing = React.useMemo(
-    () => readingOrderActive
+  const clustersActive = !documents && fileSortKey === "clusters" && !!directory;
+  const documentClusters = useDocumentClustersStore((s) => s.result);
+  const loadDocumentClusters = useDocumentClustersStore((s) => s.load);
+  const indexStatus = useSemanticStore((s) => s.indexStatus);
+  const listing = React.useMemo(
+    () => readingOrderActive || clustersActive
       ? fileList
         .map((entry) => `${entry.path}|${entry.modified_at_ms}|${entry.size_bytes}|${entry.title ?? ""}`)
         .join("\n")
       : "",
-    [fileList, readingOrderActive],
+    [clustersActive, fileList, readingOrderActive],
   );
   useEffect(() => {
-    if (readingOrderActive && directory) void loadReadingOrder(directory, readingListing);
-  }, [directory, loadReadingOrder, readingListing, readingOrderActive]);
+    if (readingOrderActive && directory) void loadReadingOrder(directory, listing);
+  }, [directory, listing, loadReadingOrder, readingOrderActive]);
+  // The clusters also follow the index their vectors are in.
+  const indexState = `${indexStatus?.built_at ?? ""}|${indexStatus?.total_chunks ?? ""}`;
+  useEffect(() => {
+    if (clustersActive && directory) void loadDocumentClusters(directory, `${indexState}\n${listing}`);
+  }, [clustersActive, directory, indexState, listing, loadDocumentClusters]);
   const readingIndex = React.useMemo(
     () => readingOrderActive && readingOrder && pathsEqual(readingOrder.root, directory)
       ? indexReadingOrder(readingOrder)
       : null,
     [directory, readingOrder, readingOrderActive],
   );
-  const readingNames = React.useMemo(
+  const documentNames = React.useMemo(
     () => new Map(fileList.map((entry) => [entry.path, normalizedDetailValue(entry.title) ?? fileName(entry.path)])),
     [fileList],
+  );
+  const clusterIndex = React.useMemo(
+    () => clustersActive && documentClusters && pathsEqual(documentClusters.root, directory)
+      ? indexDocumentClusters(
+          documentClusters,
+          fileSortDirection,
+          (path) => documentNames.get(path) ?? fileName(path),
+        )
+      : null,
+    [clustersActive, directory, documentClusters, fileSortDirection, documentNames],
   );
   const readingDetails = (entry: FileEntry): DocumentDetail[] => {
     const placed = readingIndex?.byPath.get(entry.path);
     if (!placed) return [];
     const { value, title } = describeReadingPlacement(
       placed.document,
-      (path) => readingNames.get(path) ?? fileName(path),
+      (path) => documentNames.get(path) ?? fileName(path),
       readingIndex?.theme ?? null,
     );
     return [{
@@ -590,9 +623,14 @@ export default function ResultList({
       monospace: false,
     }];
   };
-  /** The part of the order a row opens, when it is not the ordered part: what
-   *  a flat list puts a heading over. */
-  const readingHeading = (entries: FileEntry[], at: number): string | null => {
+  /** What a flat list puts over a row: the cluster it opens, or the part of
+   *  the reading order when that is not the ordered part. */
+  const rowHeading = (entries: FileEntry[], at: number): string | null => {
+    if (clusterIndex) {
+      const place = clusterIndex.get(entries[at].path);
+      const before = at > 0 ? clusterIndex.get(entries[at - 1].path) : undefined;
+      return place && place.id !== before?.id ? place.heading : null;
+    }
     if (!readingIndex || readingIndex.theme) return null;
     const group = (entry: FileEntry | undefined) => {
       const placed = entry && readingIndex.byPath.get(entry.path);
@@ -606,8 +644,8 @@ export default function ResultList({
   const sortedFileList = React.useMemo(
     () => preserveDocumentOrder
       ? displayedFileList
-      : sortFileEntries(displayedFileList, fileSortKey, fileSortDirection, readingIndex),
-    [displayedFileList, fileSortDirection, fileSortKey, preserveDocumentOrder, readingIndex],
+      : sortFileEntries(displayedFileList, fileSortKey, fileSortDirection, readingIndex, clusterIndex),
+    [clusterIndex, displayedFileList, fileSortDirection, fileSortKey, preserveDocumentOrder, readingIndex],
   );
   const sortedOmittedFileList = React.useMemo(
     () => sortFileEntries(displayedOmittedFileList, fileSortKey, fileSortDirection),
@@ -812,8 +850,10 @@ export default function ResultList({
   const hasActiveScopeFilter = Boolean(
     selectedCollectionId || selectedTagId || draftCollectionExpression,
   );
+  // Clusters reach across folders, so they are shown without the tree.
   const showFileTree =
     fileTreeEnabled &&
+    !clustersActive &&
     !documents &&
     Boolean(directory) &&
     (filteredVisibleFiles.length > 0 || (!filterText.trim() && directoryList.length > 0));
@@ -944,6 +984,7 @@ export default function ResultList({
           </Tooltip>
         </div>
         {readingOrderActive && <ReadingOrderStrip />}
+        {clustersActive && <DocumentClustersStrip />}
         {selectionMode && (
           <BulkActionsBar
             selected={filteredVisibleFiles
@@ -997,13 +1038,22 @@ export default function ResultList({
             />
           ) : filteredVisibleFiles.map((entry, at) => (
             <React.Fragment key={entry.path}>
-              {readingHeading(filteredVisibleFiles, at) && (
+              {rowHeading(filteredVisibleFiles, at) && (
                 <div
                   role="heading"
                   aria-level={3}
-                  className="mt-2 border-t border-[var(--border-main)] px-3 pb-0.5 pt-2 text-[10px] uppercase tracking-wider text-[var(--text-dim)]"
+                  // A cluster is headed with a name, which can be a long one.
+                  className={`border-[var(--border-main)] px-3 pb-0.5 pt-2 ${at > 0 ? "mt-2 border-t" : ""} ${
+                    clusterIndex
+                      ? "text-[11px] font-medium text-[var(--text-muted)]"
+                      : "text-[10px] uppercase tracking-wider text-[var(--text-dim)]"
+                  }`}
                 >
-                  {readingHeading(filteredVisibleFiles, at)}
+                  {clusterIndex ? (
+                    <Tooltip content={rowHeading(filteredVisibleFiles, at)}>
+                      <span className="block truncate">{rowHeading(filteredVisibleFiles, at)}</span>
+                    </Tooltip>
+                  ) : rowHeading(filteredVisibleFiles, at)}
                 </div>
               )}
               <FileEntryRowAdapter

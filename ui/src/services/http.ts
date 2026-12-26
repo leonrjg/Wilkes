@@ -47,6 +47,8 @@ import type {
   EmbedderCapabilityManifest,
   CitationGraph,
   CitationGraphQuery,
+  DocumentClusters,
+  DocumentClusterSortEvent,
   ReadingOrder,
   ReadingOrderQuery,
   CitationLinks,
@@ -246,6 +248,16 @@ export class HttpSearchApi implements SearchApi {
     });
     if (!res.ok) throw await responseError(res, "readingOrder");
     return res.json() as Promise<ReadingOrder>;
+  }
+
+  async documentClusters(query: { root: string }): Promise<DocumentClusters> {
+    const res = await fetch("/api/document-clusters", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(query),
+    });
+    if (!res.ok) throw await responseError(res, "documentClusters");
+    return res.json() as Promise<DocumentClusters>;
   }
 
   async fetchMissingCitations(query: CitationGraphQuery): Promise<number> {
@@ -1580,6 +1592,24 @@ export class HttpSearchApi implements SearchApi {
     const listener = (e: any) => handler(JSON.parse(e.data));
     es.addEventListener("bookmark-cluster-labelled", listener);
     return () => this.releaseEventSource("bookmark-cluster-labelled", listener);
+  }
+
+  async onDocumentClusterLabelled(
+    handler: (event: BookmarkClusterLabelled) => void,
+  ): Promise<() => void> {
+    const es = this.acquireEventSource();
+    const listener = (event: MessageEvent) => handler(JSON.parse(event.data));
+    es.addEventListener("document-cluster-labelled", listener);
+    return () => this.releaseEventSource("document-cluster-labelled", listener);
+  }
+
+  async onDocumentClustersSort(
+    handler: (event: DocumentClusterSortEvent) => void,
+  ): Promise<() => void> {
+    const es = this.acquireEventSource();
+    const listener = (event: MessageEvent) => handler(JSON.parse(event.data));
+    es.addEventListener("document-clusters-sort", listener);
+    return () => this.releaseEventSource("document-clusters-sort", listener);
   }
 
   async onChunkTopicLabelled(
