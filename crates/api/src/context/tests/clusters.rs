@@ -190,6 +190,11 @@ async fn a_folder_is_clustered_by_stored_vectors_and_sorted_by_the_decider() {
     assert_eq!(found.clusters[0].representative, root.join("inner/proofs-2.txt"));
     assert_eq!((found.unclustered, found.not_indexed), (vec![], under(&["unread.txt"])));
 
+    // A folder inside it is clustered for itself.
+    let inner = cluster(&ctx, &root.join("inner")).await;
+    assert!(inner.clusters.is_empty());
+    assert_eq!(inner.unclustered, under(&["inner/basics-2.txt", "inner/proofs-2.txt"]));
+
     // One indexed again is read again.
     {
         let index = ctx.index.lock().clone();

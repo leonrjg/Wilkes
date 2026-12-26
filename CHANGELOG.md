@@ -4,7 +4,7 @@
 
 ### Added
 
-- The file list can be sorted by clusters: the folder's documents in groups by subject, across its subfolders, from the vectors semantic search already stores. It needs the index, not the embedding model. With a decision model chosen in Settings › LOVM, the clusters to study first come first; without one, the largest does.
+- The file list can be sorted by clusters: the folder's documents in groups by subject, across its subfolders, from the vectors semantic search already stores. The documents decide how many groups there are, and what the whole folder is about does not hide how they differ. It needs the index, not the embedding model. With a decision model chosen in Settings › LOVM, the clusters to study first come first; without one, the largest does.
 
 ### Changed
 

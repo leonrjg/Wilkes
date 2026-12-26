@@ -25,7 +25,7 @@ pub(super) struct DocumentClustersState {
     vectors: PLMutex<KeptVectors>,
 }
 
-/// The vectors of the documents clustered last. One is the mean of all its
+/// The vectors of the documents clustered so far. One is the mean of all its
 /// document's passages, and reading those takes seconds for a shelf of books.
 #[derive(Default)]
 struct KeptVectors {
@@ -62,7 +62,9 @@ type Keyed = (foundations::Comparison, String);
 
 impl AppContext {
     /// The documents of one library folder in groups, by the vectors the
-    /// semantic index holds for their passages. Embeds nothing, so it needs the
+    /// semantic index holds for their passages. What the whole folder has in
+    /// common is taken out first, and there are as many groups as separate best,
+    /// up to a size of one: those documents are in none. Embeds nothing, so it needs the
     /// index and not the embedding model.
     ///
     /// Labels, and the order of the clusters when a decision model is chosen,
@@ -110,7 +112,7 @@ impl AppContext {
                 .enumerate()
                 .filter_map(|(at, path)| vectors.remove(path).map(|vector| (at, vector)))
                 .unzip();
-            wilkes_core::embed::cluster::cluster_embeddings(&vectors, Default::default())
+            wilkes_core::embed::cluster::cluster_by_difference(&vectors)
                 .map(|found| (held, found))
                 .map_err(|e| e.to_string())
         })
@@ -201,8 +203,12 @@ impl AppContext {
         if kept.model != model {
             *kept = KeptVectors { model, ..Default::default() };
         }
-        kept.by_path
-            .retain(|path, (at, _)| indexed_at.get(path) == Some(at));
+        for path in paths {
+            let stands = kept.by_path.get(path).map(|(at, _)| at) == indexed_at.get(path);
+            if !stands {
+                kept.by_path.remove(path);
+            }
+        }
         let missing: Vec<PathBuf> = indexed_at
             .keys()
             .filter(|path| !kept.by_path.contains_key(*path))
@@ -212,10 +218,12 @@ impl AppContext {
             let at = indexed_at[&path];
             kept.by_path.insert(path, (at, vector));
         }
-        Ok(kept
-            .by_path
+        Ok(paths
             .iter()
-            .map(|(path, (_, vector))| (path.clone(), vector.clone()))
+            .filter_map(|path| {
+                let (_, vector) = kept.by_path.get(path)?;
+                Some((path.clone(), vector.clone()))
+            })
             .collect())
     }
 

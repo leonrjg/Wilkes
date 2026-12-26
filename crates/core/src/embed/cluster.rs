@@ -34,6 +34,9 @@ pub struct WardTree {
     item_count: usize,
     merges: Vec<WardMerge>,
     item_similarities: Vec<Vec<f32>>,
+    /// How well the cut into each number of clusters separates them: its
+    /// silhouette, at that number. The first two are of no cut.
+    separation: Vec<f32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +88,42 @@ pub fn cluster_embeddings(
     WardTree::build(vectors)?.cut(granularity)
 }
 
+/// Cluster vectors by what sets them apart from each other, into as many
+/// clusters as separate best.
+///
+/// The average of all of them is taken from each first. What a collection has
+/// in common, such as its field, is most of every vector in it and says
+/// nothing about how its items differ.
+pub fn cluster_by_difference(vectors: &[Vec<f32>]) -> anyhow::Result<EmbeddingClusterResult> {
+    WardTree::build(&without_average(vectors)?)?.cut_best_separated()
+}
+
+/// Summed in double precision: what is left of equal vectors has to be zero,
+/// not rounding errors that would be clustered.
+fn without_average(vectors: &[Vec<f32>]) -> anyhow::Result<Vec<Vec<f32>>> {
+    let dimension = vectors.first().map(Vec::len).unwrap_or_default();
+    anyhow::ensure!(
+        vectors.iter().all(|vector| vector.len() == dimension),
+        "Embedding dimensions do not match"
+    );
+    let mut average = vec![0.0f64; dimension];
+    for vector in vectors {
+        for (sum, &value) in average.iter_mut().zip(vector) {
+            *sum += f64::from(value) / vectors.len() as f64;
+        }
+    }
+    Ok(vectors
+        .iter()
+        .map(|vector| {
+            vector
+                .iter()
+                .zip(&average)
+                .map(|(&value, average)| (f64::from(value) - average) as f32)
+                .collect()
+        })
+        .collect())
+}
+
 impl WardTree {
     /// Build the full Ward merge tree once. Continuing from the coarsest UI cut
     /// down to one root does not alter any earlier merge, so every granularity
@@ -103,6 +142,7 @@ impl WardTree {
                 item_count: count,
                 merges: Vec::new(),
                 item_similarities: Vec::new(),
+                separation: Vec::new(),
             });
         }
 
@@ -216,10 +256,12 @@ impl WardTree {
             active_count == 1 && merges.len() == count - 1,
             "Could not produce the complete Ward tree"
         );
+        let separation = separation_by_count(&merges, &item_similarities, cancelled)?;
         Ok(Self {
             item_count: count,
             merges,
             item_similarities,
+            separation,
         })
     }
 
@@ -240,15 +282,45 @@ impl WardTree {
         granularity: BookmarkClusterGranularity,
         cancelled: &AtomicBool,
     ) -> anyhow::Result<EmbeddingClusterResult> {
-        let count = self.item_count;
-        if count < 3 {
-            return Ok(EmbeddingClusterResult {
-                clusters: Vec::new(),
-                unclustered_indices: (0..count).collect(),
-            });
+        if self.item_count < 3 {
+            return Ok(self.without_clusters());
         }
+        let count = cluster_count_for_granularity(self.item_count, granularity);
+        self.cut_into(count, cancelled)
+    }
 
-        let target_cluster_count = cluster_count_for_granularity(count, granularity);
+    /// Cut where the clusters separate best, the fewest of them when several
+    /// cuts do. A cluster of one counts as one here, as any other cut.
+    pub fn cut_best_separated(&self) -> anyhow::Result<EmbeddingClusterResult> {
+        let best = (2..self.item_count).reduce(|best, count| {
+            if self.separation[count] > self.separation[best] {
+                count
+            } else {
+                best
+            }
+        });
+        match best {
+            Some(count) => self.cut_into(count, &AtomicBool::new(false)),
+            None => Ok(self.without_clusters()),
+        }
+    }
+
+    fn without_clusters(&self) -> EmbeddingClusterResult {
+        EmbeddingClusterResult {
+            clusters: Vec::new(),
+            unclustered_indices: (0..self.item_count).collect(),
+        }
+    }
+
+    fn cut_into(
+        &self,
+        target_cluster_count: usize,
+        cancelled: &AtomicBool,
+    ) -> anyhow::Result<EmbeddingClusterResult> {
+        if self.separation[target_cluster_count] <= f32::EPSILON {
+            return Ok(self.without_clusters());
+        }
+        let count = self.item_count;
         let capacity = count * 2 - 1;
         let mut active = vec![false; capacity];
         active[..count].fill(true);
@@ -279,12 +351,6 @@ impl WardTree {
             "Could not produce the requested Ward tree cut"
         );
         partition.sort_by_key(|group| group[0]);
-        if silhouette_score(&partition, &self.item_similarities, cancelled)? <= f32::EPSILON {
-            return Ok(EmbeddingClusterResult {
-                clusters: Vec::new(),
-                unclustered_indices: (0..count).collect(),
-            });
-        }
 
         let mut result = EmbeddingClusterResult::default();
         for group in partition {
@@ -378,50 +444,72 @@ fn singleton_ward_merge_cost(
     (0.5 * (left_squared_norm + right_squared_norm) - similarity).max(0.0)
 }
 
-fn silhouette_score(
-    partition: &[Vec<usize>],
+/// The silhouette of the cut into each number of clusters, at that number.
+///
+/// Follows the merges with each item's summed distance to every cluster. A
+/// merged cluster is no nearer to an item than the nearer of its parts was, so
+/// an item's nearest other cluster is looked for again only when that one or
+/// its own took part.
+fn separation_by_count(
+    merges: &[WardMerge],
     similarities: &[Vec<f32>],
     cancelled: &AtomicBool,
-) -> anyhow::Result<f32> {
-    let item_count = similarities.len();
-    let mut cluster_for_item = vec![0usize; item_count];
-    for (cluster_index, cluster) in partition.iter().enumerate() {
-        for &item in cluster {
-            cluster_for_item[item] = cluster_index;
-        }
+) -> anyhow::Result<Vec<f32>> {
+    let count = similarities.len();
+    // A cluster keeps the place of its left part.
+    let mut place: Vec<usize> = (0..count).collect();
+    let mut places: Vec<usize> = (0..count).collect();
+    let mut sizes = vec![1usize; count];
+    let mut own: Vec<usize> = (0..count).collect();
+    let mut distances: Vec<Vec<f64>> = similarities
+        .iter()
+        .map(|row| row.iter().map(|&s| 1.0 - f64::from(s)).collect())
+        .collect();
+    let nearest_to = |row: &[f64], own: usize, places: &[usize], sizes: &[usize]| {
+        places
+            .iter()
+            .filter(|&&other| other != own)
+            .map(|&other| (other, row[other] / sizes[other] as f64))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .ok_or_else(|| anyhow::anyhow!("There is no other cluster to compare with"))
+    };
+    let mut nearest = Vec::with_capacity(count);
+    for (item, row) in distances.iter().enumerate() {
+        ensure_not_cancelled(cancelled)?;
+        nearest.push(nearest_to(row, item, &places, &sizes)?);
     }
 
-    let mut total = 0.0;
-    for item in 0..item_count {
+    let mut separation = vec![0.0; count + 1];
+    for merge in &merges[..count - 2] {
         ensure_not_cancelled(cancelled)?;
-        let own = &partition[cluster_for_item[item]];
-        if own.len() <= 1 {
-            continue;
+        let (kept, gone) = (place[merge.left], place[merge.right]);
+        place.push(kept);
+        places.retain(|&other| other != gone);
+        sizes[kept] += sizes[gone];
+        let mut total = 0.0;
+        for item in 0..count {
+            let row = &mut distances[item];
+            row[kept] += row[gone];
+            if own[item] == gone {
+                own[item] = kept;
+            }
+            let mine = own[item];
+            if mine == kept || nearest[item].0 == kept || nearest[item].0 == gone {
+                nearest[item] = nearest_to(row, mine, &places, &sizes)?;
+            }
+            if sizes[mine] < 2 {
+                continue;
+            }
+            let within = row[mine] / (sizes[mine] - 1) as f64;
+            let other = nearest[item].1;
+            let denominator = within.max(other);
+            if denominator > f64::from(f32::EPSILON) {
+                total += (other - within) / denominator;
+            }
         }
-        let within = own
-            .iter()
-            .filter(|&&other| other != item)
-            .map(|&other| 1.0 - similarities[item][other])
-            .sum::<f32>()
-            / (own.len() - 1) as f32;
-        let nearest_other = partition
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| *index != cluster_for_item[item])
-            .map(|(_, cluster)| {
-                cluster
-                    .iter()
-                    .map(|&other| 1.0 - similarities[item][other])
-                    .sum::<f32>()
-                    / cluster.len() as f32
-            })
-            .fold(f32::INFINITY, f32::min);
-        let denominator = within.max(nearest_other);
-        if denominator > f32::EPSILON && nearest_other.is_finite() {
-            total += (nearest_other - within) / denominator;
-        }
+        separation[places.len()] = (total / count as f64) as f32;
     }
-    Ok(total / item_count as f32)
+    Ok(separation)
 }
 
 fn medoid(
@@ -616,6 +704,133 @@ mod tests {
         assert_eq!(result.clusters.len(), 9);
         assert!(largest_cluster <= 24);
         assert_eq!(cluster_balanced(&vectors).unwrap(), result);
+    }
+
+    /// The silhouette by its definition.
+    fn silhouette(
+        partition: &[Vec<usize>],
+        similarities: &[Vec<f32>],
+    ) -> f32 {
+        let item_count = similarities.len();
+        let mut cluster_for_item = vec![0usize; item_count];
+        for (cluster_index, cluster) in partition.iter().enumerate() {
+            for &item in cluster {
+                cluster_for_item[item] = cluster_index;
+            }
+        }
+
+        let mut total = 0.0;
+        for item in 0..item_count {
+            let own = &partition[cluster_for_item[item]];
+            if own.len() <= 1 {
+                continue;
+            }
+            let within = own
+                .iter()
+                .filter(|&&other| other != item)
+                .map(|&other| 1.0 - similarities[item][other])
+                .sum::<f32>()
+                / (own.len() - 1) as f32;
+            let nearest_other = partition
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != cluster_for_item[item])
+                .map(|(_, cluster)| {
+                    cluster
+                        .iter()
+                        .map(|&other| 1.0 - similarities[item][other])
+                        .sum::<f32>()
+                        / cluster.len() as f32
+                })
+                .fold(f32::INFINITY, f32::min);
+            let denominator = within.max(nearest_other);
+            if denominator > f32::EPSILON && nearest_other.is_finite() {
+                total += (nearest_other - within) / denominator;
+            }
+        }
+        total / item_count as f32
+    }
+
+    /// `groups` of `each` around their own centres, all of which share a part
+    /// many times larger than what tells them apart.
+    fn groups_in_one_field(groups: usize, each: usize, seed: u64) -> Vec<Vec<f32>> {
+        let mut state = seed;
+        let dimension = 32;
+        let field: Vec<f32> = test_vector(&mut state, dimension).iter().map(|v| v * 10.0).collect();
+        let mut vectors = Vec::new();
+        for _ in 0..groups {
+            let center = test_vector(&mut state, dimension);
+            for _ in 0..each {
+                let noise = test_vector(&mut state, dimension);
+                let at = |i: usize| field[i] + center[i] + noise[i] * 0.3;
+                vectors.push((0..dimension).map(at).collect());
+            }
+        }
+        vectors
+    }
+
+    #[test]
+    fn separation_is_the_silhouette_of_every_cut() {
+        let mut state = 11u64;
+        let mut vectors: Vec<Vec<f32>> = (0..40).map(|_| test_vector(&mut state, 5)).collect();
+        vectors.push(vectors[0].clone());
+        vectors.push(vec![0.0; 5]);
+        let tree = WardTree::build(&vectors).unwrap();
+        for count in 2..vectors.len() {
+            let mut active: Vec<usize> = (0..vectors.len()).collect();
+            for (at, merge) in tree.merges[..vectors.len() - count].iter().enumerate() {
+                active.retain(|&node| node != merge.left && node != merge.right);
+                active.push(vectors.len() + at);
+            }
+            let partition: Vec<Vec<usize>> =
+                active.iter().map(|&node| tree.leaf_members(node)).collect();
+            assert_eq!(partition.len(), count);
+            let expected = silhouette(&partition, &tree.item_similarities);
+            let found = tree.separation[count];
+            assert!((found - expected).abs() < 1e-5, "{count}: {found} != {expected}");
+        }
+    }
+
+    #[test]
+    fn the_count_follows_the_groups_and_not_the_number_of_items() {
+        for (groups, each) in [(2, 12), (3, 8), (4, 6), (6, 4), (8, 3), (12, 2)] {
+            let found = cluster_by_difference(&groups_in_one_field(groups, each, 5)).unwrap();
+            let members: Vec<Vec<usize>> =
+                found.clusters.into_iter().map(|c| c.item_indices).collect();
+            let expected: Vec<Vec<usize>> =
+                (0..groups).map(|g| (g * each..(g + 1) * each).collect()).collect();
+            assert_eq!(members, expected, "{groups} groups of {each}");
+        }
+    }
+
+    #[test]
+    fn an_item_like_no_other_stays_out_of_the_clusters() {
+        // Three groups of five, and one of a fourth.
+        let mut vectors = groups_in_one_field(4, 5, 7);
+        vectors.truncate(16);
+        let found = cluster_by_difference(&vectors).unwrap();
+        assert_eq!(found.clusters.len(), 3);
+        assert_eq!(found.unclustered_indices, [15]);
+    }
+
+    #[test]
+    fn equal_items_form_no_clusters() {
+        let same = vec![vec![0.1, 0.7, 0.3]; 9];
+        let found = cluster_by_difference(&same).unwrap();
+        assert!(found.clusters.is_empty());
+        assert_eq!(found.unclustered_indices.len(), 9);
+        assert!(cluster_by_difference(&[]).unwrap().clusters.is_empty());
+        assert!(cluster_by_difference(&[vec![1.0], vec![1.0, 2.0]]).is_err());
+    }
+
+    /// The most documents a folder is clustered with.
+    #[test]
+    #[ignore = "a measurement"]
+    fn time_two_thousand_items() {
+        let vectors = groups_in_one_field(100, 20, 3);
+        let began = std::time::Instant::now();
+        let found = cluster_by_difference(&vectors).unwrap();
+        eprintln!("{} clusters in {:?}", found.clusters.len(), began.elapsed());
     }
 
     #[test]
