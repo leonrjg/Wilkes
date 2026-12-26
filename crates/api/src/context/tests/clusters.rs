@@ -233,6 +233,44 @@ async fn a_folder_is_clustered_by_stored_vectors_and_sorted_by_the_decider() {
     assert_eq!(asked.load(Ordering::SeqCst), before);
 }
 
+/// While Wilkes starts, and for good when the embedding model cannot be loaded,
+/// the index is on disk and nothing has opened it.
+#[tokio::test]
+async fn an_index_that_is_not_open_yet_is_not_a_missing_one() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap().join("library");
+    let ctx = library(dir.path(), &root, &Default::default()).await;
+    *ctx.index.lock() = Arc::new(Mutex::new(None));
+    let choose = |model: &str| {
+        serde_json::json!({ "semantic": {
+            "enabled": true,
+            "selected": { "engine": "Candle", "model": model, "dimension": 2 },
+        }})
+    };
+    ctx.update_settings(choose("stored")).await.unwrap();
+    assert!(ctx.embedder.lock().is_none());
+    assert_eq!(cluster(&ctx, &root).await.clusters.len(), 2);
+
+    // One of another model is named, and none at all is called that.
+    *ctx.index.lock() = Arc::new(Mutex::new(None));
+    ctx.update_settings(choose("another")).await.unwrap();
+    let failed = |ctx: &Arc<AppContext>| {
+        let query = DocumentClustersQuery { root: root.clone() };
+        Arc::clone(ctx).cluster_documents(query)
+    };
+    let error = failed(&ctx).await.unwrap_err();
+    assert!(error.contains("stored") && error.contains("another"), "{error}");
+    let bare = tempdir().unwrap();
+    let (ctx, _rx, _loop) = AppContext::new(
+        bare.path().join("data"),
+        dir.path().join("settings.json"),
+        WorkerPaths::resolve(bare.path()),
+        Arc::new(MockEmitter { events: Default::default() }),
+    );
+    let error = failed(&ctx).await.unwrap_err();
+    assert!(error.contains("No semantic index found"), "{error}");
+}
+
 #[tokio::test]
 async fn sorting_stops_at_once_when_the_models_are_let_go_of() {
     let dir = tempdir().unwrap();

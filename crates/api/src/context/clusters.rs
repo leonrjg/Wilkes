@@ -96,6 +96,12 @@ impl AppContext {
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
 
+        // While Wilkes starts it is opened after the embedding model has loaded,
+        // which is not waited for here.
+        self.activate_index_from_disk().await;
+        if !self.is_index_loaded() {
+            return Err(self.why_no_index(&settings).await);
+        }
         let index = self.index.lock().clone();
         let wanted: Vec<PathBuf> = files.iter().map(|entry| entry.path.clone()).collect();
         let ctx = Arc::clone(&self);
@@ -104,7 +110,7 @@ impl AppContext {
                 let guard = index.lock().unwrap_or_else(|p| p.into_inner());
                 let index = guard
                     .as_ref()
-                    .ok_or_else(|| "No semantic index found. Build the index first.".to_string())?;
+                    .ok_or_else(|| "The semantic index was removed meanwhile.".to_string())?;
                 ctx.kept_document_vectors(index, &wanted).map_err(|e| format!("{e:#}"))?
             };
             let (held, vectors): (Vec<usize>, Vec<Vec<f32>>) = wanted
@@ -188,6 +194,21 @@ impl AppContext {
             sort,
             root: asked.clone(),
         })
+    }
+
+    /// Why no index is open: only one that does not exist is called missing.
+    async fn why_no_index(&self, settings: &Settings) -> String {
+        let selected = settings.semantic.selected.model.model_id();
+        match self.get_index_status(None).await {
+            Ok(None) => "No semantic index found. Build the index first.".to_string(),
+            Ok(Some(status)) if status.model_id != selected => format!(
+                "The semantic index was built with {}, and {selected} is the model selected now. \
+                 Select that one again, or build the index with this one.",
+                status.model_id
+            ),
+            Ok(Some(_)) => "The semantic index could not be opened. The log says why.".to_string(),
+            Err(error) => format!("The semantic index cannot be read: {error:#}"),
+        }
     }
 
     /// [`SemanticIndex::document_vectors`], reading only the passages of what
