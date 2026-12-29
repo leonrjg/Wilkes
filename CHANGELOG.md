@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- Files and folders dropped on a window are added again once a browser pane has been opened in it. From then until the app was restarted, or the pane closed, drops did nothing; the agent's browser kept it so even after it was closed, because that one is only hidden.
 - The reader's remarks are no longer drawn on top of the text.
 - A reader's remark that only repeats its sentence is not shown. Small language models write those.
 - LOVM's dots beside the text no longer drift left into the line numbers, and the text does not move when the first mark arrives.

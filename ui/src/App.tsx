@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect, type ComponentPropsWithoutRef, type ReactNode } from "react";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { BookOpen, Bookmark, Cloud, Cpu, Share2, Globe, MessageSquare, Settings as SettingsIcon, ChevronDown, ChevronUp, Loader, Plus, Sidebar } from "react-feather";
 import SearchBar from "./components/SearchBar";
 import ResultList, { type ResultListHandle } from "./components/ResultList";
@@ -298,7 +298,10 @@ export default function App() {
     let disposed = false;
     let unlisten: (() => void) | undefined;
 
-    getCurrentWebview().onDragDropEvent(async (event) => {
+    // The window's event, not the webview's: once the window also holds a
+    // browser pane, even a hidden one, Tauri addresses a drag over the page to
+    // the window alone, and a listener on the webview hears nothing.
+    getCurrentWindow().onDragDropEvent(async (event) => {
       const payload = event.payload;
       if (payload.type === "leave") {
         fileTreeRef.current?.externalDragEnd();

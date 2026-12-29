@@ -90,18 +90,17 @@ vi.mock("./services", () => ({
 type DropPayload = { type: string; paths?: string[]; position?: { x: number; y: number } };
 const dropHandlers: ((event: { payload: DropPayload }) => unknown)[] = [];
 
-vi.mock("@tauri-apps/api/webview", () => ({
-  getCurrentWebview: vi.fn(() => ({
+const setWindowTitle = vi.fn((_title: string) => Promise.resolve());
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: vi.fn(() => ({
+    setTitle: setWindowTitle,
+    // Drops are heard on the window: a window holding a browser pane does not
+    // report them to its webview.
     onDragDropEvent: vi.fn((handler) => {
       dropHandlers.push(handler);
       return Promise.resolve(() => {});
     }),
   })),
-}));
-
-const setWindowTitle = vi.fn((_title: string) => Promise.resolve());
-vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: vi.fn(() => ({ setTitle: setWindowTitle })),
 }));
 
 /** Deliver a native drop to the handler App registered, at the window position
