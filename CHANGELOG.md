@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- A search result's file name is shown in full when the pointer rests on it.
 - A search whose results arrive in quick succession, as they can while an index is being built, no longer fails with "Minified React error #185".
 - Files and folders dropped on a window are added again once a browser pane has been opened in it. From then until the app was restarted, or the pane closed, drops did nothing; the agent's browser kept it so even after it was closed, because that one is only hidden.
 - The reader's remarks are no longer drawn on top of the text.

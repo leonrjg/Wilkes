@@ -1546,9 +1546,11 @@ function FileHeader({
     >
       <AdditionalRootsIndicator roots={additionalRoots} />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-xs font-semibold text-[var(--text-main)]">
-          {fileName(path)}
-        </span>
+        <Tooltip content={fileName(path)} className="break-words">
+          <span className="truncate text-xs font-semibold text-[var(--text-main)]">
+            {fileName(path)}
+          </span>
+        </Tooltip>
         {title && (
           <Tooltip content={title}>
             <span className="truncate text-[11px] font-normal text-[var(--text-muted)]">

@@ -1987,6 +1987,17 @@ describe("ResultList", () => {
     expect(screen.getByText("119.txt")).toBeInTheDocument();
   });
 
+  it("shows a result's full file name on hover", () => {
+    const name = "A Survey on Evaluation of LLM-based Agents and Everything After.pdf";
+    useSearchStore.setState({
+      hasQuery: true,
+      results: [{ path: `/test/${name}`, file_type: "PlainText", matches: [] }],
+    });
+    renderWithToasts();
+    fireEvent.mouseEnter(screen.getByText(name));
+    expect(screen.getByRole("tooltip")).toHaveTextContent(name);
+  });
+
   it("drops the keyboard position when the results change", () => {
     const file = (path: string) => ({ path, file_type: "PlainText" as const, matches: [] });
     useSearchStore.setState({ hasQuery: true, results: [file("/test/a.txt"), file("/test/b.txt")] });
