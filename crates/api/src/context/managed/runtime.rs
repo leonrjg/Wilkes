@@ -76,7 +76,7 @@ impl AppContext {
             selected.model.clone(),
         )?;
         let embedder = self
-            .load_embedder(installer)
+            .load_embedder_reporting(installer)
             .await
             .map_err(|error| format!("Could not load managed embedder: {error:#}"))?
             .ok_or_else(|| {

@@ -796,10 +796,15 @@ impl EmbedderInstaller for CandleInstaller {
 
     async fn install(&self, data_dir: &Path, tx: ProgressTx) -> anyhow::Result<()> {
         let model = self.model.clone();
+        // A model already here is not announced as a download.
+        let missing = !self.is_available(data_dir);
         let data_dir = data_dir.to_path_buf();
         let progress_tx = tx.clone();
         tokio::task::spawn_blocking(move || install_local(&data_dir, &model, Some(progress_tx)))
             .await??;
+        if !missing {
+            return Ok(());
+        }
 
         let _ = tx
             .send(EmbedProgress::Download(DownloadProgress {

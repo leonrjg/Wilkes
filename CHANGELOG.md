@@ -30,6 +30,8 @@
 - The reader's remarks are no longer drawn on top of the text.
 - A reader's remark that only repeats its sentence is not shown. Small language models write those.
 - LOVM's dots beside the text no longer drift left into the line numbers, and the text does not move when the first mark arrives.
+- Embedding on another Wilkes installs the model there when it is missing. With a built-in SBERT model such as e5-small-v2, the other instance said the download was done without downloading anything, then refused to embed with `MODEL_NOT_INSTALLED`. The fix is in the instance that embeds, so that one has to be updated.
+- Turning on embedding on another Wilkes, or starting with it on, downloads the index's model there if it is missing, with its progress shown and Cancel to stop waiting for it. It used to ask you to download the model from the model list first.
 - With semantic search switched off, the editor said "Semantic index is not available" after every pause in typing. The index was there: completions need the embedding model, which is not loaded while semantic search is off. The editor now says so where it said "Ready", and asks for no completion.
 
 ### Removed

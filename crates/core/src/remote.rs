@@ -70,7 +70,8 @@ impl RemoteSeal {
         std::mem::take(&mut *current).cancel();
     }
 
-    pub(crate) fn token(&self) -> CancellationToken {
+    /// The token a request starting now is cancelled by.
+    pub fn token(&self) -> CancellationToken {
         self.current
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

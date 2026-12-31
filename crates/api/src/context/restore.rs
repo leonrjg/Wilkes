@@ -196,7 +196,7 @@ impl AppContext {
         &self,
         installer: Arc<dyn EmbedderInstaller>,
     ) -> Option<Arc<dyn Embedder>> {
-        match self.load_embedder(installer).await {
+        match self.load_embedder_reporting(installer).await {
             Ok(Some(embedder)) => {
                 *self.embedder_unavailable.lock() = None;
                 Some(embedder)
@@ -250,10 +250,10 @@ impl AppContext {
     pub(super) async fn load_embedder(
         &self,
         installer: Arc<dyn EmbedderInstaller>,
+        progress: ProgressTx,
     ) -> anyhow::Result<Option<Arc<dyn Embedder>>> {
-        let (probe_tx, _) = tokio::sync::mpsc::channel(1);
         installer
-            .install(&self.model_dir, probe_tx)
+            .install(&self.model_dir, progress)
             .await
             .map_err(|err| anyhow::anyhow!("Failed to probe model dimensions: {err:#}"))?;
         if !installer.is_available(&self.model_dir) {
@@ -265,6 +265,38 @@ impl AppContext {
             .map_err(|err| anyhow::anyhow!("building the embedder panicked: {err}"))?
             .map_err(|err| anyhow::anyhow!("building the embedder failed: {err:#}"))?;
         Ok(Some(embedder))
+    }
+    /// [`Self::load_embedder`] for a load that no download or build started:
+    /// a model that is missing is fetched, and shown as the download it is.
+    ///
+    /// A load that had nothing to fetch announces nothing. One that did is
+    /// ended by `embed-done` or `embed-error`, as a download from the model
+    /// list is; a cancelled one by the empty error that says so.
+    pub(super) async fn load_embedder_reporting(
+        &self,
+        installer: Arc<dyn EmbedderInstaller>,
+    ) -> anyhow::Result<Option<Arc<dyn Embedder>>> {
+        let (progress_tx, progress_rx) = tokio::sync::mpsc::channel::<EmbedProgress>(64);
+        let cancelled = self.remote_embedding_seal.token();
+        let forward = tokio::spawn(Self::forward_embed_progress(
+            Arc::clone(&self.events),
+            progress_rx,
+        ));
+        let loaded = self.load_embedder(installer, progress_tx).await;
+        let announced = forward.await.unwrap_or_else(|error| {
+            error!("load_embedder: forwarding the download's progress failed: {error}");
+            false
+        });
+        if announced {
+            match &loaded {
+                Ok(_) => self
+                    .events
+                    .emit("embed-done", serde_json::json!({ "operation": "Download" })),
+                Err(_) if cancelled.is_cancelled() => self.emit_embed_error("Download", ""),
+                Err(error) => self.emit_embed_error("Download", format!("{error:#}")),
+            }
+        }
+        loaded
     }
     pub(super) async fn restore_index(
         &self,

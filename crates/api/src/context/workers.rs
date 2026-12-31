@@ -174,6 +174,7 @@ impl AppContext {
         for manager in self.managers() {
             manager.request_shutdown();
         }
+        self.remote_embedding_seal.interrupt();
         self.remote_generation_seal.interrupt();
         self.remote_reading_seal.interrupt();
     }

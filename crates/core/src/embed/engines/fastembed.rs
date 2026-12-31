@@ -479,6 +479,10 @@ impl EmbedderInstaller for FastembedInstaller {
     }
 
     async fn install(&self, data_dir: &Path, tx: ProgressTx) -> anyhow::Result<()> {
+        // A model already here is not announced as a download.
+        if self.is_available(data_dir) {
+            return Ok(());
+        }
         let _ = tx
             .send(EmbedProgress::Download(DownloadProgress {
                 bytes_received: 0,

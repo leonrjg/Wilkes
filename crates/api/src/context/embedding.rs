@@ -258,8 +258,10 @@ impl AppContext {
         }
         let installer =
             self.embedder_installer(&location, address.engine, address.model.clone())?;
+        // Known to be here, so there is no download to report.
+        let (progress_tx, _) = mpsc::channel(1);
         let embedder = self
-            .load_embedder(installer)
+            .load_embedder(installer, progress_tx)
             .await
             .map_err(|error| format!("Could not load {}: {error:#}", address.model.model_id()))?
             .ok_or_else(|| {

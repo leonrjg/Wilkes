@@ -917,3 +917,86 @@ async fn test_clear_restore_state_settings_direct() {
     ctx.clear_restore_state_settings().await;
     assert!(!ctx.settings().await.semantic.enabled);
 }
+
+/// Stands in for a model that has to be fetched, and that a cancellation
+/// stops: `install` reports one step and then ends or waits for the seal.
+struct FetchingInstaller {
+    waits_for: Option<Arc<AppContext>>,
+}
+
+#[async_trait::async_trait]
+impl EmbedderInstaller for FetchingInstaller {
+    fn is_available(&self, _data_dir: &Path) -> bool {
+        true
+    }
+
+    async fn install(&self, _data_dir: &Path, tx: ProgressTx) -> anyhow::Result<()> {
+        assert!(!tx.is_closed(), "nobody watches the download");
+        let step = wilkes_core::models::progress::DownloadProgress {
+            bytes_received: 1,
+            total_bytes: 2,
+            done: false,
+        };
+        tx.send(EmbedProgress::Download(step)).await?;
+        if let Some(ctx) = &self.waits_for {
+            let seal = ctx.remote_embedding_seal.token();
+            ctx.cancel_embed().await;
+            seal.cancelled().await;
+            anyhow::bail!("cancelled");
+        }
+        Ok(())
+    }
+
+    fn uninstall(&self, _data_dir: &Path) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn build(&self, _data_dir: &Path) -> anyhow::Result<Arc<dyn Embedder>> {
+        Ok(Arc::new(MockEmbedder::default()))
+    }
+}
+
+#[tokio::test]
+async fn a_restore_that_has_to_download_shows_it_and_says_when_it_ended() {
+    let dir = tempdir().unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let ctx = generation_ctx(dir.path(), Arc::clone(&events));
+    let taken = || std::mem::take(&mut *events.lock().unwrap());
+    let names = |events: &[(String, Value)]| {
+        events
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>()
+    };
+
+    let fetched = Arc::new(FetchingInstaller { waits_for: None });
+    assert!(ctx.restore_embedder_with(fetched).await.is_some());
+    assert_eq!(names(&taken()), ["embed-progress", "embed-done"]);
+
+    // Cancelled from the interface, with no download or build registered.
+    let cancelled = Arc::new(FetchingInstaller {
+        waits_for: Some(Arc::clone(&ctx)),
+    });
+    let load = ctx.restore_embedder_with(cancelled);
+    let restored = tokio::time::timeout(std::time::Duration::from_secs(3), load)
+        .await
+        .expect("a cancelled download went on");
+    assert!(restored.is_none());
+    let events = taken();
+    assert_eq!(names(&events), ["embed-progress", "embed-error"]);
+    assert_eq!(
+        events[1].1["message"], "",
+        "a cancellation is not a failure"
+    );
+
+    // A model that was there all along is loaded without a word.
+    let present = Arc::new(FakeInstaller {
+        install_calls: Arc::new(AtomicUsize::new(0)),
+        build_calls: Arc::new(AtomicUsize::new(0)),
+        available: true,
+        install_should_fail: false,
+        build_should_fail: false,
+    });
+    assert!(ctx.restore_embedder_with(present).await.is_some());
+    assert!(taken().is_empty());
+}
