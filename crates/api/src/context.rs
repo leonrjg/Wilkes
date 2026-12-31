@@ -47,7 +47,7 @@ use wilkes_core::integrations::zotero::ZoteroClient;
 use wilkes_core::integrations::{IntegrationRegistry, LiteratureSource};
 use wilkes_core::metadata::cache::{FileIdentity, MetadataCache, MetadataSource};
 use wilkes_core::metadata::doi::normalize_doi;
-use wilkes_core::models::progress::{EmbedProgress, ReindexProgress};
+use wilkes_core::models::progress::{EmbedProgress, ProgressTx, ReindexProgress};
 use wilkes_core::read::engines::dispatch::{self as read_dispatch, ReadingLocation};
 use wilkes_core::read::engines::remote::{HostRead, PrepareReaderEvent, ReadEvent, ReaderAddress};
 use wilkes_core::read::{Reader, ReaderCapability, ReaderCatalogue};

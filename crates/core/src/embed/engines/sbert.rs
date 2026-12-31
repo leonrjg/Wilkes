@@ -283,8 +283,20 @@ impl EmbedderInstaller for SBERTInstaller {
     async fn install(&self, _data_dir: &Path, progress_tx: ProgressTx) -> anyhow::Result<()> {
         let model_id = self.model.model_id();
 
-        // If it's a built-in model, we already know the dimension.
+        // A built-in model's dimension is known without asking, but its files
+        // may still be missing, and an install that ends without them has not
+        // installed anything: another Wilkes that asked for the model here is
+        // refused it on its next request. The probe is the download.
         if let Some(m) = built_in(model_id) {
+            if !is_sbert_model_cached(&self.manager.paths().hub_cache(), model_id) {
+                let dimension = self.probe(None, &progress_tx).await?;
+                anyhow::ensure!(
+                    dimension == m.dimension,
+                    "{model_id} embeds into {dimension} dimensions where its catalogue entry \
+                     says {}",
+                    m.dimension
+                );
+            }
             *self.dimension.lock().unwrap() = Some(m.dimension);
             return Ok(());
         }
@@ -400,16 +412,15 @@ mod tests {
         }
     }
 
-    /// From the catalogue to the line the worker reads: a Python that answers
-    /// with what it was asked stands in for the real one, in the environment
-    /// a stand-in `uv` makes for it.
+    /// A running worker manager whose Python is `python`, a shell script, in
+    /// the environment a stand-in `uv` makes for it.
     #[cfg(unix)]
-    #[tokio::test]
-    async fn the_worker_is_told_which_models_to_load_without_their_own_code() {
+    fn manager_running(dir: &Path, python: &str) -> WorkerManager {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = tempdir().unwrap();
-        let uv = dir.path().join("uv");
+        fs::write(dir.join("python3"), python).unwrap();
+        fs::set_permissions(dir.join("python3"), fs::Permissions::from_mode(0o755)).unwrap();
+        let uv = dir.join("uv");
         fs::write(
             &uv,
             r#"#!/bin/sh
@@ -424,8 +435,102 @@ case "$1 $2" in
         ;;
     venv*)
         mkdir -p "$2/bin"
-        cat > "$2/bin/python3" <<'EOF'
-#!/bin/sh
+        cp "$(dirname "$0")/python3" "$2/bin/python3"
+        ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&uv, fs::Permissions::from_mode(0o755)).unwrap();
+        let requirements_path = dir.join("requirements.txt");
+        fs::write(&requirements_path, "torch\n").unwrap();
+
+        let (manager, _events, run) = crate::worker::manager::WorkerManager::new(
+            crate::worker::manager::WorkerPaths {
+                python_override: None,
+                python_package_dir: dir.to_path_buf(),
+                requirements_path,
+                uv_bin: uv,
+                worker_bin: dir.join("unused"),
+                data_dir: dir.to_path_buf(),
+            },
+            crate::worker::ipc::WorkerKind::Embed,
+        );
+        tokio::spawn(run);
+        manager
+    }
+
+    /// What a download leaves of `model_id` where the worker downloads to.
+    fn cache_model(manager: &WorkerManager, model_id: &str) {
+        let folder = format!("models--{}", model_id.replace('/', "--"));
+        let snapshot = manager.paths().hub_cache().join(folder);
+        fs::create_dir_all(snapshot.join("snapshots").join("abc")).unwrap();
+    }
+
+    /// A host that ends an install without the model refuses the next request
+    /// for it, so the install has to be what fetches it: once, since the
+    /// stand-in worker fails a second request.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn installing_a_built_in_model_downloads_it_once() {
+        let dir = tempdir().unwrap();
+        let model_id = "intfloat/e5-small-v2";
+        let snapshot = "huggingface/hub/models--intfloat--e5-small-v2/snapshots/abc";
+        let python = format!(
+            r#"#!/bin/sh
+[ "$2" = "wilkes_python_worker" ] || exit 0
+while read -r request; do
+    if [ -d "{root}/{snapshot}" ]; then
+        echo '{{"Error":"asked twice"}}'
+    else
+        mkdir -p "{root}/{snapshot}"
+        echo '{{"Progress":{{"Download":{{"bytes_received":5,"total_bytes":9,"done":false}}}}}}'
+        echo '{{"Info":{{"dimension":384,"max_seq_length":512}}}}'
+    fi
+    echo '"Done"'
+done
+"#,
+            root = dir.path().display()
+        );
+        let manager = manager_running(dir.path(), &python);
+        let listed =
+            |manager: &WorkerManager| is_sbert_model_cached(&manager.paths().hub_cache(), model_id);
+        assert!(!listed(&manager));
+
+        // The second installer finds the model there and asks for nothing.
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        for _ in 0..2 {
+            SBERTInstaller::new(
+                EmbedderModel(model_id.to_string()),
+                manager.clone(),
+                "cpu".to_string(),
+                16,
+            )
+            .install(dir.path(), tx.clone())
+            .await
+            .unwrap();
+            assert!(listed(&manager));
+        }
+
+        drop(tx);
+        let mut downloads = 0;
+        while let Some(progress) = rx.recv().await {
+            if matches!(progress, EmbedProgress::Download(_)) {
+                downloads += 1;
+            }
+        }
+        assert_eq!(downloads, 1);
+    }
+
+    /// From the catalogue to the line the worker reads: a Python that answers
+    /// with what it was asked stands in for the real one.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_worker_is_told_which_models_to_load_without_their_own_code() {
+        let dir = tempdir().unwrap();
+        let manager = manager_running(
+            dir.path(),
+            r#"#!/bin/sh
 [ "$2" = "wilkes_python_worker" ] || exit 0
 while read -r request; do
     case "$request" in
@@ -435,29 +540,8 @@ while read -r request; do
     esac
     echo '"Done"'
 done
-EOF
-        chmod +x "$2/bin/python3"
-        ;;
-esac
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(&uv, fs::Permissions::from_mode(0o755)).unwrap();
-        let requirements_path = dir.path().join("requirements.txt");
-        fs::write(&requirements_path, "torch\n").unwrap();
-
-        let (manager, _events, run) = crate::worker::manager::WorkerManager::new(
-            crate::worker::manager::WorkerPaths {
-                python_override: None,
-                python_package_dir: dir.path().to_path_buf(),
-                requirements_path,
-                uv_bin: uv,
-                worker_bin: dir.path().join("unused"),
-                data_dir: dir.path().to_path_buf(),
-            },
-            crate::worker::ipc::WorkerKind::Embed,
         );
-        tokio::spawn(run);
 
         for (model_id, ignored) in [
             ("nomic-ai/nomic-embed-text-v1", true),
@@ -527,6 +611,7 @@ esac
             crate::worker::manager::WorkerPaths::resolve(dir.path()),
             crate::worker::ipc::WorkerKind::Embed,
         );
+        cache_model(&manager, "intfloat/e5-small-v2");
         let installer = SBERTInstaller::new(
             EmbedderModel("intfloat/e5-small-v2".to_string()),
             manager,
@@ -855,6 +940,7 @@ esac
             crate::worker::manager::WorkerPaths::resolve(dir.path()),
             crate::worker::ipc::WorkerKind::Embed,
         );
+        cache_model(&manager, "nomic-ai/nomic-embed-text-v1");
         let installer = SBERTInstaller::new(
             EmbedderModel("nomic-ai/nomic-embed-text-v1".to_string()),
             manager,

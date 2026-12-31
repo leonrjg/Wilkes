@@ -253,11 +253,10 @@ impl RemoteInstaller {
                 ))
             })?;
         if !model.locally_available {
-            // A download nobody is watching is not started. Restoring a
-            // workspace or loading a managed corpus installs with no one to
-            // report to; letting those fetch a model onto the host would be a
-            // download with no progress and nothing to cancel it from. The
-            // model list's download, and a build, both listen.
+            // A download nobody is watching is not started: it would have no
+            // progress and nothing to cancel it from. Everything that loads a
+            // model for this instance listens — the model list's download, a
+            // build, a workspace restoring, a managed corpus.
             if tx.is_closed() {
                 return Err(WorkerFault::reported(format!(
                     "Wilkes host {} does not have {} model {}; download it from the model \

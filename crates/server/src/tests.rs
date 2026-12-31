@@ -2029,9 +2029,11 @@ async fn generating_with_an_absent_model_is_refused_not_downloaded() {
 
 /// What a stand-in host would read with, and a Python worker that reads with
 /// it: `uv` is a script, and so is the Python it installs. A text of "slow" is
-/// read until its caller withdraws it, which leaves `withdrawn` behind.
+/// read until its caller withdraws it, which leaves `withdrawn` behind. The
+/// worker also embeds with `HOST_EMBEDDER`, which the host does not have until
+/// the worker is asked about it.
 #[cfg(unix)]
-fn reading_host() -> (tempfile::TempDir, Arc<AppState>) {
+fn python_host() -> (tempfile::TempDir, Arc<AppState>) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
@@ -2071,6 +2073,14 @@ while read -r request; do
         *'"op":"token_logprobs"'*)
             echo '{"Read":{"kind":"token_logprobs","tokens":[{"start":0,"end":2,"logprob":-0.5,"alternatives":[]}],"expected":null}}'
             echo '{"Done":null}' ;;
+        *'"mode":"info"'*)
+            mkdir -p "ROOT/huggingface/hub/EMBEDDER/snapshots/c0ffee"
+            echo '{"Progress":{"Download":{"bytes_received":5,"total_bytes":9,"done":false}}}'
+            echo '{"Info":{"dimension":384,"max_seq_length":512}}'
+            echo '{"Done":null}' ;;
+        *'"mode":"embed"'*)
+            echo '{"Embeddings":[VECTOR]}'
+            echo '{"Done":null}' ;;
     esac
 done
 WORKER
@@ -2078,7 +2088,12 @@ WORKER
         ;;
 esac
 "#
-    .replace("ROOT", root.to_str().unwrap());
+    .replace("ROOT", root.to_str().unwrap())
+    .replace(
+        "EMBEDDER",
+        &format!("models--{}", HOST_EMBEDDER.replace('/', "--")),
+    )
+    .replace("VECTOR", &format!("{:?}", [0.5_f32; 384]));
     std::fs::write(&paths.uv_bin, script).unwrap();
     std::fs::set_permissions(&paths.uv_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(&paths.requirements_path, "transformers==5.22.1\n").unwrap();
@@ -2108,6 +2123,65 @@ esac
 
 #[cfg(unix)]
 const READER_MODEL: &str = "Qwen/Qwen3-0.6B-Base";
+#[cfg(unix)]
+const HOST_EMBEDDER: &str = "intfloat/e5-small-v2";
+
+/// One Wilkes embedding on another, both real, with a built-in model the host
+/// does not have: the host downloads it and embeds with it. Its install used
+/// to end without the model, and the next request was refused with
+/// `MODEL_NOT_INSTALLED`.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_the_host_lacks_is_installed_there() {
+    use wilkes_core::embed::engines::remote::RemoteInstaller;
+    use wilkes_core::embed::installer::EmbedderInstaller;
+    use wilkes_core::models::progress::EmbedProgress;
+    use wilkes_core::remote::{RemoteHost, RemoteSeal};
+
+    let (_host_dir, host) = python_host();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host_url = format!("http://{}", listener.local_addr().unwrap());
+    let token: ApiToken = Arc::new(std::sync::RwLock::new(None));
+    let app = api_router(Arc::clone(&host), token);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let remote = Arc::new(RemoteHost::new(&host_url, None).unwrap());
+    let has_it = || async {
+        let manifest = remote.capabilities().await.unwrap();
+        let found = manifest
+            .models
+            .into_iter()
+            .find(|model| model.model_id == HOST_EMBEDDER);
+        found.unwrap().locally_available
+    };
+    assert!(!has_it().await);
+
+    let installer = RemoteInstaller::new(
+        Arc::clone(&remote),
+        RemoteSeal::new(),
+        EmbeddingEngine::SBERT,
+        wilkes_core::types::EmbedderModel(HOST_EMBEDDER.to_string()),
+    );
+    let (progress, mut steps) = tokio::sync::mpsc::channel(64);
+    installer
+        .install(std::path::Path::new("."), progress)
+        .await
+        .unwrap();
+    let mut downloaded = false;
+    while let Some(step) = steps.recv().await {
+        downloaded |= matches!(step, EmbedProgress::Download(_));
+    }
+    assert!(downloaded, "the download was not shown");
+    assert!(has_it().await);
+
+    let embedder = installer.build(std::path::Path::new(".")).unwrap();
+    let vectors = tokio::task::spawn_blocking(move || embedder.embed_query(&["what"]))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(vectors, vec![vec![0.5_f32; 384]]);
+    host.context().kill_all_workers();
+}
 
 /// One Wilkes reading on another, both real: the host reads with its own
 /// worker without adopting the model, a read withdrawn here is withdrawn
@@ -2122,7 +2196,7 @@ async fn a_draft_is_read_on_another_wilkes() {
     use wilkes_core::read::{is_cancelled, ReaderEngine};
     use wilkes_core::remote::{RemoteHost, RemoteSeal};
 
-    let (host_dir, host) = reading_host();
+    let (host_dir, host) = python_host();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host_url = format!("http://{}", listener.local_addr().unwrap());
     let token: ApiToken = Arc::new(std::sync::RwLock::new(Some("secret".to_string())));

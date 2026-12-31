@@ -935,16 +935,20 @@ impl AppContext {
             .emit("embed-done", serde_json::json!({ "operation": "Build" }));
         Ok(())
     }
+    /// Pass on every step reported, and say whether there was any.
     pub(super) async fn forward_embed_progress(
         events: Arc<dyn EventEmitter>,
         mut progress_rx: mpsc::Receiver<EmbedProgress>,
-    ) {
+    ) -> bool {
+        let mut any = false;
         while let Some(progress) = progress_rx.recv().await {
+            any = true;
             events.emit(
                 "embed-progress",
                 serde_json::to_value(&progress).unwrap_or_default(),
             );
         }
+        any
     }
     pub(super) fn spawn_build_index_task(
         self: Arc<Self>,
@@ -1185,7 +1189,9 @@ impl AppContext {
         self: &Arc<Self>,
         installer: Arc<dyn EmbedderInstaller>,
     ) -> Result<(), String> {
-        match self.load_embedder(installer).await {
+        // Downloaded a moment ago, by the task that calls this and reports it.
+        let (progress_tx, _) = mpsc::channel(1);
+        match self.load_embedder(installer, progress_tx).await {
             Ok(Some(embedder)) => {
                 *self.embedder.lock() = Some(embedder);
                 Ok(())

@@ -264,8 +264,17 @@ impl AppContext {
         if !settings.search_prefer_semantic {
             return;
         }
+        let remote_embedding = settings.remote_embedding.clone();
         if let Some(loaded) = self.load_restore_state(settings).await {
-            if !self.get_settings().await.search_prefer_semantic {
+            let now = self.get_settings().await;
+            if !now.search_prefer_semantic {
+                return;
+            }
+            // Loading can take as long as a download. One from a place the
+            // settings have since left must not attach over the one that
+            // replaced it.
+            if now.remote_embedding != remote_embedding {
+                info!("restore_state: embeddings moved while the model loaded; discarding it");
                 return;
             }
             self.finish_restore_state(&loaded.plan, loaded.embedder, loaded.index)
