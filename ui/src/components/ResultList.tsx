@@ -518,7 +518,14 @@ export default function ResultList({
   const sortMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [expandedFiles, setExpandedFiles] = useState<Set<number>>(new Set());
-  const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
+  // The keyboard position is a place in one set of results, so it is kept with
+  // the set it was taken in and is gone once another replaces it. Clearing it
+  // from an effect would answer every streamed result with a second update, and
+  // React fails a burst of those as an endless loop.
+  const [rowFocus, setRowFocus] = useState<{ results: typeof results; index: number } | null>(null);
+  const focusedRowIndex = rowFocus?.results === results ? rowFocus.index : null;
+  const setFocusedRowIndex = (index: number | null) =>
+    setRowFocus(index === null ? null : { results, index });
   const [showOmittedFiles, setShowOmittedFiles] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
@@ -538,7 +545,6 @@ export default function ResultList({
 
   useEffect(() => {
     if (results.length === 0) setExpandedFiles(new Set());
-    setFocusedRowIndex(null);
   }, [results]);
 
   useEffect(() => {

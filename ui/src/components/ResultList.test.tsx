@@ -1958,4 +1958,43 @@ describe("ResultList", () => {
     );
     await waitFor(() => expect(mockDeleteFile).toHaveBeenCalledWith("/test/file.txt"));
   });
+
+  // Results stream in one event each, and a busy window hands over many of them
+  // before React's scheduler gets a turn. React counts every commit that leaves
+  // an update pending, so a list that answers each result with another update
+  // fails with "Maximum update depth exceeded" partway through the burst.
+  it("takes a burst of streamed results without exceeding React's update depth", async () => {
+    const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    useSearchStore.setState({ hasQuery: true, searching: true });
+    renderWithToasts();
+    const previous = environment.IS_REACT_ACT_ENVIRONMENT;
+    environment.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      for (let index = 0; index < 120; index += 1) {
+        useSearchStore.setState((state) => ({
+          results: [
+            ...state.results,
+            { path: `/test/${index}.txt`, file_type: "PlainText", matches: [] },
+          ],
+        }));
+        // Lets the store's render commit, and no scheduled task run.
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+    } finally {
+      environment.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+    expect(screen.getByText("119.txt")).toBeInTheDocument();
+  });
+
+  it("drops the keyboard position when the results change", () => {
+    const file = (path: string) => ({ path, file_type: "PlainText" as const, matches: [] });
+    useSearchStore.setState({ hasQuery: true, results: [file("/test/a.txt"), file("/test/b.txt")] });
+    const { container } = renderWithToasts();
+    fireEvent.keyDown(screen.getByLabelText("Search results"), { key: "ArrowDown" });
+    expect(container.querySelector("[data-keyboard-focused]")).not.toBeNull();
+
+    act(() => useSearchStore.setState({ results: [file("/test/c.txt")] }));
+    expect(container.querySelector("[data-keyboard-focused]")).toBeNull();
+  });
 });
