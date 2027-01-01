@@ -124,6 +124,7 @@ function setViewerState(state: {
         previewLoading: state.previewLoading ?? false,
         previewError: state.previewError ?? null,
         pdfLoadAttempt: 0,
+        visit: 0,
         metadata: state.viewerMetadata ?? null,
         metadataStatus: state.viewerMetadataStatus ?? "idle",
         requestId: 1,
@@ -1084,6 +1085,17 @@ describe("PreviewPane", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(activeViewerTab(useViewerStore.getState())?.pdfLoadAttempt).toBe(1);
+  });
+
+  it("tells the reader when its match is opened again", () => {
+    const match = { path: "test.pdf", origin: { PdfPage: { page: 2, bbox: { x: 1, y: 2, width: 3, height: 4 } } } } as any;
+    setViewerState({ selectedMatch: match, previewData: { Pdf: { page: 2, highlight_bbox: null } } });
+
+    render(<PreviewPane />);
+    const before = mockPdfViewer.mock.lastCall?.[0].visit;
+    act(() => useViewerStore.getState().openMatch(match));
+
+    expect(mockPdfViewer.mock.lastCall?.[0].visit).toBe(before + 1);
   });
 
   it("renders created-at month and year in the metadata summary", () => {
@@ -2093,6 +2105,7 @@ describe("PreviewPane", () => {
         previewLoading: false,
         previewError: null,
         pdfLoadAttempt: 0,
+        visit: 0,
         metadata: null,
         metadataStatus: "idle" as const,
         requestId: 1,

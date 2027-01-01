@@ -125,6 +125,17 @@ describe("useViewerStore", () => {
     expect(api.getFileMetadata).toHaveBeenCalledTimes(2);
   });
 
+  it("sends the reader back to a match opened again, without reloading it", () => {
+    const active = () => activeViewerTab(useViewerStore.getState())!;
+    useViewerStore.getState().openMatch(textMatch("/docs/one.txt", 5));
+    const before = active();
+    useViewerStore.getState().openMatch(textMatch("/docs/one.txt", 5));
+
+    expect(active().visit).toBe(before.visit + 1);
+    expect(active().history).toHaveLength(1);
+    expect(active().requestId).toBe(before.requestId);
+  });
+
   it("keeps independent histories per tab", () => {
     useViewerStore.getState().openMatch(textMatch("/docs/one.txt", 1));
     useViewerStore.getState().openMatch(textMatch("/docs/one.txt", 5));

@@ -29,6 +29,7 @@ function tab(id: string, path: string): ViewerTab {
     previewLoading: false,
     previewError: null,
     pdfLoadAttempt: 0,
+    visit: 0,
     metadata: null,
     metadataStatus: "idle",
     requestId: 1,

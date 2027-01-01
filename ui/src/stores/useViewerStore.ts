@@ -38,6 +38,9 @@ export interface ViewerTab {
   previewLoading: boolean;
   previewError: string | null;
   pdfLoadAttempt: number;
+  /** Counts the times `match` was opened again while already open: the match is
+   *  the same, so this is what tells the reader to go back to it. */
+  visit: number;
   metadata: DocumentMetadata | null;
   metadataStatus: ViewerMetadataStatus;
   requestId: number;
@@ -451,6 +454,7 @@ function restorePersistedState(value: unknown): PaneLayout {
       previewLoading: false,
       previewError: null,
       pdfLoadAttempt: 0,
+      visit: 0,
       metadata: null,
       metadataStatus: "idle",
       requestId: 0,
@@ -613,7 +617,12 @@ export const useViewerStore = create<ViewerStore>()(
           // A path is open in one tab only: a document already open in another
           // pane is shown there, and that pane takes the focus.
           get().activateTab(existing.id);
-          if (sameMatch(existing.match, match)) return;
+          if (sameMatch(existing.match, match)) {
+            set((state) => ({
+              tabs: replaceTab(state.tabs, existing.id, (tab) => ({ ...tab, visit: tab.visit + 1 })),
+            }));
+            return;
+          }
 
           const requestId = existing.requestId + 1;
           set((state) => ({
@@ -648,6 +657,7 @@ export const useViewerStore = create<ViewerStore>()(
           previewLoading: false,
           previewError: null,
           pdfLoadAttempt: 0,
+          visit: 0,
           metadata: null,
           metadataStatus: "idle",
           requestId: 0,

@@ -280,6 +280,7 @@ function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneVi
   const previewLoading = activeTab?.previewLoading ?? false;
   const previewError = activeTab?.previewError ?? null;
   const pdfLoadAttempt = activeTab?.pdfLoadAttempt ?? 0;
+  const visit = activeTab?.visit ?? 0;
   const viewerMetadata = activeTab?.metadata ?? null;
   const viewerMetadataStatus = activeTab?.metadataStatus ?? "idle";
   const canGoBack = activeTab != null && activeTab.historyIndex > 0;
@@ -1098,6 +1099,7 @@ function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneVi
                 source={comicSource}
                 page={pdfPage}
                 highlight_bbox={pdfBbox}
+                visit={visit}
                 decorations={readerDecorations}
                 onRenderSuccess={() => setIsPdfRendering(false)}
                 onPageChange={handleChatPageChange}
@@ -1119,6 +1121,7 @@ function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneVi
                 loadAttempt={pdfLoadAttempt}
                 page={pdfPage}
                 highlight_bbox={pdfBbox}
+                visit={visit}
                 search_locator={pdfSearchLocator}
                 decorations={readerDecorations}
                 textSubstitutions={pdfSuperseded}
@@ -1135,6 +1138,7 @@ function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneVi
                 documentPath={selectedMatch.path}
                 restoreScrollPosition={shouldRestoreSourceScroll}
                 highlightRange={renderedHighlightRange}
+                visit={visit}
                 decorations={readerDecorations}
                 slots={{ selectionActions: selectionActionsSlot }}
               />
@@ -1144,6 +1148,7 @@ function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneVi
                 documentPath={selectedMatch.path}
                 restoreScrollPosition={shouldRestoreSourceScroll}
                 highlightRange={renderedHighlightRange}
+                visit={visit}
                 decorations={readerDecorations}
                 slots={{ selectionActions: selectionActionsSlot }}
               />
@@ -1164,6 +1169,7 @@ function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneVi
                 documentPath={selectedMatch.path}
                 restoreScrollPosition={shouldRestoreSourceScroll}
                 highlightLine={displayData.Text.highlight_line}
+                visit={visit}
                 highlightRange={utf8ByteRangeToUtf16Range(
                   displayData.Text.content,
                   displayData.Text.highlight_range,
