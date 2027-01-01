@@ -190,7 +190,7 @@ pub(super) async fn search_documents(
         },
     };
     let max_file_size = search.clone().max_search_file_size().await;
-    let (query, max_files) = build_search_query(root, params, max_file_size)?;
+    let query = build_search_query(root, params, max_file_size)?;
     let root = display_path(&query.root);
     let file = match &query.scope {
         wilkes_core::types::SearchScope::Corpus | wilkes_core::types::SearchScope::All => None,
@@ -199,7 +199,7 @@ pub(super) async fn search_documents(
     let query_text = query.pattern.clone();
     let mut collected = search
         .clone()
-        .search(query, max_files)
+        .search(query)
         .await
         // Only a semantic-only search fails for want of an index. Combined
         // reduces instead, and says so through its notes below.
@@ -261,8 +261,8 @@ pub(super) async fn search_documents(
         root,
         file,
         matches,
+        truncated: collected.stats.has_more,
         stats: collected.stats,
-        truncated: collected.truncated,
         complete: collected.complete,
         notes,
     })
@@ -656,7 +656,7 @@ pub(super) fn build_search_query(
     root: PathBuf,
     params: SearchParams,
     max_file_size: u64,
-) -> Result<(wilkes_core::types::SearchQuery, usize), String> {
+) -> Result<wilkes_core::types::SearchQuery, String> {
     let mode = params.mode;
     let pattern = params.query.trim().to_string();
     if pattern.is_empty() {
@@ -671,36 +671,34 @@ pub(super) fn build_search_query(
         .context_lines
         .unwrap_or(DEFAULT_SEARCH_CONTEXT_LINES)
         .min(MAX_SEARCH_CONTEXT_LINES);
-    Ok((
-        wilkes_core::types::SearchQuery {
-            pattern,
-            is_regex: mode == SearchModeParam::Exact && params.is_regex.unwrap_or(false),
-            case_sensitive: params.case_sensitive.unwrap_or(false),
-            root,
-            max_results,
-            respect_gitignore: true,
-            max_file_size,
-            context_lines,
-            mode: match mode {
-                SearchModeParam::Exact => wilkes_core::types::SearchMode::Grep,
-                SearchModeParam::Semantic => wilkes_core::types::SearchMode::Semantic,
-                SearchModeParam::Combined => wilkes_core::types::SearchMode::Hybrid,
-            },
-            scope: if let Some(path) = params.file {
-                wilkes_core::types::SearchScope::File {
-                    path: PathBuf::from(path),
-                }
-            } else if params.scope == Some(SearchScopeParam::All) {
-                wilkes_core::types::SearchScope::All
-            } else {
-                wilkes_core::types::SearchScope::Corpus
-            },
-            supported_extensions: Vec::new(),
-            collection_id: params.collection_id,
-            tag_ids: Vec::new(),
-        },
+    Ok(wilkes_core::types::SearchQuery {
+        pattern,
+        is_regex: mode == SearchModeParam::Exact && params.is_regex.unwrap_or(false),
+        case_sensitive: params.case_sensitive.unwrap_or(false),
+        root,
         max_results,
-    ))
+        page: params.page.unwrap_or(1),
+        respect_gitignore: true,
+        max_file_size,
+        context_lines,
+        mode: match mode {
+            SearchModeParam::Exact => wilkes_core::types::SearchMode::Grep,
+            SearchModeParam::Semantic => wilkes_core::types::SearchMode::Semantic,
+            SearchModeParam::Combined => wilkes_core::types::SearchMode::Hybrid,
+        },
+        scope: if let Some(path) = params.file {
+            wilkes_core::types::SearchScope::File {
+                path: PathBuf::from(path),
+            }
+        } else if params.scope == Some(SearchScopeParam::All) {
+            wilkes_core::types::SearchScope::All
+        } else {
+            wilkes_core::types::SearchScope::Corpus
+        },
+        supported_extensions: Vec::new(),
+        collection_id: params.collection_id,
+        tag_ids: Vec::new(),
+    })
 }
 
 pub(super) fn structured(value: impl Serialize) -> CallToolResult {

@@ -5,8 +5,8 @@ pub mod semantic;
 
 use crate::extract::ExtractorRegistry;
 use crate::types::{
-    FileMatches, SearchCapabilities, SearchDocument, SearchField, SearchFieldMatch, SearchMode,
-    SearchQuery,
+    FileMatches, Match, SearchCapabilities, SearchDocument, SearchField, SearchFieldMatch,
+    SearchMode, SearchQuery,
 };
 use grep_matcher::Matcher;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
@@ -35,17 +35,15 @@ pub struct SearchOutcome {
     /// handle whose resident index was unavailable. A non-zero value indicates
     /// a lifecycle/load problem rather than ordinary per-document fallback.
     pub index_unavailable_fallbacks: usize,
+    /// Whether hits remain past the page that was sent.
+    pub has_more: bool,
 }
 
 impl From<Vec<String>> for SearchOutcome {
     fn from(errors: Vec<String>) -> Self {
         Self {
             errors,
-            hyde_documents: Vec::new(),
-            files_scanned: None,
-            indexed_pdf_reads: 0,
-            live_pdf_fallbacks: 0,
-            index_unavailable_fallbacks: 0,
+            ..Self::default()
         }
     }
 }
@@ -130,47 +128,189 @@ fn field_match(field: SearchField, value: &str, start: usize, end: usize) -> Sea
     }
 }
 
-/// Enforce the global hit budget with direct identity hits first, then content
-/// hits. Files remain unique and preserve their relative catalog/relevance
-/// order within those two groups.
-pub(crate) fn prioritize_and_limit_results(
-    mut results: Vec<FileMatches>,
-    max_results: usize,
+/// One hit, and the document it is in by its position in the search catalog.
+pub(crate) struct Hit {
+    pub document: usize,
+    pub found: Found,
+}
+
+pub(crate) enum Found {
+    /// The query occurs in the document's filename, title or author.
+    Field(SearchFieldMatch),
+    /// The query matched inside the document.
+    Content(Match),
+}
+
+/// The leading hits of one provider's ranking, and what finding them reported.
+///
+/// A ranking is a fixed order for a given query and library, and asking for
+/// more of it only ever extends it. That is what makes a page a plain cut.
+pub(crate) struct RankedHits {
+    pub hits: Vec<Hit>,
+    pub outcome: SearchOutcome,
+}
+
+/// The stretch of a ranking one page shows.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Page {
+    start: usize,
+    end: usize,
+}
+
+impl Page {
+    pub(crate) fn of(query: &SearchQuery) -> anyhow::Result<Self> {
+        anyhow::ensure!(query.page > 0, "Search pages are counted from 1");
+        if query.max_results == 0 {
+            anyhow::ensure!(
+                query.page == 1,
+                "A search without a page size has one page; page {} was asked for",
+                query.page
+            );
+            return Ok(Self {
+                start: 0,
+                end: usize::MAX,
+            });
+        }
+        let start = (query.page - 1).saturating_mul(query.max_results);
+        Ok(Self {
+            start,
+            end: start.saturating_add(query.max_results),
+        })
+    }
+
+    /// How many leading hits settle this page: its own, those before it, and
+    /// one more to know whether another page follows.
+    pub(crate) fn wanted(self) -> usize {
+        self.end.saturating_add(1)
+    }
+
+    /// The hits on this page, and whether any follow it.
+    pub(crate) fn cut<T>(self, ranking: Vec<T>) -> (Vec<T>, bool) {
+        let has_more = ranking.len() > self.end;
+        let hits = ranking
+            .into_iter()
+            .skip(self.start)
+            .take(self.end - self.start)
+            .collect();
+        (hits, has_more)
+    }
+}
+
+/// Gather hits under their documents, one entry each, in the order the ranking
+/// first reaches them.
+pub(crate) fn group_by_document(
+    hits: impl IntoIterator<Item = Hit>,
+    documents: &[SearchDocument],
 ) -> Vec<FileMatches> {
-    let mut remaining = if max_results == 0 {
-        usize::MAX
-    } else {
-        max_results
-    };
-
-    for result in &mut results {
-        let keep = remaining.min(result.field_matches.len());
-        result.field_matches.truncate(keep);
-        remaining = remaining.saturating_sub(keep);
-    }
-    for result in &mut results {
-        let keep = remaining.min(result.matches.len());
-        result.matches.truncate(keep);
-        remaining = remaining.saturating_sub(keep);
-    }
-
-    let mut field_results = Vec::new();
-    let mut content_only_results = Vec::new();
-    for result in results {
-        if !result.field_matches.is_empty() {
-            field_results.push(result);
-        } else if !result.matches.is_empty() {
-            content_only_results.push(result);
+    let mut grouped: Vec<FileMatches> = Vec::new();
+    let mut position = std::collections::HashMap::new();
+    for hit in hits {
+        let at = *position.entry(hit.document).or_insert_with(|| {
+            let document = &documents[hit.document];
+            grouped.push(FileMatches {
+                path: document.path.clone(),
+                file_type: document.file_type.clone(),
+                title: document.title.clone(),
+                field_matches: Vec::new(),
+                matches: Vec::new(),
+                evidence: Vec::new(),
+            });
+            grouped.len() - 1
+        });
+        match hit.found {
+            Found::Field(found) => grouped[at].field_matches.push(found),
+            Found::Content(found) => grouped[at].matches.push(found),
         }
     }
-    field_results.extend(content_only_results);
-    field_results
+    grouped
+}
+
+/// Every filename, title and author hit, in catalog order. They lead a ranking:
+/// a document named for the query outranks one that mentions it.
+pub(crate) fn field_hits(
+    matcher: &RegexMatcher,
+    documents: &[SearchDocument],
+) -> anyhow::Result<Vec<Hit>> {
+    let mut hits = Vec::new();
+    for (at, document) in documents.iter().enumerate() {
+        hits.extend(
+            document_field_matches(matcher, document)?
+                .into_iter()
+                .map(|found| Hit {
+                    document: at,
+                    found: Found::Field(found),
+                }),
+        );
+    }
+    Ok(hits)
+}
+
+pub(crate) fn send_results(tx: &SearchResultTx, results: Vec<FileMatches>) {
+    for result in results {
+        if tx.is_closed() || tx.blocking_send(result).is_err() {
+            break;
+        }
+    }
+}
+
+/// Send the page `query` asks for out of one provider's ranking.
+pub(crate) fn send_page(
+    query: &SearchQuery,
+    page: Page,
+    ranked: RankedHits,
+    tx: &SearchResultTx,
+    documents: &[SearchDocument],
+) -> SearchOutcome {
+    let (hits, has_more) = page.cut(ranked.hits);
+    tracing::debug!(
+        "[search] page {} of {} hit(s), more follow: {has_more}",
+        query.page,
+        hits.len()
+    );
+    send_results(tx, group_by_document(hits, documents));
+    SearchOutcome {
+        has_more,
+        ..ranked.outcome
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::FileType;
+
+    #[test]
+    fn a_page_is_a_cut_of_the_ranking_and_says_whether_more_follow() {
+        let mut query = query("x", false);
+        query.max_results = 3;
+        let read = |page: usize, total: usize| {
+            let query = SearchQuery {
+                page,
+                ..query.clone()
+            };
+            let page = Page::of(&query).unwrap();
+            page.cut((0..total.min(page.wanted())).collect::<Vec<_>>())
+        };
+        assert_eq!(read(1, 7), (vec![0, 1, 2], true));
+        assert_eq!(read(2, 7), (vec![3, 4, 5], true));
+        assert_eq!(read(3, 7), (vec![6], false));
+        assert_eq!(read(4, 7), (vec![], false));
+        // A page that is exactly the end has nothing after it.
+        assert_eq!(read(2, 6), (vec![3, 4, 5], false));
+    }
+
+    #[test]
+    fn a_search_without_a_page_size_has_one_page() {
+        let mut query = query("x", false);
+        query.max_results = 0;
+        let page = Page::of(&query).unwrap();
+        assert_eq!(page.cut((0..200).collect::<Vec<_>>()).0.len(), 200);
+        query.page = 2;
+        assert!(Page::of(&query).is_err());
+        query.max_results = 5;
+        query.page = 0;
+        assert!(Page::of(&query).is_err());
+    }
 
     fn query(pattern: &str, case_sensitive: bool) -> SearchQuery {
         SearchQuery {
@@ -179,6 +319,7 @@ mod tests {
             case_sensitive,
             root: std::path::PathBuf::from("/library"),
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,

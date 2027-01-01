@@ -261,6 +261,7 @@ impl AppContext {
             job_journal: PLMutex::new(None),
             research_store: PLMutex::new(None),
             text_index: PLMutex::new(None),
+            live_matches: Arc::default(),
             text_index_upkeep: TextIndexUpkeep::default(),
             reading_order: ReadingOrderState::default(),
             feed_upkeep: feeds::FeedUpkeep::default(),

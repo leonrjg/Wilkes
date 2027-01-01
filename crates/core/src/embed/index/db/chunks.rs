@@ -3,10 +3,6 @@
 
 use super::*;
 
-/// The most neighbours sqlite-vec's nearest-neighbour scan returns at once.
-/// `managed_chunk_search` widens up to this while closing a tie at `top_k`.
-pub(super) const MANAGED_SEARCH_MAX_NEIGHBOURS: usize = 4096;
-
 impl SemanticIndex {
     /// Resolve opaque refs to local execution rowids. All refs must resolve;
     /// rowids never leave this method's callers in the managed surface.
@@ -657,10 +653,6 @@ impl SemanticIndex {
         anyhow::ensure!(!probes.is_empty(), "Search request names no probes");
         anyhow::ensure!(top_k > 0, "Search top_k must be greater than zero");
         anyhow::ensure!(
-            top_k <= MANAGED_SEARCH_MAX_NEIGHBOURS,
-            "Search top_k {top_k} exceeds {MANAGED_SEARCH_MAX_NEIGHBOURS}"
-        );
-        anyhow::ensure!(
             min_similarity.is_finite(),
             "Search minimum similarity is not finite"
         );
@@ -682,13 +674,6 @@ impl SemanticIndex {
             );
         }
 
-        let mut neighbours = self.conn.prepare(
-            "SELECT v.rowid, v.distance
-               FROM vec_chunks v
-              WHERE v.embedding MATCH ?1
-                AND v.k = ?2
-              ORDER BY v.distance",
-        )?;
         let mut describe = self.conn.prepare(
             "SELECT c.chunk_ref, f.snapshot_id, f.rendition_id, c.chunk_idx
                FROM chunks c
@@ -698,41 +683,17 @@ impl SemanticIndex {
         let mut answers = Vec::with_capacity(probes.len());
         for probe in probes {
             let blob = f32_slice_to_bytes(&normalized_vector(probe));
-            // One past the edge, so the first fetch can already show whether
-            // the neighbour after the last one returned ties it.
-            let mut fetch = (top_k + 1).min(MANAGED_SEARCH_MAX_NEIGHBOURS);
-            let scored = loop {
-                let scored = neighbours
-                    .query_map(params![blob, fetch as i64], |row| {
-                        Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
-                // Fewer back than asked for: the table holds nothing further.
-                let exhausted = scored.len() < fetch;
-                // The last neighbour fetched is strictly farther than the
-                // last one that can be returned, so nothing past it ties.
-                let closed =
-                    scored.len() > top_k && scored[scored.len() - 1].1 > scored[top_k - 1].1;
-                if exhausted || closed {
-                    break scored;
-                }
-                if fetch >= MANAGED_SEARCH_MAX_NEIGHBOURS {
-                    tracing::warn!(
-                        "managed_chunk_search: {MANAGED_SEARCH_MAX_NEIGHBOURS} or more passages \
-                         tie at the top_k boundary; which of them are returned is the vector \
-                         table's scan order"
-                    );
-                    break scored;
-                }
-                fetch = (fetch * 2).min(MANAGED_SEARCH_MAX_NEIGHBOURS);
-            };
+            let scored = self.nearest_rows(&blob, top_k)?;
             let mut hits = Vec::with_capacity(scored.len());
-            for (rowid, distance) in scored {
-                consumer_ensure!(
-                    distance.is_finite(),
-                    ConsumerErrorCode::DocumentIndexIncomplete,
-                    "invalid stored vector",
-                );
+            for query::NearestRow { rowid, distance } in scored {
+                let distance = distance
+                    .filter(|distance| distance.is_finite())
+                    .ok_or_else(|| {
+                        consumer_error(
+                            ConsumerErrorCode::DocumentIndexIncomplete,
+                            "invalid stored vector",
+                        )
+                    })?;
                 let similarity = (1.0 - distance) as f32;
                 if similarity < min_similarity {
                     continue;

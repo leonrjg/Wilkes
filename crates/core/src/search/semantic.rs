@@ -2,13 +2,13 @@ use std::sync::{Arc, Mutex};
 
 use crate::extract::ExtractorRegistry;
 use crate::types::{
-    FileMatches, IndexingConfig, Match, RetrievalSettings, SearchCapabilities, SearchDocument,
-    SearchQuery, SearchScope, SourceOrigin,
+    IndexingConfig, Match, RetrievalSettings, SearchCapabilities, SearchDocument, SearchQuery,
+    SearchScope, SourceOrigin,
 };
 use tracing::{error, info, warn};
 
 use super::{
-    document_field_matches, field_matcher, prioritize_and_limit_results, SearchOutcome,
+    field_hits, field_matcher, send_page, Found, Hit, Page, RankedHits, SearchOutcome,
     SearchProvider, SearchResultTx,
 };
 use crate::embed::index::{SemanticIndex, SemanticQueryScope};
@@ -206,6 +206,148 @@ impl SemanticSearchProvider {
         );
         Ok(normalize(&q1))
     }
+
+    /// The first `wanted` passages, nearest first, after the `leading` hits.
+    ///
+    /// `leading` is what ranks ahead of any passage: the filename, title and
+    /// author hits of a search by meaning alone, and nothing when the combined
+    /// search has the exact lane for those.
+    pub(crate) fn rank(
+        &self,
+        query: &SearchQuery,
+        extractors: &ExtractorRegistry,
+        documents: &[SearchDocument],
+        leading: Vec<Hit>,
+        wanted: usize,
+    ) -> anyhow::Result<RankedHits> {
+        // 1. Reconcile the index with the current root before returning semantic
+        // results. This blocks the first stale search so callers never see known-
+        // stale paths after offline creates/renames/deletes.
+        let reconcile_errors = if query.scope == SearchScope::All {
+            Vec::new()
+        } else {
+            let mut guard = self.index.lock().unwrap();
+            let idx = guard
+                .as_mut()
+                .ok_or_else(|| anyhow::anyhow!("Semantic index is not built yet"))?;
+            idx.reconcile_root(
+                &query.root,
+                extractors,
+                self.embedder.as_ref(),
+                &self.indexing,
+            )?
+        };
+
+        use std::collections::HashMap;
+        let mut hits = leading;
+        // When they already settle the page, avoid query embedding and vector
+        // retrieval entirely.
+        if hits.len() >= wanted {
+            return Ok(RankedHits {
+                hits,
+                outcome: reconcile_errors.into(),
+            });
+        }
+
+        // 2. Form the query vector. The raw query embedding is the base; HyDE
+        // then PRF (each optional) reshape it before the authoritative lookup.
+        // Neither adds a ranking stage after retrieval — the index still owns
+        // relevance.
+        info!("[semantic] embedding query...");
+        let base_vec = self.embed_query_vector(query.pattern.as_str())?;
+        let (hyde_vec, hyde_documents) = self.apply_hyde(query.pattern.as_str(), base_vec);
+        let eligible_paths = documents
+            .iter()
+            .map(|document| document.path.clone())
+            .collect::<std::collections::HashSet<_>>();
+        let query_vec = self.apply_prf(&hyde_vec, query, Some(&eligible_paths))?;
+        info!("[semantic] query vector ready, running index query");
+
+        // 3. Lock the index and run the nearest-neighbour query.
+        let guard = self.index.lock().unwrap();
+        let idx = guard
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Semantic index is not built yet"))?;
+
+        let passages = match wanted {
+            // The index reads zero as "all of them".
+            usize::MAX => 0,
+            wanted => wanted - hits.len(),
+        };
+        let results = idx.query_scoped_filtered(
+            &query_vec,
+            passages,
+            query_scope(query),
+            Some(&eligible_paths),
+            None,
+        )?;
+        drop(guard);
+
+        let positions = documents
+            .iter()
+            .enumerate()
+            .map(|(at, document)| (document.path.as_path(), at))
+            .collect::<HashMap<_, _>>();
+        // An HTML file's passages are cut from its visible text; the viewer
+        // highlights bytes of the file. Each such file is read once per search
+        // to map one onto the other.
+        let mut html_readings: HashMap<
+            std::path::PathBuf,
+            Option<crate::text_projection::TextProjection>,
+        > = HashMap::new();
+        for chunk in results {
+            let Some(document) = positions.get(chunk.file_path.as_path()).copied() else {
+                continue;
+            };
+
+            let text_range = match &chunk.origin {
+                SourceOrigin::TextFile { .. }
+                    if crate::extract::html::is_html(&chunk.file_path) =>
+                {
+                    html_readings
+                        .entry(chunk.file_path.clone())
+                        .or_insert_with(|| match std::fs::read_to_string(&chunk.file_path) {
+                            Ok(source) => Some(crate::extract::html::read(&source).1),
+                            Err(error) => {
+                                warn!(
+                                    "[semantic] cannot read {} to place its passages: {error}",
+                                    chunk.file_path.display()
+                                );
+                                None
+                            }
+                        })
+                        .as_ref()
+                        .and_then(|projection| {
+                            projection.raw_range(chunk.extraction_byte_range.clone())
+                        })
+                }
+                SourceOrigin::TextFile { .. } => Some(chunk.extraction_byte_range.clone()),
+                SourceOrigin::PdfPage { .. } => None,
+            };
+
+            let found = Match {
+                text_range,
+                matched_text: chunk.chunk_text.clone(),
+                context_before: String::new(),
+                context_after: String::new(),
+                origin: chunk.origin,
+                score: Some(chunk.score),
+            };
+            hits.push(Hit {
+                document,
+                found: Found::Content(found),
+            });
+        }
+
+        Ok(RankedHits {
+            hits,
+            outcome: SearchOutcome {
+                errors: reconcile_errors,
+                hyde_documents,
+                ..SearchOutcome::default()
+            },
+        })
+    }
 }
 
 /// The nearest-neighbour scope for a query. Rebuilt per call because it borrows
@@ -256,200 +398,14 @@ impl SearchProvider for SemanticSearchProvider {
     fn search(
         &self,
         query: &SearchQuery,
-        _extractors: &ExtractorRegistry,
+        extractors: &ExtractorRegistry,
         tx: SearchResultTx,
         documents: &[SearchDocument],
     ) -> anyhow::Result<SearchOutcome> {
-        // 1. Reconcile the index with the current root before returning semantic
-        // results. This blocks the first stale search so callers never see known-
-        // stale paths after offline creates/renames/deletes.
-        let reconcile_errors = if query.scope == SearchScope::All {
-            Vec::new()
-        } else {
-            let mut guard = self.index.lock().unwrap();
-            let idx = guard
-                .as_mut()
-                .ok_or_else(|| anyhow::anyhow!("Semantic index is not built yet"))?;
-            idx.reconcile_root(
-                &query.root,
-                _extractors,
-                self.embedder.as_ref(),
-                &self.indexing,
-            )?
-        };
-
-        use std::collections::HashMap;
-        let documents_by_path = documents
-            .iter()
-            .map(|document| (document.path.clone(), document))
-            .collect::<HashMap<_, _>>();
-        let mut file_order: Vec<std::path::PathBuf> = Vec::new();
-        let mut by_file: HashMap<std::path::PathBuf, FileMatches> = HashMap::new();
-        let field_matcher = field_matcher(query)?;
-        let mut field_match_count = 0usize;
-        for document in documents {
-            let field_matches = document_field_matches(&field_matcher, document)?;
-            if field_matches.is_empty() {
-                continue;
-            }
-            field_match_count += field_matches.len();
-            file_order.push(document.path.clone());
-            by_file.insert(
-                document.path.clone(),
-                FileMatches {
-                    path: document.path.clone(),
-                    file_type: document.file_type.clone(),
-                    title: document.title.clone(),
-                    field_matches,
-                    matches: Vec::new(),
-                    evidence: Vec::new(),
-                },
-            );
-        }
-
-        // Direct identity hits own the first part of the global budget. When
-        // they exhaust it, avoid query embedding and vector retrieval entirely.
-        if query.max_results > 0 && field_match_count >= query.max_results {
-            let ordered = file_order
-                .into_iter()
-                .filter_map(|path| by_file.remove(&path))
-                .collect();
-            for result in prioritize_and_limit_results(ordered, query.max_results) {
-                if tx.is_closed() || tx.blocking_send(result).is_err() {
-                    break;
-                }
-            }
-            return Ok(SearchOutcome {
-                errors: reconcile_errors,
-                hyde_documents: Vec::new(),
-                files_scanned: None,
-                indexed_pdf_reads: 0,
-                live_pdf_fallbacks: 0,
-                index_unavailable_fallbacks: 0,
-            });
-        }
-
-        // 2. Form the query vector. The raw query embedding is the base; HyDE
-        // then PRF (each optional) reshape it before the authoritative lookup.
-        // Neither adds a ranking stage after retrieval — the index still owns
-        // relevance.
-        info!("[semantic] embedding query...");
-        let base_vec = self.embed_query_vector(query.pattern.as_str())?;
-        let (hyde_vec, hyde_documents) = self.apply_hyde(query.pattern.as_str(), base_vec);
-        let eligible_paths = documents
-            .iter()
-            .map(|document| document.path.clone())
-            .collect::<std::collections::HashSet<_>>();
-        let query_vec = self.apply_prf(&hyde_vec, query, Some(&eligible_paths))?;
-        info!("[semantic] query vector ready, running index query");
-
-        // 3. Lock the index and run the nearest-neighbour query.
-        let guard = self.index.lock().unwrap();
-        let idx = guard
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Semantic index is not built yet"))?;
-
-        let top_k = if query.max_results == 0 {
-            0
-        } else {
-            query.max_results - field_match_count
-        };
-        let results = idx.query_scoped_filtered(
-            &query_vec,
-            top_k,
-            query_scope(query),
-            Some(&eligible_paths),
-            None,
-        )?;
-        drop(guard);
-
-        // 4. Seed direct filename/title hits in catalog order, then merge
-        // score-ranked content chunks into those files or append content-only
-        // files. This guarantees one result object per document.
-        // An HTML file's passages are cut from its visible text; the viewer
-        // highlights bytes of the file. Each such file is read once per search
-        // to map one onto the other.
-        let mut html_readings: HashMap<
-            std::path::PathBuf,
-            Option<crate::text_projection::TextProjection>,
-        > = HashMap::new();
-        for chunk in results {
-            let Some(document) = documents_by_path.get(&chunk.file_path) else {
-                continue;
-            };
-
-            let text_range = match &chunk.origin {
-                SourceOrigin::TextFile { .. }
-                    if crate::extract::html::is_html(&chunk.file_path) =>
-                {
-                    html_readings
-                        .entry(chunk.file_path.clone())
-                        .or_insert_with(|| match std::fs::read_to_string(&chunk.file_path) {
-                            Ok(source) => Some(crate::extract::html::read(&source).1),
-                            Err(error) => {
-                                warn!(
-                                    "[semantic] cannot read {} to place its passages: {error}",
-                                    chunk.file_path.display()
-                                );
-                                None
-                            }
-                        })
-                        .as_ref()
-                        .and_then(|projection| {
-                            projection.raw_range(chunk.extraction_byte_range.clone())
-                        })
-                }
-                SourceOrigin::TextFile { .. } => Some(chunk.extraction_byte_range.clone()),
-                SourceOrigin::PdfPage { .. } => None,
-            };
-
-            let m = Match {
-                text_range,
-                matched_text: chunk.chunk_text.clone(),
-                context_before: String::new(),
-                context_after: String::new(),
-                origin: chunk.origin,
-                score: Some(chunk.score),
-            };
-
-            if !by_file.contains_key(&chunk.file_path) {
-                file_order.push(chunk.file_path.clone());
-                by_file.insert(
-                    chunk.file_path.clone(),
-                    FileMatches {
-                        path: chunk.file_path.clone(),
-                        file_type: document.file_type.clone(),
-                        title: document.title.clone(),
-                        field_matches: Vec::new(),
-                        matches: Vec::new(),
-                        evidence: Vec::new(),
-                    },
-                );
-            }
-            by_file.get_mut(&chunk.file_path).unwrap().matches.push(m);
-        }
-
-        let ordered = file_order
-            .into_iter()
-            .filter_map(|path| by_file.remove(&path))
-            .collect();
-        for fm in prioritize_and_limit_results(ordered, query.max_results) {
-            if tx.is_closed() {
-                break;
-            }
-            if tx.blocking_send(fm).is_err() {
-                break;
-            }
-        }
-
-        Ok(SearchOutcome {
-            errors: reconcile_errors,
-            hyde_documents,
-            files_scanned: None,
-            indexed_pdf_reads: 0,
-            live_pdf_fallbacks: 0,
-            index_unavailable_fallbacks: 0,
-        })
+        let page = Page::of(query)?;
+        let leading = field_hits(&field_matcher(query)?, documents)?;
+        let ranked = self.rank(query, extractors, documents, leading, page.wanted())?;
+        Ok(send_page(query, page, ranked, &tx, documents))
     }
 
     fn capabilities(&self) -> SearchCapabilities {
@@ -470,6 +426,7 @@ impl SearchProvider for SemanticSearchProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FileMatches;
     use std::sync::{Arc, Mutex};
 
     struct MockEmbedder;
@@ -588,6 +545,7 @@ mod tests {
             case_sensitive: false,
             root: root.to_path_buf(),
             max_results: 10,
+            page: 1,
             respect_gitignore: false,
             max_file_size: 0,
             context_lines: 0,
@@ -893,6 +851,7 @@ mod tests {
             case_sensitive: false,
             root: std::path::PathBuf::from("/"),
             max_results: 10,
+            page: 1,
             respect_gitignore: false,
             max_file_size: 0,
             context_lines: 0,
@@ -957,6 +916,7 @@ mod tests {
             case_sensitive: false,
             root: dir.path().to_path_buf(),
             max_results: 10,
+            page: 1,
             respect_gitignore: false,
             max_file_size: 0,
             context_lines: 0,
@@ -1002,7 +962,7 @@ mod tests {
         let documents = vec![SearchDocument {
             path: canonical_path.clone(),
             file_type: crate::types::FileType::PlainText,
-            title: Some("Unrelated title".into()),
+            title: Some("A doc title".into()),
             author: None,
         }];
         let (tx, mut rx) = tokio::sync::mpsc::channel(2);
@@ -1022,6 +982,90 @@ mod tests {
         assert!(result.matches.is_empty());
         assert!(rx.recv().await.is_none());
         handle.await.unwrap();
+    }
+
+    /// A document named for the query leads, and every passage follows once.
+    #[tokio::test]
+    async fn pages_of_a_semantic_search_cover_every_passage_once() {
+        use crate::embed::index::chunk::Chunk;
+        use crate::embed::index::db::PreparedFile;
+        use crate::types::ByteRange;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut idx = SemanticIndex::create(
+            dir.path(),
+            "tiny-mock",
+            2,
+            crate::types::EmbeddingEngine::Candle,
+            Some(dir.path()),
+        )
+        .unwrap();
+        for name in ["alpha.txt", "other.txt"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "body").unwrap();
+            let chunks = (0..11)
+                .map(|at| {
+                    // Same distances in both files, so their passages tie.
+                    let angle = at as f32 * 0.1;
+                    (
+                        Chunk {
+                            file_path: path.clone(),
+                            text: format!("{name} {at}"),
+                            byte_range: ByteRange {
+                                start: at,
+                                end: at + 1,
+                            },
+                            origin: SourceOrigin::TextFile { line: 1, col: 1 },
+                        },
+                        vec![angle.cos(), angle.sin()],
+                    )
+                })
+                .collect();
+            idx.write_file(PreparedFile {
+                retained: Default::default(),
+                full_text: String::new(),
+                path,
+                chunks,
+            })
+            .unwrap();
+        }
+        let provider = SemanticSearchProvider::new(
+            Arc::new(TinyMockEmbedder),
+            Arc::new(Mutex::new(Some(idx))),
+            indexing_config(vec!["txt".to_string()]),
+        );
+        tokio::task::spawn_blocking(move || {
+            for scope in [SearchScope::Corpus, SearchScope::All] {
+                let mut query = text_query(dir.path());
+                query.pattern = "alpha".into();
+                query.max_results = 5;
+                let documents = test_documents(&query);
+                query.scope = scope;
+                let mut names = 0;
+                let mut passages = Vec::new();
+                loop {
+                    let (tx, mut rx) = tokio::sync::mpsc::channel(10);
+                    let outcome = provider
+                        .search(&query, &ExtractorRegistry::new(), tx, &documents)
+                        .unwrap();
+                    while let Ok(file) = rx.try_recv() {
+                        names += file.field_matches.len();
+                        passages.extend(file.matches.into_iter().map(|found| found.matched_text));
+                    }
+                    if !outcome.has_more {
+                        break;
+                    }
+                    query.page += 1;
+                }
+                // 1 name and 22 passages, five to a page.
+                assert_eq!((query.page, names, passages.len()), (5, 1, 22));
+                passages.sort();
+                passages.dedup();
+                assert_eq!(passages.len(), 22);
+            }
+        })
+        .await
+        .unwrap();
     }
 
     struct TinyMockEmbedder;
@@ -1134,6 +1178,7 @@ mod tests {
             case_sensitive: false,
             root: dir.path().to_path_buf(),
             max_results: 10,
+            page: 1,
             respect_gitignore: false,
             max_file_size: 0,
             context_lines: 0,

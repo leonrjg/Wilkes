@@ -105,8 +105,10 @@ export interface SearchQuery {
   is_regex: boolean;
   case_sensitive: boolean;
   root: string;
-  /** 0 = unlimited */
+  /** Hits on one page. 0 puts every hit on a single page. */
   max_results: number;
+  /** Which page to return, from 1. Defaults to 1. */
+  page?: number;
   respect_gitignore: boolean;
   /** 0 = unlimited */
   max_file_size: number;
@@ -1738,7 +1740,10 @@ export interface SearchCapabilities {
 
 export interface SearchStats {
   files_scanned: number;
+  /** Hits on the page that was returned. */
   total_matches: number;
+  /** Whether a page follows the one that was returned. */
+  has_more?: boolean;
   /** Time spent enumerating/filtering the file catalog before worker execution. */
   catalog_elapsed_ms?: number;
   elapsed_ms: number;

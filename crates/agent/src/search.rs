@@ -24,8 +24,6 @@ pub const AGENT_SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_s
 pub struct CollectedSearch {
     pub files: Vec<FileMatches>,
     pub stats: SearchStats,
-    /// More documents matched than the caller asked to be given.
-    pub truncated: bool,
     /// Whether the scan reached the end of the corpus. `false` means the
     /// budget ran out first: what is here matched, but what is not here was
     /// never looked at.
@@ -149,11 +147,7 @@ pub trait SearchService: Send + Sync {
         None
     }
 
-    async fn search(
-        self: Arc<Self>,
-        query: SearchQuery,
-        max_files: usize,
-    ) -> Result<CollectedSearch, String>;
+    async fn search(self: Arc<Self>, query: SearchQuery) -> Result<CollectedSearch, String>;
 
     async fn related_documents(
         self: Arc<Self>,

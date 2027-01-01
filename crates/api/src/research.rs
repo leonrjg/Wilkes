@@ -1731,6 +1731,7 @@ mod tests {
             case_sensitive: false,
             root: dir.path().into(),
             max_results: 20,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 2,

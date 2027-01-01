@@ -8,6 +8,8 @@ import {
   Calendar,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Compass,
   File,
@@ -472,6 +474,8 @@ export default function ResultList({
   const storeHasQuery = useSearchStore((s) => s.hasQuery);
   const resultContext = useSearchStore((s) => s.resultContext);
   const clearResults = useSearchStore((s) => s.clearResults);
+  const goToPage = useSearchStore((s) => s.goToPage);
+  const page = useSearchStore((s) => s.lastQuery?.page ?? 1);
   const hasQuery = documents ? false : storeHasQuery;
   const selectedMatch = useViewerStore((state) => activeViewerTab(state)?.match ?? null);
   const { addToast } = useToasts();
@@ -532,6 +536,7 @@ export default function ResultList({
   const [openSummaryKey, setOpenSummaryKey] = useState<string | null>(null);
   const [viewedCover, setViewedCover] = useState<string | null>(null);
   const [hydeOpen, setHydeOpen] = useState(false);
+  const [turningPage, setTurningPage] = useState(false);
   const activeFilterKeyRef = useRef(
     `${selectedCollectionId ?? ""}|${selectedTagId ?? ""}|${draftCollectionExpression ?? ""}`,
   );
@@ -552,6 +557,10 @@ export default function ResultList({
       setOpenSummaryKey(null);
       setHydeOpen(false);
     }
+  }, [searching]);
+
+  useEffect(() => {
+    if (!searching) setTurningPage(false);
   }, [searching]);
 
   useEffect(() => {
@@ -806,6 +815,19 @@ export default function ResultList({
     0,
   );
   const hydeDocuments = stats?.hyde_documents ?? [];
+  // While a page is on its way nothing says yet whether another follows it, so
+  // the pager stays for the turn it was asked for.
+  const paged =
+    resultContext?.kind === "search" && (page > 1 || Boolean(stats?.has_more) || turningPage);
+  const turnPage = (next: number) => {
+    setTurningPage(true);
+    setExpandedFiles(new Set());
+    parentRef.current?.scrollTo?.({ top: 0 });
+    goToPage(next).catch((error) => {
+      console.error("Turning the results page failed:", error);
+      addToast("Could not load that page", { type: "error" });
+    });
+  };
   const handleClearResults = () => {
     setOpenSummaryKey(null);
     setHydeOpen(false);
@@ -1238,7 +1260,7 @@ export default function ResultList({
               : indexing
                 ? "Indexing files…"
                 : stats
-                  ? `${stats.total_matches} matches · ${stats.files_scanned} files searched (${stats.elapsed_ms}ms)`
+                  ? `${stats.total_matches} matches${paged ? " on this page" : ""} · ${stats.files_scanned} files searched (${stats.elapsed_ms}ms)`
                   : "Ready"}
           </span>
           {hydeDocuments.length > 0 && !searching && !indexing && (
@@ -1360,7 +1382,7 @@ export default function ResultList({
         >
         {rows.length === 0 && !searching && (
           <div className="text-[var(--text-dim)] text-sm p-4 text-center">
-            {stats ? "No results" : "Type to search"}
+            {stats ? (page > 1 ? "No more results" : "No results") : "Type to search"}
           </div>
         )}
 
@@ -1368,7 +1390,7 @@ export default function ResultList({
             has proved it falls short, and the query is already in the user's
             own words. Anything less than zero rows is theirs to judge, not
             ours, so the strip does not appear over a thin result. */}
-        {rows.length === 0 && !searching && stats !== null &&
+        {rows.length === 0 && !searching && stats !== null && page === 1 &&
           resultContext?.kind === "search" && resultContext.subject.trim() !== "" && (
             <CatalogueGapStrip query={resultContext.subject} />
           )}
@@ -1475,8 +1497,60 @@ export default function ResultList({
           )}
       </div>
       </div>
+      {paged && (
+        <ResultsPager
+          page={page}
+          hasPrevious={!searching && page > 1}
+          hasNext={!searching && Boolean(stats?.has_more)}
+          onTurn={turnPage}
+        />
+      )}
       {fileMenu}
     </div>
+  );
+}
+
+/** The pages of a search, one at a time. How many there are is not shown: an
+ *  exact search stops reading once its page is full, so it does not know. */
+function ResultsPager({
+  page,
+  hasPrevious,
+  hasNext,
+  onTurn,
+}: {
+  page: number;
+  hasPrevious: boolean;
+  hasNext: boolean;
+  onTurn: (page: number) => void;
+}) {
+  // `aria-disabled` and not `disabled`: a button pressed from the keyboard
+  // keeps the focus while the page it asked for is on its way.
+  const turn = (label: string, enabled: boolean, target: number, icon: React.ReactNode) => (
+    <Tooltip content={label}>
+      <button
+        type="button"
+        aria-label={label}
+        aria-disabled={!enabled}
+        onClick={() => enabled && onTurn(target)}
+        className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+          enabled
+            ? "text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]"
+            : "cursor-default text-[var(--text-dim)] opacity-40"
+        }`}
+      >
+        {icon}
+      </button>
+    </Tooltip>
+  );
+  return (
+    <nav
+      aria-label="Result pages"
+      className="flex flex-shrink-0 items-center justify-center gap-2 border-t border-[var(--border-main)] bg-[var(--bg-header)] px-3 py-1 text-xs text-[var(--text-muted)]"
+    >
+      {turn("Previous page", hasPrevious, page - 1, <ChevronLeft size={14} aria-hidden="true" />)}
+      <span aria-live="polite" className="tabular-nums">Page {page}</span>
+      {turn("Next page", hasNext, page + 1, <ChevronRight size={14} aria-hidden="true" />)}
+    </nav>
   );
 }
 

@@ -18,6 +18,8 @@ interface SearchStore {
   resultContext: ResultContext | null;
 
   search: (query: SearchQuery) => Promise<void>;
+  /** Show another page of the last search. Pages are counted from 1. */
+  goToPage: (page: number) => Promise<void>;
   deferSemanticSearch: (query: SearchQuery) => void;
   replaySearch: () => Promise<void>;
   invalidateSemanticResultsForRoot: (root: string) => void;
@@ -91,6 +93,12 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
         searching: false,
       });
     }
+  },
+
+  goToPage: async (page) => {
+    const { lastQuery, search } = get();
+    if (!lastQuery) return;
+    await search({ ...lastQuery, page });
   },
 
   deferSemanticSearch: (query) =>

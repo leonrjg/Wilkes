@@ -208,11 +208,9 @@ impl wilkes_agent::search::SearchService for AppContext {
     async fn search(
         self: Arc<Self>,
         query: SearchQuery,
-        max_files: usize,
     ) -> Result<wilkes_agent::search::CollectedSearch, String> {
         let handle = self.start_search_as(query, "agent").await?;
         let mut files = Vec::new();
-        let mut truncated = false;
         // An agent holds one request open per call and gives up on it, so this
         // search answers within a budget or says it was cut short. The
         // interface has no such bound: it streams.
@@ -220,11 +218,7 @@ impl wilkes_agent::search::SearchService for AppContext {
             .run_within(
                 Some(wilkes_agent::search::AGENT_SEARCH_BUDGET),
                 |file_matches| {
-                    if files.len() < max_files {
-                        files.push(file_matches);
-                    } else {
-                        truncated = true;
-                    }
+                    files.push(file_matches);
                     async { true }
                 },
             )
@@ -233,7 +227,6 @@ impl wilkes_agent::search::SearchService for AppContext {
         Ok(wilkes_agent::search::CollectedSearch {
             files,
             stats,
-            truncated,
             complete,
         })
     }
@@ -351,6 +344,9 @@ pub struct AppContext {
     /// use. Its own database, kept whether or not anything is embedded — see
     /// [`wilkes_core::text_index`].
     pub(super) text_index: PLMutex<Option<Arc<DocumentTextIndex>>>,
+    /// What the last exact search found in documents it read live, so its
+    /// next page does not read them again.
+    pub(super) live_matches: Arc<wilkes_core::search::grep::LiveMatches>,
     pub(super) text_index_upkeep: TextIndexUpkeep,
     pub(super) reading_order: ReadingOrderState,
     /// The feeds' refresh runner, its request gate and its timer.
@@ -786,7 +782,10 @@ impl AppContext {
             }
         };
 
-        let log = {
+        // The log is of searches, and turning a page is not another one.
+        let log = if query.page > 1 {
+            None
+        } else {
             let store = self.research_store().map_err(|e| e.to_string())?;
             let id = store
                 .lock()
@@ -818,6 +817,7 @@ impl AppContext {
             retrieval,
             generator,
             self.stored_text(&settings),
+            Arc::clone(&self.live_matches),
         )
         .with_catalog_elapsed_ms(catalog_elapsed_ms)
         .with_metadata(self.metadata_cache(), primary_metadata_source))

@@ -193,7 +193,7 @@ impl WilkesMcp {
     }
 
     #[tool(
-        description = "Search document text, filenames, titles and authors. The default mode, combined, finds the query as written and passages on the same subject in other words; each document's evidence says which (exact_phrase, related_passage). Use exact (literal/regex) or semantic only when the user asks. Each match's kind is content, filename, title or author. complete=false means the time budget ran out before the scan finished. What the search could not do is in notes; stats.errors holds only faults.",
+        description = "Search document text, filenames, titles and authors. The default mode, combined, finds the query as written and passages on the same subject in other words; each document's evidence says which (exact_phrase, related_passage). Use exact (literal/regex) or semantic only when the user asks. Each match's kind is content, filename, title or author. truncated=true means more results follow: repeat the search with the next page. complete=false means the time budget ran out before the scan finished. What the search could not do is in notes; stats.errors holds only faults.",
         annotations(read_only_hint = true)
     )]
     pub(super) async fn search(

@@ -92,6 +92,7 @@ async fn external_search_rejects_root_outside_library() {
             root: Some(outside.path().to_string_lossy().into_owned()),
             file: None,
             max_results: None,
+            page: None,
             case_sensitive: None,
             is_regex: None,
             context_lines: None,

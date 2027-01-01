@@ -157,6 +157,16 @@ describe("useSearchStore", () => {
     expect(search).toHaveBeenCalledWith(query);
   });
 
+  it("turns to another page of the last search", async () => {
+    const query = { pattern: "paged", mode: "Hybrid", max_results: 50 } as SearchQuery;
+    const search = vi.fn();
+    useSearchStore.setState({ lastQuery: query, search });
+
+    await useSearchStore.getState().goToPage(2);
+
+    expect(search).toHaveBeenCalledWith({ ...query, page: 2 });
+  });
+
   it("only replays semantic searches against a usable index", async () => {
     const query = {
       pattern: "replay",

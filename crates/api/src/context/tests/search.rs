@@ -86,6 +86,7 @@ async fn test_start_search_grep() {
         case_sensitive: false,
         root: dir.path().to_path_buf(),
         max_results: 0,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 2,
@@ -107,6 +108,71 @@ async fn test_start_search_grep() {
     );
     assert!(handle.next().await.is_none());
     assert!(handle.finish().await.is_empty());
+}
+
+/// The log is the history of what was asked, and its rows are searches to run
+/// again. Reading on through one search is not asking another.
+#[tokio::test]
+async fn turning_a_page_continues_the_search_and_is_not_logged_as_another() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("library");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    std::fs::write(root.join("a.txt"), "needle one\nneedle two\nneedle three").unwrap();
+    let emitter = Arc::new(MockEmitter {
+        events: Arc::new(Mutex::new(Vec::new())),
+    });
+    let (ctx, _rx, _loop) = AppContext::new(
+        dir.path().to_path_buf(),
+        dir.path().join("settings.json"),
+        WorkerPaths {
+            python_override: None,
+            python_package_dir: PathBuf::from("pkg"),
+            requirements_path: PathBuf::from("r"),
+            uv_bin: PathBuf::from("v"),
+            worker_bin: PathBuf::from("w"),
+            data_dir: PathBuf::from("data"),
+        },
+        emitter,
+    );
+    crate::commands::settings::update_settings(
+        &ctx.settings_path,
+        serde_json::json!({ "last_directory": root }),
+    )
+    .await
+    .unwrap();
+    // As a client written before pages sends it: no `page`.
+    let mut query: SearchQuery = serde_json::from_value(serde_json::json!({
+        "pattern": "needle", "is_regex": false, "case_sensitive": true,
+        "root": root, "max_results": 2,
+    }))
+    .unwrap();
+
+    let mut read = Vec::new();
+    for (page, hits, has_more) in [(1, 2, true), (2, 1, false)] {
+        query.page = page;
+        let stats = ctx
+            .clone()
+            .start_search(query.clone())
+            .await
+            .unwrap()
+            .run(|file| {
+                read.extend(file.matches.into_iter().map(|found| found.context_after));
+                async { true }
+            })
+            .await;
+        assert!(stats.errors.is_empty(), "{:?}", stats.errors);
+        assert_eq!((stats.total_matches, stats.has_more), (hits, has_more));
+    }
+    assert_eq!(read, [" one", " two", " three"]);
+    let logged = ctx
+        .research_store()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .list_search_log(10)
+        .unwrap();
+    assert_eq!(logged.len(), 1);
 }
 
 #[tokio::test]
@@ -170,6 +236,7 @@ async fn exact_search_setting_routes_the_text_index_and_reports_fallbacks() {
         case_sensitive: true,
         root: root.clone(),
         max_results: 10,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 0,
@@ -297,6 +364,7 @@ async fn an_unembedded_root_is_read_once_and_exact_search_is_served_from_its_tex
         case_sensitive: false,
         root: root.clone(),
         max_results: 10,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 0,
@@ -351,6 +419,7 @@ fn test_prepare_search_query_normalizes_file_scope() {
         case_sensitive: false,
         root: dir.path().to_path_buf(),
         max_results: 0,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 2,
@@ -391,6 +460,7 @@ fn test_prepare_search_query_accepts_file_in_another_library_root() {
         case_sensitive: false,
         root: root.path().to_path_buf(),
         max_results: 0,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 2,
@@ -433,6 +503,7 @@ fn test_prepare_search_query_rejects_file_outside_library() {
         case_sensitive: false,
         root: root.path().to_path_buf(),
         max_results: 0,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 2,
@@ -462,6 +533,7 @@ fn test_prepare_search_query_rejects_root_outside_library() {
         case_sensitive: false,
         root: outside.path().to_path_buf(),
         max_results: 0,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 2,
@@ -492,6 +564,7 @@ fn test_prepare_search_query_allows_nested_root_inside_library() {
         case_sensitive: false,
         root: nested.clone(),
         max_results: 0,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 2,
@@ -543,6 +616,7 @@ async fn test_start_search_semantic_missing() {
         case_sensitive: false,
         root: dir.path().to_path_buf(),
         max_results: 0,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 2,
@@ -599,6 +673,7 @@ async fn test_start_search_semantic_build_in_progress() {
         is_regex: false,
         case_sensitive: false,
         max_results: 10,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 0,
@@ -963,6 +1038,7 @@ async fn test_start_search_semantic_root_mismatch_does_not_build_an_index() {
         case_sensitive: false,
         root: root2.clone(),
         max_results: 0,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 2,
@@ -1043,6 +1119,7 @@ async fn test_start_search_semantic_without_indexed_root_does_not_build_one() {
         case_sensitive: false,
         root: root2.clone(),
         max_results: 0,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 2,

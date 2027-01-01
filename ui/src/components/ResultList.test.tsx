@@ -1338,6 +1338,63 @@ describe("ResultList", () => {
     expect(screen.getByText(/1 file failed/)).toBeInTheDocument();
   });
 
+  describe("result pages", () => {
+    const query = {
+      pattern: "needle",
+      root: "/papers",
+      is_regex: false,
+      case_sensitive: false,
+      max_results: 1,
+      respect_gitignore: true,
+      max_file_size: 0,
+      context_lines: 2,
+      mode: "Hybrid" as const,
+      scope: { type: "all" as const },
+      supported_extensions: ["pdf"],
+    };
+    const shown = (page: number | undefined, has_more: boolean) => {
+      const goToPage = vi.fn().mockResolvedValue(undefined);
+      useSearchStore.setState({
+        hasQuery: true,
+        searching: false,
+        goToPage,
+        lastQuery: page === undefined ? query : { ...query, page },
+        resultContext: { kind: "search", subject: "needle" },
+        results: [{ path: "/papers/a.pdf", file_type: "Pdf", matches: [] }],
+        stats: { total_matches: 1, files_scanned: 1, elapsed_ms: 1, errors: [], has_more },
+      });
+      renderWithToasts();
+      return goToPage;
+    };
+
+    it("shows no pager when everything fits on one page", () => {
+      shown(undefined, false);
+      expect(screen.queryByRole("navigation", { name: "Result pages" })).toBeNull();
+    });
+
+    it("turns to the next page and stays while it loads", () => {
+      const goToPage = shown(undefined, true);
+      expect(screen.getByText("Page 1")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+      expect(goToPage).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+      expect(goToPage).toHaveBeenCalledWith(2);
+
+      act(() => useSearchStore.setState({ searching: true, stats: null }));
+      expect(screen.getByRole("navigation", { name: "Result pages" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+      expect(goToPage).toHaveBeenCalledTimes(1);
+    });
+
+    it("ends at the last page", () => {
+      const goToPage = shown(3, false);
+      fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+      expect(goToPage).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+      expect(goToPage).toHaveBeenCalledWith(2);
+    });
+  });
+
   it("clears topic results from the results strip", () => {
     useSearchStore.setState({
       hasQuery: true,

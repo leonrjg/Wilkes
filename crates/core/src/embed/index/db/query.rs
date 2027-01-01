@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// The most neighbours sqlite-vec returns from one nearest-neighbour scan.
+const KNN_SCAN_MAX: usize = 4096;
+
+/// A stored vector by its rowid, and its cosine distance from the query.
+/// `None` is a vector with no direction, which is at no distance from anything.
+pub(super) struct NearestRow {
+    pub rowid: i64,
+    pub distance: Option<f64>,
+}
+
 impl SemanticIndex {
     /// Query the index for the top-k nearest neighbours to `embedding`.
     /// Uses cosine similarity computed in Rust (O(n) over all stored vectors).
@@ -347,10 +357,9 @@ impl SemanticIndex {
         // distance cutoff is model-dependent (short queries on MiniLM-style models
         // produce distances of 0.7–0.85 even for clearly relevant chunks).
 
-        let stored_count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM vec_chunks", [], |r| r.get(0))
-            .unwrap_or(0);
+        let stored_count: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM vec_chunks", [], |r| r.get(0))?;
         let top_k = if top_k == 0 {
             stored_count as usize
         } else {
@@ -361,128 +370,161 @@ impl SemanticIndex {
             embedding.len()
         );
 
-        let blob = f32_slice_to_bytes(embedding);
+        let mut nearest = self.nearest_rows(&f32_slice_to_bytes(embedding), top_k)?;
+        // Equal passages in a fixed order, so asking for more only adds to the
+        // end of what was returned before.
+        nearest.sort_by(|a, b| {
+            let distance = |row: &NearestRow| row.distance.unwrap_or(f64::INFINITY);
+            distance(a)
+                .total_cmp(&distance(b))
+                .then(a.rowid.cmp(&b.rowid))
+        });
+        nearest.truncate(top_k);
 
-        let mut stmt = self.conn.prepare(
-            "SELECT v.rowid, v.distance, f.file_path, c.byte_start, c.byte_end,
+        let mut describe = self.conn.prepare(
+            "SELECT f.file_path, c.byte_start, c.byte_end,
                     c.origin_type, c.page, c.line, c.col,
                     c.bbox_x, c.bbox_y, c.bbox_w, c.bbox_h, c.chunk_text
-             FROM vec_chunks v
-             JOIN chunks c ON c.id = v.rowid
+             FROM chunks c
              JOIN files f ON f.id = c.file_id
-             WHERE v.embedding MATCH ?1
-               AND v.k = ?2
-             ORDER BY v.distance",
+             WHERE c.id = ?1",
         )?;
-
-        let raw_rows: Vec<_> = stmt
-            .query_map(params![blob, top_k as i64], |row| {
-                let distance: f32 = row.get(1)?;
-                let file_path: String = row.get(2)?;
-                let byte_start: i64 = row.get(3)?;
-                let byte_end: i64 = row.get(4)?;
-                let origin_type: String = row.get(5)?;
-                let page: Option<i64> = row.get(6)?;
-                let line: Option<i64> = row.get(7)?;
-                let col: Option<i64> = row.get(8)?;
-                let bbox_x: Option<f64> = row.get(9)?;
-                let bbox_y: Option<f64> = row.get(10)?;
-                let bbox_w: Option<f64> = row.get(11)?;
-                let bbox_h: Option<f64> = row.get(12)?;
-                let chunk_text: String = row.get(13)?;
-                Ok((
-                    distance,
-                    file_path,
-                    byte_start,
-                    byte_end,
-                    origin_type,
-                    page,
-                    line,
-                    col,
-                    bbox_x,
-                    bbox_y,
-                    bbox_w,
-                    bbox_h,
-                    chunk_text,
-                ))
-            })?
-            .map(|r| match r {
-                Ok(v) => Some(v),
-                Err(e) => {
-                    error!("[query] row error: {e}");
-                    None
-                }
-            })
-            .collect();
-
-        tracing::info!(
-            "[query] sqlite-vec returned {} rows ({} errors)",
-            raw_rows.iter().filter(|r| r.is_some()).count(),
-            raw_rows.iter().filter(|r| r.is_none()).count()
-        );
-
-        let results: Vec<IndexedChunk> = raw_rows
-            .into_iter()
-            .flatten()
-            .filter_map(
-                |(
-                    distance,
-                    file_path,
-                    byte_start,
-                    byte_end,
-                    origin_type,
-                    page,
-                    line,
-                    col,
-                    bbox_x,
-                    bbox_y,
-                    bbox_w,
-                    bbox_h,
-                    chunk_text,
-                )| {
-                    let score = 1.0 - distance;
-                    let origin = match origin_type.as_str() {
-                        "text_file" => SourceOrigin::TextFile {
-                            line: line.unwrap_or(0) as u32,
-                            col: col.unwrap_or(0) as u32,
-                        },
-                        "pdf_page" => {
-                            let bbox = match (bbox_x, bbox_y, bbox_w, bbox_h) {
-                                (Some(x), Some(y), Some(w), Some(h)) => Some(BoundingBox {
-                                    x: x as f32,
-                                    y: y as f32,
-                                    width: w as f32,
-                                    height: h as f32,
-                                }),
-                                _ => None,
-                            };
-                            SourceOrigin::PdfPage {
-                                page: page.unwrap_or(0) as u32,
-                                bbox,
-                            }
-                        }
-                        other => {
-                            error!("[query] unknown origin_type '{}' for {file_path}", other);
-                            return None;
-                        }
+        let mut results = Vec::with_capacity(nearest.len());
+        for NearestRow { rowid, distance } in nearest {
+            let Some(distance) = distance else {
+                error!("[query] stored vector {rowid} has no distance to the query");
+                continue;
+            };
+            let described = describe
+                .query_row(params![rowid], |row| {
+                    let file_path: String = row.get(0)?;
+                    let byte_range = ByteRange {
+                        start: row.get::<_, i64>(1)? as usize,
+                        end: row.get::<_, i64>(2)? as usize,
                     };
-                    let abs_path = self.key_to_display_path(&file_path);
-                    Some(IndexedChunk {
-                        file_path: abs_path,
-                        chunk_text,
-                        extraction_byte_range: ByteRange {
-                            start: byte_start as usize,
-                            end: byte_end as usize,
-                        },
-                        origin,
-                        score,
-                    })
-                },
-            )
-            .collect();
+                    let origin_type: String = row.get(3)?;
+                    let origin = source_origin_from_parts(
+                        &origin_type,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                        row.get(9)?,
+                        row.get(10)?,
+                    );
+                    let chunk_text: String = row.get(11)?;
+                    Ok((file_path, byte_range, origin_type, origin, chunk_text))
+                })
+                .optional()?;
+            let Some((file_path, extraction_byte_range, origin_type, origin, chunk_text)) =
+                described
+            else {
+                error!("[query] stored vector {rowid} belongs to no chunk");
+                continue;
+            };
+            let Some(origin) = origin else {
+                error!("[query] unknown origin_type '{origin_type}' for {file_path}");
+                continue;
+            };
+            results.push(IndexedChunk {
+                file_path: self.key_to_display_path(&file_path),
+                chunk_text,
+                extraction_byte_range,
+                origin,
+                score: (1.0 - distance) as f32,
+            });
+        }
 
         tracing::info!("[query] returning {} results", results.len());
         Ok(results)
+    }
+
+    /// The vectors nearest to `blob`, nearest first: at least `top_k` of them
+    /// where the table holds that many, and every one that ties the `top_k`-th,
+    /// so that which of several equal passages falls inside `top_k` is for the
+    /// caller to order and never the table's scan order.
+    ///
+    /// One scan returns at most [`KNN_SCAN_MAX`] rows. Past that, the next scan
+    /// starts at the distance the last one ended on.
+    pub(super) fn nearest_rows(
+        &self,
+        blob: &[u8],
+        top_k: usize,
+    ) -> anyhow::Result<Vec<NearestRow>> {
+        if top_k == 0 {
+            return Ok(Vec::new());
+        }
+        let read = |row: &rusqlite::Row<'_>| {
+            Ok(NearestRow {
+                rowid: row.get(0)?,
+                distance: row.get(1)?,
+            })
+        };
+        let mut from_start = self.conn.prepare(
+            "SELECT v.rowid, v.distance
+               FROM vec_chunks v
+              WHERE v.embedding MATCH ?1
+                AND v.k = ?2
+              ORDER BY v.distance",
+        )?;
+        let mut from_distance = self.conn.prepare(
+            "SELECT v.rowid, v.distance
+               FROM vec_chunks v
+              WHERE v.embedding MATCH ?1
+                AND v.k = ?2
+                AND v.distance >= ?3
+              ORDER BY v.distance",
+        )?;
+        let mut rows: Vec<NearestRow> = Vec::new();
+        // One past the edge, so the first scan can already show whether the
+        // neighbour after the last one wanted ties it.
+        let mut fetch = top_k.saturating_add(1).min(KNN_SCAN_MAX);
+        loop {
+            let edge = rows.last().and_then(|row| row.distance);
+            let scanned = match edge {
+                None => from_start
+                    .query_map(params![blob, fetch as i64], read)?
+                    .collect::<Result<Vec<_>, _>>()?,
+                Some(edge) => from_distance
+                    .query_map(params![blob, fetch as i64, edge], read)?
+                    .collect::<Result<Vec<_>, _>>()?,
+            };
+            // Fewer back than asked for: the table holds nothing further.
+            let exhausted = scanned.len() < fetch;
+            let at_edge: HashSet<i64> = rows
+                .iter()
+                .rev()
+                .take_while(|row| row.distance == edge)
+                .map(|row| row.rowid)
+                .collect();
+            let held = rows.len();
+            rows.extend(
+                scanned
+                    .into_iter()
+                    .filter(|row| !at_edge.contains(&row.rowid)),
+            );
+            let closed =
+                rows.len() > top_k && rows[rows.len() - 1].distance != rows[top_k - 1].distance;
+            // Without a distance there is nowhere to go on from.
+            let unmeasured = rows.last().is_some_and(|row| row.distance.is_none());
+            if exhausted || closed || unmeasured {
+                return Ok(rows);
+            }
+            if fetch == KNN_SCAN_MAX && rows.len() == held {
+                anyhow::ensure!(
+                    rows.len() >= top_k,
+                    "{KNN_SCAN_MAX} or more passages are equally near the query, so the ones \
+                     past them cannot be read"
+                );
+                tracing::warn!(
+                    "nearest_rows: {KNN_SCAN_MAX} or more passages tie at the top_k boundary; \
+                     which of them are returned is the vector table's scan order"
+                );
+                return Ok(rows);
+            }
+            fetch = fetch.saturating_mul(2).min(KNN_SCAN_MAX);
+        }
     }
     pub(super) fn query_file(
         &self,

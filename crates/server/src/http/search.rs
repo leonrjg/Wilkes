@@ -119,6 +119,7 @@ mod tests {
             case_sensitive: false,
             root,
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 1024 * 1024,
             context_lines: 0,

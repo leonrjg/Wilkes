@@ -1071,8 +1071,8 @@ export default function SettingsModal({
                     <div className="space-y-3">
                       <div className="space-y-1">
                         <div className="flex justify-between items-baseline">
-                          <label htmlFor="max-results" className="text-xs text-[var(--text-muted)]">Max results</label>
-                          <p className="text-[10px] text-[var(--text-dim)] italic">0 = unlimited</p>
+                          <label htmlFor="max-results" className="text-xs text-[var(--text-muted)]">Results per page</label>
+                          <p className="text-[10px] text-[var(--text-dim)] italic">0 = all on one page</p>
                         </div>
                         <input
                           id="max-results"

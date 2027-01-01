@@ -277,7 +277,7 @@ describe("SettingsModal", () => {
         screen.getByLabelText("Open web links in Wilkes"),
       ]],
       ["Search", [
-        screen.getByLabelText("Max results"),
+        screen.getByLabelText("Results per page"),
         screen.getByLabelText(/Use index for exact search/),
         screen.getByLabelText(/Pseudo-relevance feedback/),
       ]],

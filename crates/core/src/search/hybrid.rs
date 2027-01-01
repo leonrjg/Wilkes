@@ -21,11 +21,17 @@
 //! *ordering*, so the fusion is over ranks: reciprocal rank fusion, which needs
 //! no per-lane weight and rewards a document both lanes ranked well without
 //! letting either lane's absolute numbers matter.
+//!
+//! **Pages take from both lanes in turn.** Nearly every passage of a library is
+//! a hit of the semantic lane, at some distance, and a common word can be a hit
+//! on every page of the exact one, so whichever lane went first would keep the
+//! other off the page. The combined ranking is instead one exact hit, one
+//! passage, and so on until a lane runs out. The documents of a page are then
+//! ordered by the fusion above.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::extract::ExtractorRegistry;
@@ -35,22 +41,15 @@ use crate::types::{
 
 use super::grep::GrepSearchProvider;
 use super::semantic::SemanticSearchProvider;
-use super::{prioritize_and_limit_results, SearchOutcome, SearchProvider, SearchResultTx};
+use super::{
+    group_by_document, send_results, Hit, Page, SearchOutcome, SearchProvider, SearchResultTx,
+};
 
 /// The `k` of reciprocal rank fusion. The constant's job is to stop rank 0 from
 /// dwarfing every other rank, so that a document both lanes ranked reasonably
 /// can outrank one lane's single best hit. 60 is the value the technique was
 /// published with and there is nothing corpus-specific to tune it against here.
 const RRF_K: f32 = 60.0;
-
-/// Buffer for a lane's results on their way to the collector. The lane and the
-/// collector run concurrently, so this bounds memory rather than throughput.
-const LANE_CHANNEL_CAPACITY: usize = 64;
-
-/// How often an idle collector re-checks whether the caller has gone. A lane
-/// that is mid-scan sends nothing for long stretches, so noticing cancellation
-/// cannot wait on the next result to arrive.
-const CANCELLATION_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
 
 pub struct HybridSearchProvider {
     exact: GrepSearchProvider,
@@ -81,14 +80,16 @@ impl SearchProvider for HybridSearchProvider {
             mode: SearchMode::Grep,
             ..query.clone()
         };
-        let (exact_results, exact_outcome) =
-            run_lane(&self.exact, &tx, &exact_query, extractors, documents)?;
+        let page = Page::of(query)?;
+        let exact = self
+            .exact
+            .rank(&exact_query, extractors, &tx, documents, page.wanted())?;
+        let mut outcome = exact.outcome;
         if tx.is_closed() {
-            return Ok(exact_outcome);
+            return Ok(outcome);
         }
 
-        let mut outcome = exact_outcome;
-        let semantic_results = match &self.semantic {
+        let passages = match &self.semantic {
             Some(semantic) => {
                 let semantic_query = SearchQuery {
                     mode: SearchMode::Semantic,
@@ -98,11 +99,18 @@ impl SearchProvider for HybridSearchProvider {
                     case_sensitive: false,
                     ..query.clone()
                 };
-                let (results, semantic_outcome) =
-                    run_lane(semantic, &tx, &semantic_query, extractors, documents)?;
-                outcome.errors.extend(semantic_outcome.errors);
-                outcome.hyde_documents = semantic_outcome.hyde_documents;
-                results
+                // Filename, title and author hits are the exact lane's: they
+                // are occurrences of the query, and it has found them already.
+                let ranked = semantic.rank(
+                    &semantic_query,
+                    extractors,
+                    documents,
+                    Vec::new(),
+                    page.wanted(),
+                )?;
+                outcome.errors.extend(ranked.outcome.errors);
+                outcome.hyde_documents = ranked.outcome.hyde_documents;
+                ranked.hits
             }
             None => {
                 // Not a failure to recover from here: the host decides which
@@ -116,12 +124,14 @@ impl SearchProvider for HybridSearchProvider {
             }
         };
 
-        let fused = fuse(exact_results, semantic_results);
-        for result in prioritize_and_limit_results(fused, query.max_results) {
-            if tx.is_closed() || tx.blocking_send(result).is_err() {
-                break;
-            }
-        }
+        let (hits, has_more) = page.cut(alternate(exact.hits, passages));
+        outcome.has_more = has_more;
+        let (exact, passages): (Vec<_>, Vec<_>) =
+            hits.into_iter().partition(|(lane, _)| *lane == Lane::Exact);
+        let by_document = |hits: Vec<(Lane, Hit)>| {
+            group_by_document(hits.into_iter().map(|(_, hit)| hit), documents)
+        };
+        send_results(&tx, fuse(by_document(exact), by_document(passages)));
 
         Ok(outcome)
     }
@@ -140,49 +150,27 @@ impl SearchProvider for HybridSearchProvider {
     }
 }
 
-/// Run one lane to completion and collect what it streamed.
-///
-/// The lane's channel is bounded, so something must drain it while the lane
-/// fills it, and the collector thread is that drain.
-///
-/// The collector is also how a cancelled search reaches the lane. A provider
-/// learns it has been cancelled from the sender it was handed, and here that
-/// sender is this function's, not the caller's — so a lane given only a private
-/// channel would keep scanning a corpus nobody is waiting for. The collector
-/// therefore watches `caller` and, when it goes, drops the receiver: the lane's
-/// next `is_closed` or send fails, which is exactly the signal it already
-/// stops on.
-fn run_lane(
-    provider: &dyn SearchProvider,
-    caller: &SearchResultTx,
-    query: &SearchQuery,
-    extractors: &ExtractorRegistry,
-    documents: &[SearchDocument],
-) -> anyhow::Result<(Vec<FileMatches>, SearchOutcome)> {
-    let (tx, mut rx) = mpsc::channel::<FileMatches>(LANE_CHANNEL_CAPACITY);
-    std::thread::scope(|scope| {
-        let collector = scope.spawn(move || {
-            let mut collected = Vec::new();
-            loop {
-                match rx.try_recv() {
-                    Ok(result) => collected.push(result),
-                    Err(mpsc::error::TryRecvError::Disconnected) => break,
-                    Err(mpsc::error::TryRecvError::Empty) => {
-                        if caller.is_closed() {
-                            break;
-                        }
-                        std::thread::sleep(CANCELLATION_POLL_INTERVAL);
-                    }
-                }
-            }
-            collected
-        });
-        let outcome = provider.search(query, extractors, tx, documents);
-        let collected = collector
-            .join()
-            .map_err(|_| anyhow::anyhow!("hybrid lane collector thread panicked"))?;
-        outcome.map(|outcome| (collected, outcome))
-    })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lane {
+    Exact,
+    Semantic,
+}
+
+/// One ranking out of two: a hit from each lane in turn, exact first, and the
+/// rest of the longer one once the other has run out. Longer lanes only extend
+/// it, so its pages stay put however far each lane was asked to go.
+fn alternate<T>(exact: Vec<T>, semantic: Vec<T>) -> Vec<(Lane, T)> {
+    let mut ranking = Vec::with_capacity(exact.len() + semantic.len());
+    let mut exact = exact.into_iter();
+    let mut semantic = semantic.into_iter();
+    loop {
+        let before = ranking.len();
+        ranking.extend(exact.next().map(|hit| (Lane::Exact, hit)));
+        ranking.extend(semantic.next().map(|hit| (Lane::Semantic, hit)));
+        if ranking.len() == before {
+            return ranking;
+        }
+    }
 }
 
 /// Fuse two ranked lists into one, by reciprocal rank fusion over documents.
@@ -206,23 +194,14 @@ fn fuse(exact: Vec<FileMatches>, semantic: Vec<FileMatches>) -> Vec<FileMatches>
 
     for (rank, result) in semantic.into_iter().enumerate() {
         *scores.entry(result.path.clone()).or_insert(0.0) += reciprocal_rank(rank);
-        // The semantic lane also admits documents on an identity match, and
-        // such a document has no passage of its own. What it has is the query
-        // text in its filename, title or author — which is the other
-        // explanation, not this one. So the label follows what the document
-        // carries rather than which lane handed it over.
-        let carries_passage = !result.matches.is_empty();
         match fused.get_mut(&result.path) {
             Some(existing) => {
-                merge_into(existing, result, carries_passage);
+                existing.matches.extend(result.matches);
+                existing.evidence.push(MatchEvidence::RelatedPassage);
             }
             None => {
                 let mut result = result;
-                result.evidence = if carries_passage {
-                    vec![MatchEvidence::RelatedPassage]
-                } else {
-                    vec![MatchEvidence::ExactPhrase]
-                };
+                result.evidence = vec![MatchEvidence::RelatedPassage];
                 order.push(result.path.clone());
                 fused.insert(result.path.clone(), result);
             }
@@ -251,21 +230,11 @@ fn reciprocal_rank(rank: usize) -> f32 {
     1.0 / (RRF_K + rank as f32)
 }
 
-/// Fold a semantic-lane result into the exact-lane result for the same
-/// document. Both lanes run the same identity-field matcher over the same
-/// catalog entry, so field matches are already duplicates and are not merged;
-/// the content chunks are what the semantic lane adds.
-fn merge_into(existing: &mut FileMatches, semantic: FileMatches, carries_passage: bool) {
-    existing.matches.extend(semantic.matches);
-    if carries_passage && !existing.evidence.contains(&MatchEvidence::RelatedPassage) {
-        existing.evidence.push(MatchEvidence::RelatedPassage);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{ByteRange, FileType, Match, SearchField, SearchFieldMatch, SourceOrigin};
+    use crate::types::{ByteRange, FileType, Match, SourceOrigin};
+    use tokio::sync::mpsc;
 
     fn path(name: &str) -> PathBuf {
         PathBuf::from(format!("/library/{name}"))
@@ -300,6 +269,7 @@ mod tests {
             case_sensitive: false,
             root,
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -311,64 +281,50 @@ mod tests {
         }
     }
 
-    /// A lane that behaves like the real ones: it works until the sender it was
-    /// handed says nobody is listening. Reports whether it was ever released.
-    struct LaneAwaitingCancellation {
-        released: std::sync::atomic::AtomicBool,
-    }
-
-    impl SearchProvider for LaneAwaitingCancellation {
-        fn search(
-            &self,
-            _query: &SearchQuery,
-            _extractors: &ExtractorRegistry,
-            tx: SearchResultTx,
-            _documents: &[SearchDocument],
-        ) -> anyhow::Result<SearchOutcome> {
-            // Bounded so a regression fails the test instead of hanging it.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !tx.is_closed() {
-                if std::time::Instant::now() > deadline {
-                    return Ok(SearchOutcome::default());
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            self.released
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-            Ok(SearchOutcome::default())
-        }
-
-        fn capabilities(&self) -> SearchCapabilities {
-            GrepSearchProvider::new().capabilities()
-        }
-    }
-
     #[test]
-    fn a_cancelled_search_releases_the_lane_it_is_running() {
-        // Each lane is handed this function's sender rather than the caller's,
-        // so without the collector watching the caller a cancelled combined
-        // search would keep scanning a corpus nobody is waiting for.
-        let (caller_tx, caller_rx) = mpsc::channel::<FileMatches>(1);
-        drop(caller_rx);
-
-        let lane = LaneAwaitingCancellation {
-            released: std::sync::atomic::AtomicBool::new(false),
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let (results, _) = run_lane(
-            &lane,
-            &caller_tx,
-            &hybrid_query(dir.path().to_path_buf()),
-            &crate::extract::native_text_registry(),
-            &[],
-        )
-        .unwrap();
-
-        assert!(
-            lane.released.load(std::sync::atomic::Ordering::Relaxed),
-            "the lane was never told the caller had gone"
+    fn lanes_take_turns_and_the_longer_one_finishes() {
+        use Lane::{Exact, Semantic};
+        assert_eq!(
+            alternate(vec![1, 2, 3, 4], vec![10, 20]),
+            vec![
+                (Exact, 1),
+                (Semantic, 10),
+                (Exact, 2),
+                (Semantic, 20),
+                (Exact, 3),
+                (Exact, 4),
+            ]
         );
-        assert!(results.is_empty());
+        assert_eq!(
+            alternate(vec![], vec![10, 20]),
+            vec![(Semantic, 10), (Semantic, 20)]
+        );
+    }
+
+    /// A page asks each lane for no more hits than it could need. Were the
+    /// ranking to depend on how many that was, pages would repeat and skip.
+    #[test]
+    fn a_page_is_the_same_however_far_the_lanes_were_read() {
+        let (exact, semantic) = (0..13, 100..140);
+        let whole = alternate(exact.clone().collect(), semantic.clone().collect());
+        for size in [1, 4, 7, 50] {
+            let mut read = Vec::new();
+            for number in 1.. {
+                let mut query = hybrid_query(PathBuf::from("/library"));
+                query.max_results = size;
+                query.page = number;
+                let page = Page::of(&query).unwrap();
+                let (hits, has_more) = page.cut(alternate(
+                    exact.clone().take(page.wanted()).collect(),
+                    semantic.clone().take(page.wanted()).collect(),
+                ));
+                read.extend(hits);
+                if !has_more {
+                    break;
+                }
+            }
+            assert_eq!(read, whole, "page size {size}");
+        }
     }
 
     #[test]
@@ -426,25 +382,6 @@ mod tests {
     }
 
     #[test]
-    fn a_semantic_lane_identity_hit_is_an_exact_occurrence_not_a_passage() {
-        // The semantic lane runs the identity-field matcher too, so it admits
-        // documents that have no passage of their own. Calling that a related
-        // passage would name something the result does not contain.
-        let mut title_only = file("iv-handbook.pdf", Vec::new());
-        title_only.field_matches = vec![SearchFieldMatch {
-            field: SearchField::Title,
-            matched_text: "Instrumental Variables".into(),
-            context_before: String::new(),
-            context_after: String::new(),
-        }];
-
-        let fused = fuse(Vec::new(), vec![title_only]);
-
-        assert_eq!(fused.len(), 1);
-        assert_eq!(fused[0].evidence, vec![MatchEvidence::ExactPhrase]);
-    }
-
-    #[test]
     fn agreement_between_lanes_outranks_a_single_lane_top_hit() {
         // "both" is second in each lane; "exact_only" is first in one of them.
         let exact = vec![
@@ -480,27 +417,6 @@ mod tests {
             order,
             vec![path("first.txt"), path("second.txt"), path("third.txt")]
         );
-    }
-
-    #[test]
-    fn identity_hits_are_not_duplicated_when_both_lanes_report_them() {
-        // Both lanes run the same field matcher over the same catalog entry.
-        let field_match = SearchFieldMatch {
-            field: SearchField::Title,
-            matched_text: "Instrumental Variables".into(),
-            context_before: String::new(),
-            context_after: String::new(),
-        };
-        let mut exact = file("paper.pdf", Vec::new());
-        exact.field_matches = vec![field_match.clone()];
-        let mut semantic = file("paper.pdf", vec![content_match("passage", Some(0.6))]);
-        semantic.field_matches = vec![field_match];
-
-        let fused = fuse(vec![exact], vec![semantic]);
-
-        assert_eq!(fused.len(), 1);
-        assert_eq!(fused[0].field_matches.len(), 1);
-        assert_eq!(fused[0].matches.len(), 1);
     }
 
     #[test]

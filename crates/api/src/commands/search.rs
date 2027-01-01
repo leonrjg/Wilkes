@@ -8,7 +8,7 @@ use wilkes_core::embed::index::SemanticIndex;
 use wilkes_core::embed::Embedder;
 use wilkes_core::generate::Generator;
 use wilkes_core::metadata::cache::{FileIdentity, MetadataCache, MetadataSource};
-use wilkes_core::search::grep::{GrepSearchProvider, StoredText};
+use wilkes_core::search::grep::{GrepSearchProvider, LiveMatches, StoredText};
 use wilkes_core::search::hybrid::HybridSearchProvider;
 use wilkes_core::search::semantic::SemanticSearchProvider;
 use wilkes_core::search::{SearchOutcome, SearchProvider};
@@ -204,6 +204,7 @@ impl SearchHandle {
             SearchStats {
                 files_scanned: outcome.files_scanned.unwrap_or(files_with_matches),
                 total_matches,
+                has_more: outcome.has_more,
                 catalog_elapsed_ms: self.catalog_elapsed_ms,
                 elapsed_ms,
                 indexed_pdf_reads: outcome.indexed_pdf_reads,
@@ -238,6 +239,7 @@ pub fn start_search(
     retrieval: RetrievalSettings,
     generator: Option<Arc<dyn Generator>>,
     stored_text: StoredText,
+    live_matches: Arc<LiveMatches>,
 ) -> SearchHandle {
     let (tx, rx) = mpsc::channel::<FileMatches>(64);
 
@@ -252,7 +254,11 @@ pub fn start_search(
 
         // The exact lane reads paged documents' text from the document text
         // index where it can, instead of re-extracting each file.
-        let exact_lane = || GrepSearchProvider::new().with_stored_text(stored_text.clone());
+        let exact_lane = || {
+            GrepSearchProvider::new()
+                .with_stored_text(stored_text.clone())
+                .with_live_matches(Arc::clone(&live_matches))
+        };
         let semantic_lane = |embedder: Option<Arc<dyn Embedder>>| {
             let (embedder, idx) = (embedder?, index.clone()?);
             Some(
@@ -399,6 +405,7 @@ mod tests {
             case_sensitive: false,
             root: root.clone(),
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 1024 * 1024,
             context_lines: 0,
@@ -420,6 +427,7 @@ mod tests {
             RetrievalSettings::default(),
             None,
             StoredText::Disabled,
+            Arc::default(),
         );
         let mut matches = Vec::new();
         while let Some(m) = handle.rx.recv().await {
@@ -444,6 +452,7 @@ mod tests {
             case_sensitive: false,
             root: dir.path().to_path_buf(),
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 1024 * 1024,
             context_lines: 0,
@@ -465,6 +474,7 @@ mod tests {
             RetrievalSettings::default(),
             None,
             StoredText::Disabled,
+            Arc::default(),
         );
         let errors = handle.finish().await;
         assert_eq!(errors.len(), 1);
@@ -489,6 +499,7 @@ mod tests {
             case_sensitive: false,
             root: root.clone(),
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 1024 * 1024,
             context_lines: 0,
@@ -510,6 +521,7 @@ mod tests {
             RetrievalSettings::default(),
             None,
             StoredText::Disabled,
+            Arc::default(),
         );
         let mut matches = Vec::new();
         while let Some(m) = handle.rx.recv().await {
@@ -537,6 +549,7 @@ mod tests {
             case_sensitive: false,
             root: root.clone(),
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 1024 * 1024,
             context_lines: 0,
@@ -561,6 +574,7 @@ mod tests {
             RetrievalSettings::default(),
             None,
             StoredText::Disabled,
+            Arc::default(),
         );
 
         let stats = handle
@@ -605,6 +619,7 @@ mod tests {
             case_sensitive: false,
             root: root.clone(),
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 1024 * 1024,
             context_lines: 0,
@@ -626,6 +641,7 @@ mod tests {
             RetrievalSettings::default(),
             None,
             StoredText::Disabled,
+            Arc::default(),
         );
 
         let (stats, complete) = handle
@@ -651,6 +667,7 @@ mod tests {
             case_sensitive: false,
             root: root.clone(),
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 1024 * 1024,
             context_lines: 0,
@@ -672,6 +689,7 @@ mod tests {
             RetrievalSettings::default(),
             None,
             StoredText::Disabled,
+            Arc::default(),
         );
 
         let (stats, complete) = handle
@@ -694,6 +712,7 @@ mod tests {
             case_sensitive: false,
             root,
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 1024 * 1024,
             context_lines: 0,
@@ -715,6 +734,7 @@ mod tests {
             RetrievalSettings::default(),
             None,
             StoredText::Disabled,
+            Arc::default(),
         );
 
         let stats = handle.run(|_| async { true }).await;
@@ -736,6 +756,7 @@ mod tests {
                 indexed_pdf_reads: 2,
                 live_pdf_fallbacks: 3,
                 index_unavailable_fallbacks: 1,
+                has_more: false,
             }
         });
         let handle = SearchHandle {
@@ -769,6 +790,7 @@ mod tests {
             case_sensitive: false,
             root: root.clone(),
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 1024 * 1024,
             context_lines: 0,
@@ -793,6 +815,7 @@ mod tests {
             RetrievalSettings::default(),
             None,
             StoredText::Disabled,
+            Arc::default(),
         );
 
         let stats = handle
@@ -817,6 +840,7 @@ mod tests {
             case_sensitive: false,
             root: root.clone(),
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 1024 * 1024,
             context_lines: 0,
@@ -838,6 +862,7 @@ mod tests {
             RetrievalSettings::default(),
             None,
             StoredText::Disabled,
+            Arc::default(),
         );
         let errors = handle.finish().await;
         assert_eq!(errors.len(), 1);

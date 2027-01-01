@@ -1,19 +1,21 @@
 use crate::extract::ExtractorRegistry;
+use crate::metadata::cache::FileIdentity;
 use crate::text_index::DocumentTextIndex;
 use crate::types::{
-    ByteRange, FileMatches, FileType, Match, SearchCapabilities, SearchDocument, SearchQuery,
-    SourceMap, SourceOrigin,
+    ByteRange, FileType, Match, SearchCapabilities, SearchDocument, SearchQuery, SourceMap,
+    SourceOrigin,
 };
 use grep_matcher::Matcher;
 use grep_regex::RegexMatcher;
 use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkMatch};
 use rayon::prelude::*;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::{
-    document_field_matches, exact_matcher, pdf_projection, prioritize_and_limit_results,
+    exact_matcher, field_hits, pdf_projection, send_page, Found, Hit, Page, RankedHits,
     SearchOutcome, SearchProvider, SearchResultTx,
 };
 
@@ -32,6 +34,68 @@ pub enum StoredText {
     Available(Arc<DocumentTextIndex>),
 }
 
+/// What the last exact search found in the documents it had to extract.
+///
+/// Reading a PDF takes seconds, and every page of a search starts from the
+/// first document. This is what makes turning a page cost only the documents
+/// the pages before it did not read. It holds one search at a time: asking
+/// something else replaces it.
+#[derive(Default)]
+pub struct LiveMatches(Mutex<FoundLive>);
+
+#[derive(Default)]
+struct FoundLive {
+    question: Option<Question>,
+    documents: HashMap<PathBuf, (FileIdentity, Vec<Match>)>,
+}
+
+/// What decides an extracted document's matches, besides its content.
+#[derive(Clone, PartialEq, Eq)]
+struct Question {
+    pattern: String,
+    is_regex: bool,
+    case_sensitive: bool,
+}
+
+impl Question {
+    fn of(query: &SearchQuery) -> Self {
+        Self {
+            pattern: query.pattern.clone(),
+            is_regex: query.is_regex,
+            case_sensitive: query.case_sensitive,
+        }
+    }
+}
+
+impl LiveMatches {
+    fn recall(&self, query: &SearchQuery, path: &Path) -> Option<Vec<Match>> {
+        let identity = FileIdentity::for_path(path)?;
+        let held = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if held.question.as_ref() != Some(&Question::of(query)) {
+            return None;
+        }
+        held.documents
+            .get(path)
+            .filter(|(read, _)| *read == identity)
+            .map(|(_, matches)| matches.clone())
+    }
+
+    /// `read` is the file as it was before it was extracted, so a change made
+    /// meanwhile leaves an entry that no longer answers for it.
+    fn remember(&self, query: &SearchQuery, path: &Path, read: FileIdentity, found: &[Match]) {
+        let question = Question::of(query);
+        let mut held = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if held.question.as_ref() != Some(&question) {
+            *held = FoundLive {
+                question: Some(question),
+                documents: HashMap::new(),
+            };
+        }
+        held.documents
+            .insert(path.to_path_buf(), (read, found.to_vec()));
+    }
+}
+
 #[derive(Default)]
 struct GrepDiagnostics {
     indexed_pdf_reads: AtomicUsize,
@@ -43,13 +107,23 @@ pub struct GrepSearchProvider {
     /// Where paged documents' text is read from. Documents the store does not
     /// hold (or that changed on disk) are extracted live.
     stored_text: StoredText,
+    /// What this search already found in documents it extracted live.
+    live_matches: Arc<LiveMatches>,
 }
 
 impl GrepSearchProvider {
     pub fn new() -> Self {
         Self {
             stored_text: StoredText::Disabled,
+            live_matches: Arc::default(),
         }
+    }
+
+    /// Share what was found in live-extracted documents with the searches that
+    /// follow, so the next page does not extract them again.
+    pub fn with_live_matches(mut self, live_matches: Arc<LiveMatches>) -> Self {
+        self.live_matches = live_matches;
+        self
     }
 
     /// Read paged documents' text from the document text index when it holds
@@ -61,6 +135,135 @@ impl GrepSearchProvider {
 
     fn build_matcher(query: &SearchQuery) -> anyhow::Result<RegexMatcher> {
         exact_matcher(query)
+    }
+
+    /// The first `wanted` hits in catalog order: filename, title and author
+    /// hits, then the hits inside each document.
+    ///
+    /// Documents are read in parallel but handed out in order, and reading
+    /// stops once an unbroken run of them from the start holds enough. Which
+    /// hits come first is therefore a fact about the library, never about
+    /// which document happened to be read fastest.
+    pub(crate) fn rank(
+        &self,
+        query: &SearchQuery,
+        extractors: &ExtractorRegistry,
+        tx: &SearchResultTx,
+        documents: &[SearchDocument],
+        wanted: usize,
+    ) -> anyhow::Result<RankedHits> {
+        let matcher = Self::build_matcher(query)?;
+        let has_pdf = documents
+            .iter()
+            .any(|document| document.file_type == FileType::Paged);
+        let pdf_literal_matcher = (!query.is_regex && has_pdf)
+            .then(|| pdf_projection::literal_matcher(&query.pattern, query.case_sensitive))
+            .transpose()?;
+        let errors = Mutex::new(Vec::new());
+        let files_scanned = AtomicUsize::new(0);
+        let diagnostics = GrepDiagnostics::default();
+        let mut hits = field_hits(&matcher, documents)?;
+        let scan = OrderedScan::new(documents.len(), wanted.saturating_sub(hits.len()));
+        let mut contents: Vec<(usize, Vec<Match>)> = documents
+            .iter()
+            .enumerate()
+            .par_bridge()
+            .filter_map(|(at, document)| {
+                if tx.is_closed() || !scan.needs(at) {
+                    return None;
+                }
+                files_scanned.fetch_add(1, Ordering::Relaxed);
+                let matches = search_document_content(
+                    document,
+                    query,
+                    extractors,
+                    &matcher,
+                    pdf_literal_matcher.as_ref(),
+                    &self.stored_text,
+                    &self.live_matches,
+                    &diagnostics,
+                )
+                .unwrap_or_else(|err| {
+                    errors
+                        .lock()
+                        .unwrap()
+                        .push(format!("{}: {err:#}", document.path.display()));
+                    Vec::new()
+                });
+                scan.record(at, matches.len());
+                (!matches.is_empty()).then_some((at, matches))
+            })
+            .collect();
+        contents.sort_by_key(|(at, _)| *at);
+        hits.extend(contents.into_iter().flat_map(|(at, matches)| {
+            matches.into_iter().map(move |found| Hit {
+                document: at,
+                found: Found::Content(found),
+            })
+        }));
+        hits.truncate(wanted);
+
+        Ok(RankedHits {
+            hits,
+            outcome: SearchOutcome {
+                errors: errors.into_inner().unwrap(),
+                files_scanned: Some(files_scanned.load(Ordering::Relaxed)),
+                indexed_pdf_reads: diagnostics.indexed_pdf_reads.load(Ordering::Relaxed),
+                live_pdf_fallbacks: diagnostics.live_pdf_fallbacks.load(Ordering::Relaxed),
+                index_unavailable_fallbacks: diagnostics
+                    .index_unavailable_fallbacks
+                    .load(Ordering::Relaxed),
+                ..SearchOutcome::default()
+            },
+        })
+    }
+}
+
+/// When a parallel read of the catalog may stop: once the documents read
+/// without a gap from the first one hold `wanted` hits between them.
+struct OrderedScan {
+    wanted: usize,
+    /// Documents from this position on are not needed.
+    stop: AtomicUsize,
+    progress: Mutex<ScanProgress>,
+}
+
+struct ScanProgress {
+    counts: Vec<Option<usize>>,
+    /// Every document before this position has been read.
+    next: usize,
+    found: usize,
+}
+
+impl OrderedScan {
+    fn new(documents: usize, wanted: usize) -> Self {
+        Self {
+            wanted,
+            stop: AtomicUsize::new(if wanted == 0 { 0 } else { usize::MAX }),
+            progress: Mutex::new(ScanProgress {
+                counts: vec![None; documents],
+                next: 0,
+                found: 0,
+            }),
+        }
+    }
+
+    fn needs(&self, at: usize) -> bool {
+        at < self.stop.load(Ordering::Relaxed)
+    }
+
+    fn record(&self, at: usize, hits: usize) {
+        let mut guard = self.progress.lock().unwrap();
+        let progress = &mut *guard;
+        progress.counts[at] = Some(hits);
+        while progress.found < self.wanted {
+            let Some(Some(count)) = progress.counts.get(progress.next) else {
+                return;
+            };
+            progress.found = progress.found.saturating_add(*count);
+            progress.next += 1;
+        }
+        self.stop.store(progress.next, Ordering::Relaxed);
     }
 }
 
@@ -78,115 +281,9 @@ impl SearchProvider for GrepSearchProvider {
         tx: SearchResultTx,
         documents: &[SearchDocument],
     ) -> anyhow::Result<SearchOutcome> {
-        let matcher = Self::build_matcher(query)?;
-        let has_pdf = documents
-            .iter()
-            .any(|document| document.file_type == FileType::Paged);
-        let pdf_literal_matcher = (!query.is_regex && has_pdf)
-            .then(|| pdf_projection::literal_matcher(&query.pattern, query.case_sensitive))
-            .transpose()?;
-        let errors = Mutex::new(Vec::new());
-        let files_scanned = AtomicUsize::new(0);
-        let diagnostics = GrepDiagnostics::default();
-        let stored_text = &self.stored_text;
-        let field_matches_by_document = documents
-            .iter()
-            .map(|document| document_field_matches(&matcher, document))
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        let field_match_count = field_matches_by_document
-            .iter()
-            .map(Vec::len)
-            .sum::<usize>();
-        let content_budget = if query.max_results == 0 {
-            usize::MAX
-        } else {
-            query.max_results.saturating_sub(field_match_count)
-        };
-        let remaining_content_budget = AtomicUsize::new(content_budget);
-        let mut results: Vec<(usize, FileMatches)> = documents
-            .par_iter()
-            .enumerate()
-            .filter_map(|(catalog_index, document)| {
-                if tx.is_closed() {
-                    return None;
-                }
-                let field_matches = field_matches_by_document[catalog_index].clone();
-                if remaining_content_budget.load(Ordering::Relaxed) == 0 {
-                    return (!field_matches.is_empty()).then(|| {
-                        (
-                            catalog_index,
-                            FileMatches {
-                                path: document.path.clone(),
-                                file_type: document.file_type.clone(),
-                                title: document.title.clone(),
-                                field_matches,
-                                matches: Vec::new(),
-                                evidence: Vec::new(),
-                            },
-                        )
-                    });
-                }
-                files_scanned.fetch_add(1, Ordering::Relaxed);
-                let mut matches = match search_document_content(
-                    document,
-                    query,
-                    extractors,
-                    &matcher,
-                    pdf_literal_matcher.as_ref(),
-                    stored_text,
-                    &diagnostics,
-                ) {
-                    Ok(matches) => matches,
-                    Err(err) => {
-                        errors
-                            .lock()
-                            .unwrap()
-                            .push(format!("{}: {err:#}", document.path.display()));
-                        Vec::new()
-                    }
-                };
-                let available_matches = matches.len();
-                matches.truncate(claim_match_budget(
-                    &remaining_content_budget,
-                    available_matches,
-                ));
-                if field_matches.is_empty() && matches.is_empty() {
-                    return None;
-                }
-                Some((
-                    catalog_index,
-                    FileMatches {
-                        path: document.path.clone(),
-                        file_type: document.file_type.clone(),
-                        title: document.title.clone(),
-                        field_matches,
-                        matches,
-                        evidence: Vec::new(),
-                    },
-                ))
-            })
-            .collect();
-        results.sort_by_key(|(catalog_index, _)| *catalog_index);
-        let results = prioritize_and_limit_results(
-            results.into_iter().map(|(_, result)| result).collect(),
-            query.max_results,
-        );
-        for result in results {
-            if tx.is_closed() || tx.blocking_send(result).is_err() {
-                break;
-            }
-        }
-
-        Ok(SearchOutcome {
-            errors: errors.into_inner().unwrap(),
-            hyde_documents: Vec::new(),
-            files_scanned: Some(files_scanned.load(Ordering::Relaxed)),
-            indexed_pdf_reads: diagnostics.indexed_pdf_reads.load(Ordering::Relaxed),
-            live_pdf_fallbacks: diagnostics.live_pdf_fallbacks.load(Ordering::Relaxed),
-            index_unavailable_fallbacks: diagnostics
-                .index_unavailable_fallbacks
-                .load(Ordering::Relaxed),
-        })
+        let page = Page::of(query)?;
+        let ranked = self.rank(query, extractors, &tx, documents, page.wanted())?;
+        Ok(send_page(query, page, ranked, &tx, documents))
     }
 
     fn capabilities(&self) -> SearchCapabilities {
@@ -212,27 +309,7 @@ impl SearchProvider for GrepSearchProvider {
     }
 }
 
-fn claim_match_budget(remaining: &AtomicUsize, requested: usize) -> usize {
-    if remaining.load(Ordering::Relaxed) == usize::MAX {
-        return requested;
-    }
-    loop {
-        let available = remaining.load(Ordering::Relaxed);
-        let claimed = available.min(requested);
-        if remaining
-            .compare_exchange_weak(
-                available,
-                available - claimed,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            )
-            .is_ok()
-        {
-            return claimed;
-        }
-    }
-}
-
+#[allow(clippy::too_many_arguments)]
 fn search_document_content(
     document: &SearchDocument,
     query: &SearchQuery,
@@ -240,6 +317,7 @@ fn search_document_content(
     matcher: &RegexMatcher,
     pdf_literal_matcher: Option<&RegexMatcher>,
     stored_text: &StoredText,
+    live_matches: &LiveMatches,
     diagnostics: &GrepDiagnostics,
 ) -> anyhow::Result<Vec<Match>> {
     let path = document.path.as_path();
@@ -253,6 +331,17 @@ fn search_document_content(
         // origins; the text index does not hold it.
         FileType::PlainText => search_text_file(path, matcher, query.context_lines as u64),
         FileType::Paged => {
+            if let Some(found) = live_matches.recall(query, path) {
+                return Ok(found);
+            }
+            let read_live = || {
+                let read = FileIdentity::for_path(path);
+                let found = live_pdf_matches(path, extractors, matcher, pdf_literal_matcher)?;
+                if let Some(read) = read {
+                    live_matches.remember(query, path, read, &found);
+                }
+                Ok(found)
+            };
             let store = match stored_text {
                 StoredText::Available(store) => store,
                 StoredText::Unavailable => {
@@ -262,13 +351,13 @@ fn search_document_content(
                     diagnostics
                         .index_unavailable_fallbacks
                         .fetch_add(1, Ordering::Relaxed);
-                    return live_pdf_matches(path, extractors, matcher, pdf_literal_matcher);
+                    return read_live();
                 }
                 StoredText::Disabled => {
                     diagnostics
                         .live_pdf_fallbacks
                         .fetch_add(1, Ordering::Relaxed);
-                    return live_pdf_matches(path, extractors, matcher, pdf_literal_matcher);
+                    return read_live();
                 }
             };
             // A store fault is logged and demoted to live extraction rather
@@ -296,7 +385,7 @@ fn search_document_content(
                     diagnostics
                         .live_pdf_fallbacks
                         .fetch_add(1, Ordering::Relaxed);
-                    live_pdf_matches(path, extractors, matcher, pdf_literal_matcher)
+                    read_live()
                 }
             }
         }
@@ -611,6 +700,7 @@ mod tests {
             case_sensitive: false,
             root: Path::new(".").to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -645,6 +735,7 @@ mod tests {
                 case_sensitive: false,
                 root: dir.path().to_path_buf(),
                 max_results: 0,
+                page: 1,
                 respect_gitignore: false,
                 max_file_size: 0,
                 context_lines: 0,
@@ -660,14 +751,25 @@ mod tests {
         let found = search_html_file(&path, &matcher("unbelievable café")).unwrap();
         assert_eq!(found.len(), 1);
         let range = found[0].text_range.clone().unwrap();
-        assert_eq!(&source[range.start..range.end], "un<em>believ</em>able caf&eacute;");
+        assert_eq!(
+            &source[range.start..range.end],
+            "un<em>believ</em>able caf&eacute;"
+        );
         assert_eq!(found[0].matched_text, "unbelievable café");
-        assert!(matches!(found[0].origin, SourceOrigin::TextFile { line: 3, .. }));
+        assert!(matches!(
+            found[0].origin,
+            SourceOrigin::TextFile { line: 3, .. }
+        ));
         assert_eq!(found[0].context_after, " story.");
 
         // Attributes, the title and the picture's bytes are not text.
         for hidden in ["class", "lead", "base64", "title"] {
-            assert!(search_html_file(&path, &matcher(hidden)).unwrap().is_empty(), "{hidden}");
+            assert!(
+                search_html_file(&path, &matcher(hidden))
+                    .unwrap()
+                    .is_empty(),
+                "{hidden}"
+            );
         }
     }
 
@@ -692,6 +794,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -725,6 +828,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -755,6 +859,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 1, // One line of context
@@ -802,6 +907,7 @@ mod tests {
             case_sensitive: true,
             root: Path::new(".").to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -934,6 +1040,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 10, // Max 10 bytes
             context_lines: 0,
@@ -974,6 +1081,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 10,
             context_lines: 0,
@@ -1011,6 +1119,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1053,6 +1162,7 @@ mod tests {
             case_sensitive: true,
             root: Path::new("unused-for-all").to_path_buf(),
             max_results: 1,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1098,6 +1208,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1175,6 +1286,7 @@ mod tests {
             case_sensitive: true,
             root: root.to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1259,6 +1371,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1298,6 +1411,7 @@ mod tests {
             case_sensitive: false,
             root: Path::new(".").to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1327,6 +1441,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 1, // Limit to 1 match
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1355,6 +1470,169 @@ mod tests {
         assert_eq!(all_matches.len(), 1);
     }
 
+    /// Reading every page in turn gives the whole ranking once, in order,
+    /// whatever order the documents finished in.
+    #[test]
+    fn pages_of_an_exact_search_cover_every_hit_once_in_catalog_order() {
+        let dir = tempdir().unwrap();
+        let mut query = SearchQuery {
+            pattern: "needle".into(),
+            is_regex: false,
+            case_sensitive: true,
+            root: dir.path().to_path_buf(),
+            max_results: 7,
+            page: 1,
+            respect_gitignore: true,
+            max_file_size: 0,
+            context_lines: 0,
+            mode: crate::types::SearchMode::Grep,
+            scope: Default::default(),
+            supported_extensions: vec!["txt".into()],
+            collection_id: None,
+            tag_ids: Vec::new(),
+        };
+        let mut expected = Vec::new();
+        let mut documents = Vec::new();
+        for file in 0..40 {
+            let path = dir.path().join(format!("{file:02}.txt"));
+            let hits = file % 4;
+            let body: String = (0..hits).map(|_| "needle\n").collect();
+            fs::write(&path, body).unwrap();
+            expected.extend((0..hits).map(|line| (path.clone(), line as u32 + 1)));
+            documents.push(test_document(path, &query));
+        }
+        // Named for the query, so it leads although it is last in the catalog.
+        let named = dir.path().join("zz-needle.txt");
+        fs::write(&named, "nothing").unwrap();
+        documents.push(test_document(named.clone(), &query));
+
+        let provider = GrepSearchProvider::new();
+        let mut read = Vec::new();
+        loop {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(100);
+            let outcome = provider
+                .search(&query, &ExtractorRegistry::new(), tx, &documents)
+                .unwrap();
+            let mut on_page = 0;
+            while let Ok(file) = rx.try_recv() {
+                on_page += file.total_match_count();
+                read.extend(file.field_matches.iter().map(|_| (file.path.clone(), 0)));
+                read.extend(file.matches.iter().map(|found| match found.origin {
+                    SourceOrigin::TextFile { line, .. } => (file.path.clone(), line),
+                    SourceOrigin::PdfPage { .. } => unreachable!(),
+                }));
+            }
+            if !outcome.has_more {
+                break;
+            }
+            assert_eq!(on_page, 7, "only the last page may be short");
+            query.page += 1;
+        }
+        expected.insert(0, (named, 0));
+        assert_eq!(read, expected);
+        assert_eq!(query.page, 9);
+    }
+
+    /// Counts its reads; every document has one hit.
+    struct CountingExtractor(Arc<AtomicUsize>);
+
+    impl ContentExtractor for CountingExtractor {
+        fn can_handle(&self, path: &Path, _mime: Option<&str>) -> bool {
+            path.extension().is_some_and(|extension| extension == "pdf")
+        }
+
+        fn extract(&self, path: &Path) -> anyhow::Result<ExtractedContent> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(ExtractedContent {
+                text: "a needle here".into(),
+                source_map: SourceMap { segments: vec![] },
+                metadata: crate::types::FileMetadata {
+                    path: path.to_path_buf(),
+                    size_bytes: 0,
+                    mime: None,
+                    title: None,
+                    page_count: None,
+                },
+                images: Vec::new(),
+            })
+        }
+
+        fn outline(&self, path: &Path) -> anyhow::Result<crate::types::DeclaredOutline> {
+            anyhow::bail!("no outline of {}", path.display());
+        }
+    }
+
+    #[test]
+    fn turning_a_page_does_not_extract_a_document_again() {
+        let dir = tempdir().unwrap();
+        let mut query = SearchQuery {
+            pattern: "needle".into(),
+            is_regex: false,
+            case_sensitive: false,
+            root: dir.path().to_path_buf(),
+            max_results: 2,
+            page: 1,
+            respect_gitignore: true,
+            max_file_size: 0,
+            context_lines: 0,
+            mode: crate::types::SearchMode::Grep,
+            scope: Default::default(),
+            supported_extensions: vec!["pdf".into()],
+            collection_id: None,
+            tag_ids: Vec::new(),
+        };
+        let documents: Vec<_> = (0..4)
+            .map(|at| {
+                let path = dir.path().join(format!("{at}.pdf"));
+                fs::write(&path, "pdf").unwrap();
+                test_document(path, &query)
+            })
+            .collect();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut extractors = ExtractorRegistry::new();
+        extractors.register(Box::new(CountingExtractor(Arc::clone(&reads))));
+        // Each search has a provider of its own; the memory is what they share.
+        let memory = Arc::new(LiveMatches::default());
+        let search = |query: &SearchQuery| {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(10);
+            GrepSearchProvider::new()
+                .with_live_matches(Arc::clone(&memory))
+                .search(query, &extractors, tx, &documents)
+                .unwrap();
+            let mut paths = Vec::new();
+            while let Ok(file) = rx.try_recv() {
+                paths.push(file.path);
+            }
+            paths
+        };
+        let path = |at: usize| documents[at].path.clone();
+
+        assert_eq!(search(&query), [path(0), path(1)]);
+        query.page = 2;
+        assert_eq!(search(&query), [path(2), path(3)]);
+        assert_eq!(reads.load(Ordering::Relaxed), 4);
+
+        // A file that changed is read again, and so is everything once the
+        // question is another.
+        fs::write(path(3), "a longer pdf").unwrap();
+        search(&query);
+        assert_eq!(reads.load(Ordering::Relaxed), 5);
+        query.pattern = "here".into();
+        search(&query);
+        assert_eq!(reads.load(Ordering::Relaxed), 9);
+    }
+
+    #[test]
+    fn an_exact_search_stops_reading_once_its_page_is_settled() {
+        let scan = OrderedScan::new(5, 3);
+        scan.record(2, 9);
+        assert!(scan.needs(4), "documents 0 and 1 may still be empty");
+        scan.record(0, 1);
+        assert!(scan.needs(4));
+        scan.record(1, 0);
+        assert!(!scan.needs(3) && !scan.needs(4));
+    }
+
     #[test]
     fn test_search_supported_extensions_allow_list() {
         let dir = tempdir().unwrap();
@@ -1369,6 +1647,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1434,6 +1713,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1465,6 +1745,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1535,6 +1816,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 0,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1572,6 +1854,7 @@ mod tests {
             case_sensitive: false,
             root: dir.path().to_path_buf(),
             max_results: 10,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1626,6 +1909,7 @@ mod tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 1,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,
@@ -1675,6 +1959,7 @@ mod eligibility_tests {
             case_sensitive: true,
             root: dir.path().to_path_buf(),
             max_results: 1,
+            page: 1,
             respect_gitignore: true,
             max_file_size: 0,
             context_lines: 0,

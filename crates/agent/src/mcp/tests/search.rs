@@ -31,7 +31,7 @@ fn an_omitted_mode_searches_wording_and_meaning_together() {
     assert_eq!(params.mode, SearchModeParam::Combined);
 
     let dir = tempdir().unwrap();
-    let (query, _) = build_search_query(dir.path().to_path_buf(), params, 1024 * 1024).unwrap();
+    let query = build_search_query(dir.path().to_path_buf(), params, 1024 * 1024).unwrap();
 
     assert_eq!(query.mode, SearchMode::Hybrid);
     assert!(
@@ -136,7 +136,7 @@ async fn a_search_that_ran_out_of_budget_says_the_scan_is_unfinished() {
 fn builds_bounded_exact_search_query() {
     let dir = tempdir().unwrap();
     let explicit_root = dir.path().join("root");
-    let (query, max_files) = build_search_query(
+    let query = build_search_query(
         explicit_root.clone(),
         SearchParams {
             query: "  IO programming  ".to_string(),
@@ -145,6 +145,7 @@ fn builds_bounded_exact_search_query() {
             root: None,
             file: None,
             max_results: Some(500),
+            page: None,
             case_sensitive: Some(true),
             is_regex: Some(true),
             context_lines: Some(100),
@@ -159,7 +160,6 @@ fn builds_bounded_exact_search_query() {
     assert_eq!(query.mode, SearchMode::Grep);
     assert_eq!(query.root, explicit_root);
     assert_eq!(query.max_results, MAX_SEARCH_MAX_RESULTS);
-    assert_eq!(max_files, MAX_SEARCH_MAX_RESULTS);
     assert!(query.case_sensitive);
     assert!(query.is_regex);
     assert_eq!(query.context_lines, MAX_SEARCH_CONTEXT_LINES);
@@ -170,7 +170,7 @@ fn builds_bounded_exact_search_query() {
 #[test]
 fn semantic_search_ignores_regex_flag() {
     let dir = tempdir().unwrap();
-    let (query, _) = build_search_query(
+    let query = build_search_query(
         dir.path().to_path_buf(),
         SearchParams {
             query: "definitions".to_string(),
@@ -179,6 +179,7 @@ fn semantic_search_ignores_regex_flag() {
             root: None,
             file: None,
             max_results: None,
+            page: None,
             case_sensitive: None,
             is_regex: Some(true),
             context_lines: None,
@@ -198,7 +199,7 @@ fn semantic_search_ignores_regex_flag() {
 #[test]
 fn builds_file_scoped_search_query() {
     let dir = tempdir().unwrap();
-    let (query, _) = build_search_query(
+    let query = build_search_query(
         dir.path().to_path_buf(),
         SearchParams {
             query: "definitions".to_string(),
@@ -207,6 +208,7 @@ fn builds_file_scoped_search_query() {
             root: None,
             file: Some("paper.pdf".to_string()),
             max_results: None,
+            page: None,
             case_sensitive: None,
             is_regex: None,
             context_lines: None,
@@ -228,7 +230,7 @@ fn builds_file_scoped_search_query() {
 #[test]
 fn file_takes_precedence_over_all_scope() {
     let dir = tempdir().unwrap();
-    let (query, _) = build_search_query(
+    let query = build_search_query(
         dir.path().to_path_buf(),
         SearchParams {
             query: "definitions".to_string(),
@@ -237,6 +239,7 @@ fn file_takes_precedence_over_all_scope() {
             root: None,
             file: Some("paper.pdf".to_string()),
             max_results: None,
+            page: None,
             case_sensitive: None,
             is_regex: None,
             context_lines: None,
@@ -258,7 +261,7 @@ fn file_takes_precedence_over_all_scope() {
 #[test]
 fn builds_all_scoped_search_query() {
     let dir = tempfile::tempdir().unwrap();
-    let (query, _) = build_search_query(
+    let query = build_search_query(
         dir.path().to_path_buf(),
         SearchParams {
             query: "across the library".into(),
@@ -267,6 +270,7 @@ fn builds_all_scoped_search_query() {
             root: None,
             file: None,
             max_results: None,
+            page: None,
             case_sensitive: None,
             is_regex: None,
             context_lines: None,
@@ -378,6 +382,7 @@ async fn search_documents_maps_service_results() {
             stats: SearchStats {
                 files_scanned: 1,
                 total_matches: 2,
+                has_more: true,
                 catalog_elapsed_ms: 0,
                 elapsed_ms: 4,
                 indexed_pdf_reads: 0,
@@ -386,7 +391,6 @@ async fn search_documents_maps_service_results() {
                 errors: Vec::new(),
                 hyde_documents: Vec::new(),
             },
-            truncated: false,
             complete: true,
         })),
         related_response: Mutex::new(None),
@@ -407,6 +411,7 @@ async fn search_documents_maps_service_results() {
             root: None,
             file: None,
             max_results: Some(3),
+            page: Some(2),
             case_sensitive: None,
             is_regex: None,
             context_lines: None,
@@ -420,6 +425,11 @@ async fn search_documents_maps_service_results() {
     let captured = service.last_query.lock().unwrap().clone().unwrap();
     assert_eq!(captured.mode, SearchMode::Semantic);
     assert_eq!(captured.max_results, 3);
+    assert_eq!(captured.page, 2);
+    assert!(
+        response.truncated,
+        "the caller is told another page follows"
+    );
     assert_eq!(captured.max_file_size, 23 * 1024 * 1024);
     assert_eq!(captured.root, live_root);
     assert_eq!(response.mode, SearchModeParam::Semantic);
@@ -476,7 +486,6 @@ async fn search_documents_prefers_explicit_root_over_default_root() {
         response: Mutex::new(Some(CollectedSearch {
             files: Vec::new(),
             stats: SearchStats::default(),
-            truncated: false,
             complete: true,
         })),
         related_response: Mutex::new(None),
@@ -495,6 +504,7 @@ async fn search_documents_prefers_explicit_root_over_default_root() {
             root: Some(explicit_root.to_string_lossy().into_owned()),
             file: None,
             max_results: None,
+            page: None,
             case_sensitive: None,
             is_regex: None,
             context_lines: None,
@@ -524,6 +534,7 @@ async fn search_documents_reports_missing_service() {
             root: None,
             file: None,
             max_results: None,
+            page: None,
             case_sensitive: None,
             is_regex: None,
             context_lines: None,
@@ -563,7 +574,6 @@ async fn search_results_are_enriched_with_metadata() {
             evidence: Vec::new(),
         }],
         stats: SearchStats::default(),
-        truncated: false,
         complete: true,
     });
     *service.metadata.lock().unwrap() = Some(DocumentMetadata {
@@ -586,6 +596,7 @@ async fn search_results_are_enriched_with_metadata() {
             root: Some(live_root.path().to_string_lossy().into_owned()),
             file: None,
             max_results: None,
+            page: None,
             case_sensitive: None,
             is_regex: None,
             context_lines: None,

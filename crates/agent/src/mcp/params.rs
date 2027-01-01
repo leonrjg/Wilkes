@@ -94,10 +94,15 @@ pub(super) struct SearchParams {
     pub(super) root: Option<String>,
     /// Search only this document; set it for questions about one document.
     pub(super) file: Option<String>,
-    /// Max results (default 10, max 50).
+    /// Results per page (default 10, max 50).
     #[serde(default, deserialize_with = "deserialize_optional_integer")]
     #[schemars(with = "Option<usize>")]
     pub(super) max_results: Option<usize>,
+    /// Page of results, from 1 (default 1). Keep max_results the same between
+    /// pages.
+    #[serde(default, deserialize_with = "deserialize_optional_integer")]
+    #[schemars(with = "Option<usize>")]
+    pub(super) page: Option<usize>,
     /// exact mode only.
     #[serde(default, deserialize_with = "deserialize_optional_bool")]
     #[schemars(with = "Option<bool>")]
@@ -551,6 +556,7 @@ pub(super) struct SearchResponse {
     pub(super) file: Option<String>,
     pub(super) matches: Vec<SearchFileResponse>,
     pub(super) stats: wilkes_core::types::SearchStats,
+    /// More results follow this page.
     pub(super) truncated: bool,
     /// Whether the scan reached the end of the corpus. `false` means the
     /// search answered with what it had found so far.

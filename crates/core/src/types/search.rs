@@ -66,8 +66,12 @@ pub struct SearchQuery {
     pub is_regex: bool,
     pub case_sensitive: bool,
     pub root: PathBuf,
-    /// 0 = unlimited
+    /// Hits on one page of results. 0 puts every hit on a single page.
     pub max_results: usize,
+    /// Which page to return, counted from 1. Pages are consecutive cuts of one
+    /// ranking, so reading on never repeats or skips a hit.
+    #[serde(default = "default_page")]
+    pub page: usize,
     /// Respect .gitignore / .ignore files during the walk.
     #[serde(default = "default_true")]
     pub respect_gitignore: bool,
@@ -96,6 +100,10 @@ pub struct SearchQuery {
 
 pub(super) fn default_true() -> bool {
     true
+}
+
+pub(super) fn default_page() -> usize {
+    1
 }
 
 pub(super) fn default_context_lines() -> u32 {
@@ -277,7 +285,11 @@ pub struct SearchStats {
     /// includes files that produced no matches and excludes policy-filtered
     /// files that were never opened.
     pub files_scanned: usize,
+    /// Hits on the page that was returned.
     pub total_matches: usize,
+    /// Whether a page follows the one that was returned.
+    #[serde(default)]
+    pub has_more: bool,
     /// Time spent enumerating and filtering documents before the search worker
     /// starts. Kept separate from `elapsed_ms`, which remains worker time.
     #[serde(default)]

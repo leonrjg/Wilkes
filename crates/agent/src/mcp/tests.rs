@@ -143,11 +143,7 @@ impl SearchService for FakeSearch {
         23 * 1024 * 1024
     }
 
-    async fn search(
-        self: Arc<Self>,
-        query: SearchQuery,
-        _max_files: usize,
-    ) -> Result<CollectedSearch, String> {
+    async fn search(self: Arc<Self>, query: SearchQuery) -> Result<CollectedSearch, String> {
         *self.last_query.lock().unwrap() = Some(query);
         Ok(self.response.lock().unwrap().take().unwrap())
     }
@@ -418,7 +414,6 @@ fn collected(stats: SearchStats, complete: bool) -> CollectedSearch {
     CollectedSearch {
         files: Vec::new(),
         stats,
-        truncated: false,
         complete,
     }
 }
@@ -450,6 +445,7 @@ async fn combined_search_response(collected: CollectedSearch) -> SearchResponse 
             root: None,
             file: None,
             max_results: None,
+            page: None,
             case_sensitive: None,
             is_regex: None,
             context_lines: None,

@@ -4,10 +4,13 @@
 
 ### Added
 
+- Search results come in pages. Previous and next are under the list whenever there is more than one page, and a search goes on until the library has nothing further to show. Documents already read for one page are not read again for the next. Agents and the HTTP API ask for a page with `page`, counted from 1; the answer says whether another follows.
 - The file list can be sorted by clusters: the folder's documents in groups by subject, across its subfolders, from the vectors semantic search already stores. The documents decide how many groups there are, and what the whole folder is about does not hide how they differ. It needs the index, not the embedding model. With a decision model chosen in Settings › LOVM, the clusters to study first come first; without one, the largest does.
 
 ### Changed
 
+- "Max results" in Settings is now "Results per page". It was a limit: nothing past it could be reached.
+- A combined search takes exact matches and related passages in turn. A word that occurs often used to fill the whole list with exact matches from a few documents.
 - In LOVM, the Predictability tint only shades sentences the reader could largely have predicted. It used to shade every sentence by how it compared with the rest of the draft.
 - LOVM no longer calls the first words of a draft unexpected, and finds other slips more often for it.
 - LOVM's reasoning checker says itself why a sentence does not seem to hold, without a language model or a second download. GPRM 4B, which used to explain FoVer's marks, can be chosen as the checker in its place. It is much slower.
@@ -26,6 +29,8 @@
 
 ### Fixed
 
+- An exact search shows the same first results every time. Which documents got a place under the limit used to depend on which were read fastest.
+- Searching all libraries by meaning no longer fails when it needs more than 4,096 passages, as it could with no limit set or with a collection or tag that few of the nearest passages belong to.
 - A search result's file name is shown in full when the pointer rests on it.
 - A search whose results arrive in quick succession, as they can while an index is being built, no longer fails with "Minified React error #185".
 - Files and folders dropped on a window are added again once a browser pane has been opened in it. From then until the app was restarted, or the pane closed, drops did nothing; the agent's browser kept it so even after it was closed, because that one is only hidden.

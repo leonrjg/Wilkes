@@ -314,6 +314,7 @@ async fn a_semantic_search_names_the_embedder_that_did_not_load() {
         case_sensitive: false,
         root: dir.path().to_path_buf(),
         max_results: 0,
+        page: 1,
         respect_gitignore: true,
         max_file_size: 0,
         context_lines: 2,
