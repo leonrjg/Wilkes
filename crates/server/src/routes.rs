@@ -1,6 +1,7 @@
 //! The API's handlers, one module per area. [`crate::api_router`] mounts them.
 
 mod chunks;
+mod definitions;
 mod diagnostics;
 mod embedding;
 mod feeds;
@@ -18,6 +19,7 @@ mod workers;
 mod workspaces;
 
 pub(crate) use self::chunks::*;
+pub(crate) use self::definitions::*;
 pub(crate) use self::diagnostics::*;
 pub(crate) use self::embedding::*;
 pub(crate) use self::feeds::*;

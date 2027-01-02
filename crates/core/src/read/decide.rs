@@ -83,6 +83,11 @@ impl Decider {
         self.reader.identity()
     }
 
+    /// How many answers one question may have.
+    pub fn most_answers(&self) -> usize {
+        self.format.labels.len()
+    }
+
     /// How likely each of `answers` is, for each of `asked`. Every question is
     /// put twice, the second time with the answers turned by half, so that none
     /// gains from where it stands.

@@ -247,7 +247,7 @@ export interface ReaderEvent {
   /** The term, the note, the top alternatives: what the kind alone cannot say. */
   detail: string | null;
   /** For `decided`: which decision, and how it was answered. */
-  decision: { id: string; title: string; note: boolean; answered: AnsweredQuestion[]; page: DecisionPage | null } | null;
+  decision: { id: string; title: string; note: boolean; about: DecisionAbout; answered: AnsweredQuestion[]; page: DecisionPage | null } | null;
 }
 
 export interface SentenceUnit {

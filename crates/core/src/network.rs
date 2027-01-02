@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::header::{CONTENT_LENGTH, LOCATION, RETRY_AFTER};
+use reqwest::header::{CONTENT_LENGTH, CONTENT_RANGE, ETAG, LOCATION, RETRY_AFTER};
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 
@@ -53,6 +53,18 @@ pub struct ProviderHttpClient {
     /// recreating the exact protocol failure this client explicitly avoids.
     http: Result<reqwest::Client, Arc<str>>,
     retry: RetryPolicy,
+}
+
+/// What a large download is asked for as. Wikimedia refuses those that do not
+/// say what program they come from.
+const CLIENT: &str = concat!("Wilkes/", env!("CARGO_PKG_VERSION"));
+
+/// A file that is read in parts; see [`ProviderHttpClient::locate`].
+#[derive(Clone, Debug)]
+pub struct RemoteFile {
+    url: String,
+    pub length: u64,
+    version: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +200,78 @@ impl ProviderHttpClient {
     ) -> Result<Vec<u8>, ProviderHttpError> {
         let response = self.send_with_retry(url, headers).await?;
         self.read_bounded(response).await
+    }
+
+    /// Finds where a large file is really kept, and how long it is, so that
+    /// parts of it can be read with [`Self::read_part`].
+    ///
+    /// The address a host hands out often only redirects to its storage, and
+    /// is what it counts requests against: a file read in a hundred parts
+    /// through it is a hundred of those, and refused halfway.
+    pub async fn locate(&self, url: String) -> Result<RemoteFile, ProviderHttpError> {
+        let response = self
+            .send_with_retry(
+                url,
+                &[
+                    ("Range", "bytes=0-0".to_string()),
+                    ("User-Agent", CLIENT.to_string()),
+                ],
+            )
+            .await?;
+        let header = |name| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+        };
+        // `bytes 0-0/188724931`
+        let length = header(CONTENT_RANGE)
+            .and_then(|range| range.rsplit_once('/'))
+            .and_then(|(_, length)| length.trim().parse::<u64>().ok())
+            .ok_or_else(|| self.not_in_parts("it does not say how long the file is"))?;
+        Ok(RemoteFile {
+            url: response.url().to_string(),
+            length,
+            version: header(ETAG)
+                // A weak tag does not promise the same bytes, and a server may
+                // not go by it for a part.
+                .filter(|tag| !tag.starts_with("W/"))
+                .map(str::to_string),
+        })
+    }
+
+    /// `length` bytes of `file` from `start`. An error if the file is no
+    /// longer the one that was located.
+    pub async fn read_part(
+        &self,
+        file: &RemoteFile,
+        start: u64,
+        length: u64,
+    ) -> Result<Vec<u8>, ProviderHttpError> {
+        let range = format!("bytes={start}-{}", start + length.saturating_sub(1));
+        let mut headers = vec![("Range", range), ("User-Agent", CLIENT.to_string())];
+        if let Some(version) = &file.version {
+            headers.push(("If-Range", version.clone()));
+        }
+        let response = self.send_with_retry(file.url.clone(), &headers).await?;
+        if response.status() != StatusCode::PARTIAL_CONTENT {
+            return Err(self.not_in_parts("the file changed while it was being read"));
+        }
+        let body = self.read_bounded(response).await?;
+        if body.len() as u64 != length {
+            return Err(self.not_in_parts("a part came back with the wrong length"));
+        }
+        Ok(body)
+    }
+
+    fn not_in_parts(&self, why: &str) -> ProviderHttpError {
+        ProviderHttpError {
+            provider: self.provider.clone(),
+            kind: ProviderHttpErrorKind::Request,
+            status: None,
+            message: format!("the file cannot be read in parts: {why}"),
+            retry_after: None,
+        }
     }
 
     /// Read a body, refusing one that is — or claims to be — over the cap.

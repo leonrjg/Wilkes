@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { X } from "react-feather";
 import type { DocumentSelection } from "@leonrjg/wilkes-reader";
 import type { SelectionSlotApi } from "@leonrjg/wilkes-reader";
+import { isTerm, type TermPlace } from "../lib/definitions";
+import Definition from "./Definition";
 
 interface SelectionActionsProps {
   selection: DocumentSelection;
@@ -9,6 +12,10 @@ interface SelectionActionsProps {
   showChatActions?: boolean;
   onExplain?: (selection: DocumentSelection) => void;
   onAsk?: (selection: DocumentSelection, question: string) => void;
+  /** The document selections are made in, for a term in it to be defined. */
+  documentPath?: string;
+  /** Where the definitions are downloaded. */
+  onOpenDefinitionSettings?: () => void;
 }
 
 /**
@@ -31,14 +38,18 @@ export default function SelectionActions({
   showChatActions = false,
   onExplain,
   onAsk,
+  documentPath,
+  onOpenDefinitionSettings,
 }: SelectionActionsProps) {
   const [askDraft, setAskDraft] = useState("");
   const [isAskOpen, setIsAskOpen] = useState(false);
+  const [isDefining, setIsDefining] = useState(false);
   const askInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setAskDraft("");
     setIsAskOpen(false);
+    setIsDefining(false);
   }, [selection]);
 
   useEffect(() => {
@@ -49,18 +60,50 @@ export default function SelectionActions({
   // reader to hold the popover open across that, or typing a question destroys
   // the thing being typed into.
   useEffect(() => {
-    api.setPinned(isAskOpen);
+    api.setPinned(isAskOpen || isDefining);
     return () => api.setPinned(false);
-  }, [api, isAskOpen]);
+  }, [api, isAskOpen, isDefining]);
 
-  if (!onAddBookmark && !(showChatActions && (onExplain || onAsk))) return null;
+  const place: TermPlace | null = documentPath !== undefined && isTerm(selection.quote)
+    ? { kind: "document", path: documentPath, origin: selection.origin, text_range: selection.text_range }
+    : null;
+
+  if (!onAddBookmark && !place && !(showChatActions && (onExplain || onAsk))) return null;
 
   const finish = () => {
     setIsAskOpen(false);
+    setIsDefining(false);
     setAskDraft("");
     api.clear();
     api.dismiss();
   };
+
+  if (isDefining && place) {
+    return (
+      <div className="w-80 max-w-[90vw] rounded border border-[var(--border-main)] bg-[var(--bg-app)] p-2.5 text-xs text-[var(--text-main)] shadow-lg">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <Definition
+              term={selection.quote.trim()}
+              place={place}
+              onOpenSettings={onOpenDefinitionSettings && (() => {
+                finish();
+                onOpenDefinitionSettings();
+              })}
+            />
+          </div>
+          <button
+            type="button"
+            aria-label="Close definition"
+            onClick={finish}
+            className="shrink-0 rounded p-0.5 text-[var(--text-dim)] hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]"
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -104,6 +147,11 @@ export default function SelectionActions({
           {onAddBookmark && (
             <button type="button" onClick={() => { onAddBookmark(selection); finish(); }} className="px-2 py-1 hover:bg-[var(--bg-active)]">
               Bookmark
+            </button>
+          )}
+          {place && (
+            <button type="button" onClick={() => setIsDefining(true)} className="px-2 py-1 border-l border-[var(--border-main)] first:border-l-0 hover:bg-[var(--bg-active)]">
+              Define
             </button>
           )}
           {showChatActions && onExplain && (

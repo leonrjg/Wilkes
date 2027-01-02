@@ -84,6 +84,7 @@ reqwest = { version = "0.12", features = ["json", "blocking", "rustls-tls-native
 # The HTTP history records a response body as its reader consumes it.
 http = "1"
 http-body = "1"
+bytes = "1"
 # Cancelling a request to a remote embedding host.
 tokio-util = "0.7"
 urlencoding = "2"
@@ -98,6 +99,13 @@ tempfile = "3.10"
 uuid = { version = "1", features = ["v4"] }
 jmespath = "0.5"
 indexmap = { version = "2", features = ["serde"] }
+# The published form of Wikipedia's articles is Parquet, of which three columns
+# are read. Without Arrow: rows are all that is wanted of it.
+parquet = { version = "60", default-features = false, features = ["zstd"] }
+# The same zstd Parquet is read with, for the texts as they are kept.
+zstd = { version = "0.14", features = ["zdict_builder"] }
+# Wikipedia's page index is published as bzip2.
+bzip2 = "0.6"
 
 [dependencies.ort]
 # Exact, because fastembed pins ort exactly and two ort versions in one

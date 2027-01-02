@@ -376,6 +376,12 @@ impl AppContext {
             .ok_or_else(|| format!("{} is not open", path.display()))
     }
 
+    /// An open draft as it stands, and its brief.
+    pub(super) fn lovm_draft(&self, path: &Path) -> Result<(Arc<Document>, Arc<Brief>), String> {
+        let snapshot = self.open_draft(path)?.session.lock().snapshot();
+        Ok((snapshot.document, snapshot.brief))
+    }
+
     pub(super) fn lovm_record(&self, path: &Path) -> anyhow::Result<crate::research::LovmDocument> {
         self.research_store()?
             .lock()

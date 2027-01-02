@@ -99,6 +99,7 @@ mod bookmarks;
 mod chunks;
 mod citations;
 mod clusters;
+mod definitions;
 mod embedding;
 mod exports;
 mod files;
@@ -121,6 +122,7 @@ mod workers;
 pub use self::chunks::*;
 use self::citations::*;
 use self::clusters::*;
+pub use self::definitions::{Defined, ListedDefinitions, TermPlace, Undecided};
 use self::embedding::*;
 pub use self::exports::*;
 use self::files::*;
@@ -282,6 +284,7 @@ impl AppContext {
             decider: Default::default(),
             style_embedder: PLMutex::new(None),
             lovm: lovm::LovmRuntime::default(),
+            definitions: Default::default(),
             generator: PLMutex::new(None),
             generator_load_lock: tokio::sync::Mutex::new(()),
             image_analyzer_load_lock: tokio::sync::Mutex::new(()),

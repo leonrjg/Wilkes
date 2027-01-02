@@ -1,3 +1,4 @@
+import type { Defined, DefinitionProgress, DefinitionsDone, ListedDefinitions, TermPlace } from "../lib/definitions";
 import type {
   ImagePage,
   PdfEditExport,
@@ -554,6 +555,22 @@ export interface SearchApi {
   onCatalogueSyncProgress(
     handler: (progress: CatalogueFetchProgress) => void,
   ): Promise<() => void>;
+  /** The reference works terms can be looked up in, and which are held. */
+  definitionsStatus(): Promise<ListedDefinitions[]>;
+  /** Starts downloading one. It goes on after this has answered, and after
+   *  whoever asked is gone. */
+  definitionsFetch(source: string): Promise<void>;
+  definitionsCancel(source: string): Promise<void>;
+  definitionsRemove(source: string): Promise<void>;
+  onDefinitionsProgress(handler: (progress: DefinitionProgress) => void): Promise<() => void>;
+  onDefinitionsDone(handler: (done: DefinitionsDone) => void): Promise<() => void>;
+  /** What a term can mean. Answers at once, where `define` may have a model
+   *  to wait for. */
+  definitionsOf(term: string): Promise<Defined>;
+  /** What a term can mean, and which of that it means where it was met.
+   *  Another call made meanwhile withdraws this one. */
+  define(term: string, place: TermPlace): Promise<Defined>;
+  defineCancel(): Promise<void>;
   /** Fetches a whole course — every PDF it publishes plus a generated Markdown
    *  document holding the syllabus, calendar and reading list — into a
    *  directory of its own under uploads. A course has no single `pdf_url`

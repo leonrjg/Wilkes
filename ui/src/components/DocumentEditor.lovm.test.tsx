@@ -36,6 +36,8 @@ vi.mock("../services", () => ({
     lovmLens: vi.fn(),
     lovmSetBrief: vi.fn(),
     lovmDismiss: vi.fn(),
+    definitionsOf: vi.fn(),
+    defineCancel: vi.fn(() => Promise.resolve()),
     lovmRestore: vi.fn(),
     lovmSaveDraft: vi.fn(),
     lovmDeleteDraft: vi.fn(),
@@ -301,7 +303,7 @@ describe("the draft reader in the document editor", () => {
     await analyse(analysisOf(TEXT, SENTENCES, { 1: { badge: "decision", kind: "decided", tentative: true, event: { decision: {
       id: "against",
       title: "At odds with your library",
-      note: false,
+      note: false, about: "library",
       answered: [{ ask: "What does this page do to the claim?", chances: [["Supports", 0.08], ["Contradicts", 0.84], ["Unrelated", 0.08]] }],
       page: { path: "/library/frost.pdf", page: 190, text: "It is the other way round." },
     } } } }));
@@ -316,13 +318,27 @@ describe("the draft reader in the document editor", () => {
     expect(badges()).toEqual([]);
   });
 
+  it("defines a term the draft leaves unexplained, when that is asked for", async () => {
+    mocked.definitionsOf.mockResolvedValue({ held: true, senses: [], choice: null, undecided: null });
+    await mount({ generation: false });
+    await analyse(analysisOf(TEXT, SENTENCES, { 1: { badge: "decision", kind: "decided", tentative: true, event: {
+      detail: "covariates",
+      decision: { id: "term", title: "Term not explained", note: false, about: "term", answered: [], page: null },
+    } } }));
+    await clickBadge(0);
+    expect(mocked.definitionsOf).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Definition of covariates" })));
+    expect(mocked.definitionsOf).toHaveBeenCalledWith("covariates");
+    expect(panel()).toHaveTextContent("No definition of “covariates” was found.");
+  });
+
   it("lists what the library covers without marking it, and opens the page", async () => {
     const openMatch = vi.spyOn(useViewerStore.getState(), "openMatch").mockImplementation(() => {});
     const { view } = await mount({ generation: true });
     const noted = analysisOf(TEXT, SENTENCES, { 1: { badge: "decision", kind: "decided", tentative: true, event: { decision: {
       id: "reference",
       title: "Your library covers this",
-      note: true,
+      note: true, about: "library",
       answered: [{ ask: "What does this page do to the claim?", chances: [["Supports", 0.8], ["Unrelated", 0.2]] }],
       page: { path: "/library/frost.pdf", page: 190, text: "The more tests you perform." },
     } } } });

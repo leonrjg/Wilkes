@@ -4,6 +4,9 @@
 
 ### Added
 
+- "Define", beside Bookmark when a term is selected in a document, says what it means there. Definitions come from English Wikipedia, downloaded once in Settings › Integrations › Definitions (about 1.9 GB, 3 GB on disk) and looked up on this computer, so a lookup sends nothing anywhere. A term that can mean several things has all of its meanings listed; with a decision model chosen in Settings › LOVM, Wilkes picks the one the words around it call for, and says so when none of them fits.
+- LOVM gives the definition of a term your draft leaves unexplained, when you ask for it at the mark.
+- `GET /api/definitions` lists what definitions can be taken from and what is held. `POST` and `DELETE /api/definitions/sources/{source}` download and remove one, and `POST /api/definitions/lookup` looks a term up at a place in a document.
 - Search results come in pages. Previous and next are under the list whenever there is more than one page, and a search goes on until the library has nothing further to show. Documents already read for one page are not read again for the next. Agents and the HTTP API ask for a page with `page`, counted from 1; the answer says whether another follows.
 - The file list can be sorted by clusters: the folder's documents in groups by subject, across its subfolders, from the vectors semantic search already stores. The documents decide how many groups there are, and what the whole folder is about does not hide how they differ. It needs the index, not the embedding model. With a decision model chosen in Settings › LOVM, the clusters to study first come first; without one, the largest does.
 

@@ -1,5 +1,15 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+
+const { services } = vi.hoisted(() => ({
+  services: {
+    definitionsOf: vi.fn(() => Promise.resolve({ held: true, senses: [{ title: "T", url: "u", name: "n" }], choice: null, undecided: null })),
+    define: vi.fn(() => new Promise(() => {})),
+    defineCancel: vi.fn(() => Promise.resolve()),
+  },
+}));
+vi.mock("../services", () => ({ isTauri: false, api: services }));
+
 import SelectionActions from "./SelectionActions";
 import type { DocumentSelection, SelectionSlotApi } from "@leonrjg/wilkes-reader";
 
@@ -53,6 +63,22 @@ describe("SelectionActions", () => {
 
     expect(screen.queryByRole("button", { name: "Explain" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Ask about this" })).not.toBeInTheDocument();
+  });
+
+  it("defines a term where it stands, holding the popover open, and not a passage", async () => {
+    const api = makeApi();
+    const { rerender } = render(<SelectionActions selection={selection} api={api} documentPath="/w/a.md" />);
+    fireEvent.click(screen.getByRole("button", { name: "Define" }));
+    await waitFor(() => expect(services.define).toHaveBeenCalledWith("selected text", {
+      kind: "document", path: "/w/a.md", origin: selection.origin, text_range: selection.text_range,
+    }));
+    expect(api.setPinned).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Close definition" }));
+    expect(api.dismiss).toHaveBeenCalled();
+
+    const passage = { ...selection, quote: "words ".repeat(60) };
+    rerender(<SelectionActions selection={passage} api={api} documentPath="/w/a.md" />);
+    expect(screen.queryByRole("button", { name: "Define" })).not.toBeInTheDocument();
   });
 
   it("explains the selection", () => {

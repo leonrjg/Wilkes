@@ -88,6 +88,7 @@ use wilkes_core::types::{
 mod bookmarks;
 mod chunks;
 mod clusters;
+mod definitions;
 mod citations;
 mod embedding;
 mod files;

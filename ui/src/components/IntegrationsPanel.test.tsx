@@ -107,6 +107,7 @@ function catalogue(id: string, name: string, held: boolean): LiteratureProviderI
 function apiWith(extra: Record<string, unknown> = {}) {
   return {
     literatureProviders: vi.fn().mockResolvedValue([SEMANTIC_SCHOLAR, OPENALEX, CUSTOM]),
+    definitionsStatus: vi.fn().mockResolvedValue([]),
     ...extra,
   } as any;
 }
@@ -420,11 +421,28 @@ describe("IntegrationsPanel", () => {
   it("says when the providers could not be listed, and still offers Zotero and Custom", async () => {
     const api = {
       literatureProviders: vi.fn().mockRejectedValue(new Error("no backend")),
+      definitionsStatus: vi.fn().mockResolvedValue([]),
     } as any;
     render(<IntegrationsPanel api={api} settings={settings(false)} onUpdate={vi.fn()} />);
     expect(await screen.findByText(/providers could not be listed: no backend/)).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Zotero/ })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Custom/ })).toBeInTheDocument();
+  });
+
+  it("opens on the tab it is opened for", async () => {
+    render(
+      <IntegrationsPanel
+        api={apiWith({
+          onDefinitionsProgress: vi.fn().mockResolvedValue(() => {}),
+          onDefinitionsDone: vi.fn().mockResolvedValue(() => {}),
+        })}
+        settings={settings(false)}
+        onUpdate={vi.fn()}
+        openOn="definitions"
+      />,
+    );
+    expect(await screen.findByRole("tab", { name: "Definitions" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText(/What “Define” looks up/)).toBeInTheDocument();
   });
 
   it("gives manifest-defined providers their own tab", async () => {

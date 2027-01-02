@@ -1,3 +1,4 @@
+import type { Defined, DefinitionProgress, DefinitionsDone, ListedDefinitions, TermPlace } from "../lib/definitions";
 import { decodeComicPage } from "../lib/comicPage";
 import type { PdfEditExport, PdfFontRequest, ResolvedPdfFont } from "@leonrjg/wilkes-reader";
 import { editedCopyPath, fileNameOf } from "../lib/editedCopy";
@@ -1410,6 +1411,66 @@ export class HttpSearchApi implements SearchApi {
     });
     if (!res.ok) throw await responseError(res, "catalogueRemove");
     return res.json() as Promise<CatalogueRemoveResponse>;
+  }
+
+  async definitionsStatus(): Promise<ListedDefinitions[]> {
+    const res = await fetch("/api/definitions");
+    if (!res.ok) throw await responseError(res, "definitionsStatus");
+    return res.json() as Promise<ListedDefinitions[]>;
+  }
+
+  async definitionsFetch(source: string): Promise<void> {
+    const res = await fetch(`/api/definitions/sources/${encodeURIComponent(source)}`, { method: "POST" });
+    if (!res.ok) throw await responseError(res, "definitionsFetch");
+  }
+
+  async definitionsCancel(source: string): Promise<void> {
+    const res = await fetch(`/api/definitions/sources/${encodeURIComponent(source)}/cancel`, { method: "POST" });
+    if (!res.ok) throw await responseError(res, "definitionsCancel");
+  }
+
+  async definitionsRemove(source: string): Promise<void> {
+    const res = await fetch(`/api/definitions/sources/${encodeURIComponent(source)}`, { method: "DELETE" });
+    if (!res.ok) throw await responseError(res, "definitionsRemove");
+  }
+
+  async onDefinitionsProgress(handler: (progress: DefinitionProgress) => void): Promise<() => void> {
+    const es = this.acquireEventSource();
+    const listener = (e: any) => handler(JSON.parse(e.data));
+    es.addEventListener("definitions-progress", listener);
+    return () => this.releaseEventSource("definitions-progress", listener);
+  }
+
+  async onDefinitionsDone(handler: (done: DefinitionsDone) => void): Promise<() => void> {
+    const es = this.acquireEventSource();
+    const listener = (e: any) => handler(JSON.parse(e.data));
+    es.addEventListener("definitions-done", listener);
+    return () => this.releaseEventSource("definitions-done", listener);
+  }
+
+  async definitionsOf(term: string): Promise<Defined> {
+    const res = await fetch("/api/definitions/senses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ term }),
+    });
+    if (!res.ok) throw await responseError(res, "definitionsOf");
+    return res.json() as Promise<Defined>;
+  }
+
+  async define(term: string, place: TermPlace): Promise<Defined> {
+    const res = await fetch("/api/definitions/lookup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ term, place }),
+    });
+    if (!res.ok) throw await responseError(res, "define");
+    return res.json() as Promise<Defined>;
+  }
+
+  async defineCancel(): Promise<void> {
+    const res = await fetch("/api/definitions/lookup/cancel", { method: "POST" });
+    if (!res.ok) throw await responseError(res, "defineCancel");
   }
 
   async onCatalogueSyncProgress(

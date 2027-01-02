@@ -5,6 +5,7 @@ import { ERROR_TEXT_CLASS } from "../lib/integrations/styles";
 import type { SearchApi } from "../services/api";
 import CataloguePanel from "./CataloguePanel";
 import CustomIntegrations from "./CustomIntegrations";
+import DefinitionsPanel from "./DefinitionsPanel";
 import ProviderForm from "./ProviderForm";
 
 interface IntegrationsPanelProps {
@@ -13,6 +14,8 @@ interface IntegrationsPanelProps {
   onUpdate: (patch: Partial<Settings>) => Promise<void> | void;
   /** Sends a message to the chat, when there is one. */
   onSendToChat?: (message: string, opts?: { newSession?: boolean }) => void;
+  /** The tab to show, for someone sent here for it. */
+  openOn?: string;
 }
 
 /** The custom tab is not a provider, so it is not a row. */
@@ -20,6 +23,8 @@ const CUSTOM_TAB = "custom";
 /** Nor is the catalogues tab: it is every provider that keeps a mirror, which
  *  have nothing to configure and one thing in common to do — be fetched. */
 const CATALOGUES_TAB = "catalogues";
+/** Nor are definitions, which nothing is searched for in: they are looked up. */
+export const DEFINITIONS_TAB = "definitions";
 
 /**
  * The integrations settings, one provider at a time.
@@ -41,14 +46,26 @@ export default function IntegrationsPanel({
   settings,
   onUpdate,
   onSendToChat,
+  openOn,
 }: IntegrationsPanelProps) {
-  const [active, setActive] = useState<string>(ZOTERO_ROW.key);
+  const [active, setActive] = useState<string>(openOn ?? ZOTERO_ROW.key);
+  useEffect(() => {
+    if (openOn) setActive(openOn);
+  }, [openOn]);
   const [providers, setProviders] = useState<LiteratureProviderInfo[]>([]);
   /** The provider whose "Extend" was pressed on its own tab, carried to the
    *  custom tab, which is where a manifest is written. */
   const [extending, setExtending] = useState<LiteratureProviderInfo | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [defines, setDefines] = useState(false);
   const custom = settings.integrations?.custom ?? [];
+
+  const listDefinitions = useCallback(() => {
+    api.definitionsStatus()
+      .then((listed) => setDefines(listed.some((one) => one.held !== null)))
+      .catch((error: unknown) => console.error("definitions could not be listed:", error));
+  }, [api]);
+  useEffect(listDefinitions, [listDefinitions]);
 
   const list = useCallback(
     (cancelled: () => boolean = () => false) =>
@@ -112,6 +129,7 @@ export default function IntegrationsPanel({
           },
         ]
       : []),
+    { id: DEFINITIONS_TAB, label: "Definitions", on: defines },
     {
       id: CUSTOM_TAB,
       label: "Custom",
@@ -183,6 +201,8 @@ export default function IntegrationsPanel({
           />
         ) : active === CATALOGUES_TAB ? (
           <CataloguePanel api={api} onChanged={() => void list()} />
+        ) : active === DEFINITIONS_TAB ? (
+          <DefinitionsPanel api={api} onChanged={listDefinitions} />
         ) : (
           <CustomIntegrations
             api={api}

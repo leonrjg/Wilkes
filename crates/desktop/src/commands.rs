@@ -1,6 +1,7 @@
 //! The Tauri commands the window invokes, one module per area. [`crate::run`]
 //! registers them.
 
+mod definitions;
 mod diagnostics;
 mod feeds;
 mod files;
@@ -18,6 +19,7 @@ mod viewer;
 mod workers;
 mod workspaces;
 
+pub(crate) use self::definitions::*;
 pub(crate) use self::diagnostics::*;
 pub(crate) use self::feeds::*;
 pub(crate) use self::files::*;

@@ -289,6 +289,21 @@ pub fn api_router(state: Arc<AppState>, token: ApiToken) -> Router {
         .route("/api/catalogue/sync", post(catalogue_sync_handler))
         .route("/api/catalogue/remove", post(catalogue_remove_handler))
         .route("/api/catalogue/status", get(catalogue_status_handler))
+        .route("/api/definitions", get(definitions_handler))
+        .route("/api/definitions/senses", post(senses_handler))
+        .route("/api/definitions/lookup", post(define_handler))
+        .route(
+            "/api/definitions/lookup/cancel",
+            post(define_cancel_handler),
+        )
+        .route(
+            "/api/definitions/sources/{source}",
+            post(definitions_fetch_handler).delete(definitions_remove_handler),
+        )
+        .route(
+            "/api/definitions/sources/{source}/cancel",
+            post(definitions_cancel_handler),
+        )
         .route(
             "/api/catalogue/acquire-course",
             post(catalogue_acquire_course_handler),

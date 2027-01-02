@@ -1058,6 +1058,15 @@ pub fn render_page_area(path: &Path, page: u32, bbox: &BoundingBox) -> anyhow::R
     Ok(rendered)
 }
 
+/// The words of one page, as the page has them and without what its pictures
+/// say. Only that page is read, so it answers as quickly in a long book.
+pub fn page_text(path: &Path, page: u32) -> anyhow::Result<String> {
+    let doc = open_document(path)?;
+    anyhow::ensure!(page >= 1, "pages are 1-based; got {page}");
+    let loaded = doc.load_page(page as i32 - 1)?;
+    Ok(loaded.to_text_page(TextPageFlags::empty())?.to_text()?)
+}
+
 /// Rasterize a document's first page to fit inside `max_edge`.
 ///
 /// Drawn at the size asked for rather than at print size and resampled: a
@@ -1226,6 +1235,11 @@ mod tests {
             content.text[first_on_page.text_range.start..].starts_with("Beta"),
             "page {page} starts the second chapter's text"
         );
+
+        // And one page read alone is that page.
+        let alone = page_text(&path, page).expect("reads the page");
+        assert!(alone.trim_start().starts_with("Beta"), "{alone}");
+        assert!(page_text(&path, 0).is_err() && page_text(&path, 99).is_err());
     }
 
     /// Rung 1, and the coordinate-space assumption it rests on.

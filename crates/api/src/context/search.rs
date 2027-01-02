@@ -386,6 +386,7 @@ pub struct AppContext {
     /// The second embedder slot: what voice is measured with. Never the index's.
     pub(super) style_embedder: PLMutex<Option<Arc<dyn Embedder>>>,
     pub(super) lovm: super::lovm::LovmRuntime,
+    pub(super) definitions: super::definitions::DefinitionsRuntime,
     pub(super) generator: PLMutex<Option<Arc<dyn Generator>>>,
     /// Serialises `load_generator`, so two settings changes cannot download and
     /// attach concurrently.

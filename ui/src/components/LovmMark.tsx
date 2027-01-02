@@ -11,6 +11,7 @@ import { api } from "../services";
 import { BadgeLabel, LOVM_BUTTON, LOVM_FIELD, LOVM_HEADING, LOVM_LINK, LOVM_PRIMARY, Passage } from "./LovmShared";
 import { fileName } from "./DocumentEntryRow";
 import { PaneError } from "./PaneError";
+import Definition from "./Definition";
 
 function Streamed({ phase, retry, waiting, failed }: {
   phase: GenerationStreamPhase;
@@ -134,6 +135,31 @@ export function Answers({ answered, page, canOpen = false }: {
   );
 }
 
+/** What a term the draft leaves unexplained means, for the writer to go by.
+ *  Looked up when it is asked for. */
+function TermDefinition({ term, path }: { term: string; path: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-1.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`Definition of ${term}`}
+        onClick={() => setOpen(!open)}
+        className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] font-medium text-[var(--text-dim)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-main)]"
+      >
+        <ChevronRight size={11} aria-hidden="true" className={`transition-transform ${open ? "rotate-90" : ""}`} />
+        Definition
+      </button>
+      {open && (
+        <div className="border-l border-[var(--border-strong)] pl-3">
+          <Definition term={term} place={{ kind: "draft", path }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** One thing that happened to the reader, and why it is thought to have: in
  *  words where a language model can give them, and the measurements. */
 export function Finding({ assistant, event, signals, leading = false }: {
@@ -177,6 +203,9 @@ export function Finding({ assistant, event, signals, leading = false }: {
       {detail && <p className="text-xs leading-snug text-[var(--text-muted)] [overflow-wrap:anywhere]">{detail}</p>}
       {event.related && <Passage assistant={assistant} span={event.related} />}
       {event.decision && <Answers answered={event.decision.answered} page={event.decision.page} canOpen />}
+      {event.decision?.about === "term" && event.detail && (
+        <TermDefinition term={event.detail} path={session.path} />
+      )}
       {/* How a decision was answered is above, so only words are left to add. */}
       {(event.decision ? canWrite && !event.decision.note : true) && (
         <button

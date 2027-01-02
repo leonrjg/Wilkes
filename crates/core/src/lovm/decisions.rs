@@ -285,6 +285,8 @@ pub struct DecisionMark {
     /// As [`Decision::note`].
     #[serde(default)]
     pub note: bool,
+    /// What it was made about.
+    pub about: About,
     pub answered: Vec<Answered>,
     pub page: Option<Page>,
 }
@@ -626,6 +628,7 @@ pub(super) fn raise(
                         name.to_string()
                     },
                     note: decision.note,
+                    about: decision.about,
                     answered: decided.answered.clone(),
                     page: decided.page.clone(),
                 }),

@@ -137,6 +137,7 @@ interface PreviewPaneProps {
   onOpenFolder?: () => void;
   onOpenSemanticSettings?: () => void;
   onOpenLovmSettings?: () => void;
+  onOpenDefinitionSettings?: () => void;
 }
 
 /** Narrowest a pane may be dragged, in pixels. */
@@ -152,6 +153,7 @@ export default function PreviewPane({
   onOpenFolder,
   onOpenSemanticSettings,
   onOpenLovmSettings,
+  onOpenDefinitionSettings,
 }: PreviewPaneProps) {
   const panes = useViewerStore((state) => state.panes);
   const focusPane = useViewerStore((state) => state.focusPane);
@@ -237,7 +239,12 @@ export default function PreviewPane({
               className="h-full min-h-0 min-w-0"
               style={{ flex: `${weightOf(pane.id)} 1 0%` }}
             >
-              <ViewerPaneView standalone={standalone} paneId={pane.id} onOpenLovmSettings={onOpenLovmSettings} />
+              <ViewerPaneView
+                standalone={standalone}
+                paneId={pane.id}
+                onOpenLovmSettings={onOpenLovmSettings}
+                onOpenDefinitionSettings={onOpenDefinitionSettings}
+              />
             </div>
             {next && (
               <div
@@ -266,9 +273,10 @@ interface ViewerPaneViewProps {
   /** Null when no document is open, and so there are no panes. */
   paneId: string | null;
   onOpenLovmSettings?: () => void;
+  onOpenDefinitionSettings?: () => void;
 }
 
-function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneViewProps) {
+function ViewerPaneView({ standalone, paneId, onOpenLovmSettings, onOpenDefinitionSettings }: ViewerPaneViewProps) {
   const activeTab = useViewerStore((state) => (paneId ? paneActiveTab(state, paneId) : null));
   // Only the focused pane's document is the application's active document.
   const focused = useViewerStore((state) => paneId !== null && state.focusedPaneId === paneId);
@@ -645,6 +653,8 @@ function ViewerPaneView({ standalone, paneId, onOpenLovmSettings }: ViewerPaneVi
       showChatActions={chatSelectionActionsAvailable}
       onExplain={handleExplainSelection}
       onAsk={handleAskSelection}
+      documentPath={selectedMatch.path}
+      onOpenDefinitionSettings={onOpenDefinitionSettings}
     />
   );
   // Text locations stay in persisted UTF-8 document coordinates. Each renderer

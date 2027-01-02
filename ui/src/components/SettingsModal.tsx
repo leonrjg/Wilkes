@@ -102,7 +102,7 @@ const SETTINGS_TAB_GROUPS: { title: string | null; tabs: SettingsTabDef[] }[] = 
       { id: "search", label: "Search", keywords: "retrieval query" },
       { id: "library", label: "Library", keywords: "metadata download" },
       { id: "extensions", label: "Files", accessibleLabel: "Files and extensions", keywords: "extensions scanning" },
-      { id: "integrations", label: "Integrations", keywords: "providers zotero" },
+      { id: "integrations", label: "Integrations", keywords: "providers zotero definitions wikipedia dictionary glossary" },
       { id: "servers", label: "Servers", accessibleLabel: "MCP and HTTP API servers", keywords: "mcp http api lan sharing remote", desktopOnly: true },
     ],
   },
@@ -170,6 +170,8 @@ interface SettingsModalProps {
   refreshSemanticReady: () => Promise<boolean>;
   onSettingsUpdate?: (patch: Partial<Settings>) => void;
   initialTab?: SettingsTab;
+  /** The tab within the integrations to open on. */
+  integrationsTab?: string;
 }
 
 function TechnicalSettings({ api, onUpdate }: { api: SearchApi; onUpdate: (s: Settings) => void }) {
@@ -306,6 +308,7 @@ export default function SettingsModal({
   refreshSemanticReady,
   onSettingsUpdate,
   initialTab,
+  integrationsTab,
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? "interface");
   const [tabFilter, setTabFilter] = useState("");
@@ -1429,6 +1432,7 @@ export default function SettingsModal({
                   settings={settings}
                   onUpdate={handleUpdateSettings}
                   onSendToChat={chatAvailable ? sendToChat : undefined}
+                  openOn={isOpen ? integrationsTab : undefined}
                 />
               )}
             </div>

@@ -15,6 +15,7 @@ import WorkspacePicker, { type WorkspacePickerHandle } from "./components/Worksp
 import UploadZone from "./components/UploadZone";
 import CataloguePane from "./components/CataloguePane";
 import BrowserPane from "./components/BrowserPane";
+import { DEFINITIONS_TAB } from "./components/IntegrationsPanel";
 import SettingsModal, { type SettingsTab } from "./components/SettingsModal";
 import TidyUpDialog from "./components/TidyUpDialog";
 import { useToasts } from "./components/Toast";
@@ -170,7 +171,9 @@ export default function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
-  const openSettings = useCallback((tab?: SettingsTab) => {
+  const [integrationsTab, setIntegrationsTab] = useState<string | undefined>(undefined);
+  const openSettings = useCallback((tab?: SettingsTab, within?: string) => {
+    setIntegrationsTab(within);
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
   }, []);
@@ -1275,6 +1278,7 @@ export default function App() {
             onOpenFolder={openFolderAction}
             onOpenSemanticSettings={() => openSettings("semantic-models")}
             onOpenLovmSettings={() => openSettings("lovm")}
+            onOpenDefinitionSettings={() => openSettings("integrations", DEFINITIONS_TAB)}
           />
         </div>
 
@@ -1289,6 +1293,7 @@ export default function App() {
         refreshSemanticReady={refreshSemanticReady}
         onSettingsUpdate={applySettingsPatch}
         initialTab={settingsInitialTab}
+        integrationsTab={integrationsTab}
       />
       <ContextMenu menu={chatBackendMenu} onClose={closeChatBackendMenu} />
       <ContextMenu menu={catalogueMenu} onClose={closeCatalogueMenu} />

@@ -1,3 +1,4 @@
+import type { Defined, DefinitionProgress, DefinitionsDone, ListedDefinitions, TermPlace } from "../lib/definitions";
 import { decodeComicPage } from "../lib/comicPage";
 import type { ImagePage } from "@leonrjg/wilkes-reader";
 import { invoke } from "@tauri-apps/api/core";
@@ -1045,6 +1046,42 @@ export class TauriSearchApi implements SearchApi {
 
   async catalogueRemove(provider: string): Promise<CatalogueRemoveResponse> {
     return invoke<CatalogueRemoveResponse>("catalogue_remove", { provider });
+  }
+
+  async definitionsStatus(): Promise<ListedDefinitions[]> {
+    return invoke<ListedDefinitions[]>("definitions_status");
+  }
+
+  async definitionsFetch(source: string): Promise<void> {
+    return invoke("definitions_fetch", { source });
+  }
+
+  async definitionsCancel(source: string): Promise<void> {
+    return invoke("definitions_cancel", { source });
+  }
+
+  async definitionsRemove(source: string): Promise<void> {
+    return invoke("definitions_remove", { source });
+  }
+
+  async onDefinitionsProgress(handler: (progress: DefinitionProgress) => void): Promise<() => void> {
+    return listen<DefinitionProgress>("definitions-progress", (e) => handler(e.payload));
+  }
+
+  async onDefinitionsDone(handler: (done: DefinitionsDone) => void): Promise<() => void> {
+    return listen<DefinitionsDone>("definitions-done", (e) => handler(e.payload));
+  }
+
+  async definitionsOf(term: string): Promise<Defined> {
+    return invoke<Defined>("definitions_of", { term });
+  }
+
+  async define(term: string, place: TermPlace): Promise<Defined> {
+    return invoke<Defined>("define", { term, place });
+  }
+
+  async defineCancel(): Promise<void> {
+    return invoke("define_cancel");
   }
 
   async onCatalogueSyncProgress(
